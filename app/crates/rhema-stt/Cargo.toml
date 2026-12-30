@@ -9,6 +9,23 @@ publish.workspace = true
 [dependencies]
 rhema-core = { workspace = true }
 rhema-audio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { version = "1.55.1", features = ["rt", "time", "net", "io-util", "macros", "sync"] }
+tokio-util = { version = "0.7.20", default-features = false }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "tls12", "std", "logging"] }
+rustls-platform-verifier = "0.7.1"
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+flume = { version = "0.12.0", default-features = false, features = ["async"] }
+tracing = "0.1.45"
+fastrand = "2.5.0"
+base64 = "0.23.1"
+
+[dev-dependencies]
+tokio = { version = "1.55.1", features = ["rt", "rt-multi-thread", "time", "macros", "test-util"] }
 
 [lints]
 workspace = true
