@@ -26,7 +26,7 @@ static INSTALLED: LazyLock<Vec<String>> = LazyLock::new(|| {
     names
 });
 
-pub(super) fn view(s: &AppState, w: f32, hgt: f32) -> Option<El> {
+pub(super) fn view(s: &AppState, hgt: f32) -> Option<El> {
     let (anchor, side, body) = match (s.themes.menu.as_ref()?, &s.themes.builder) {
         (Menu::New, _) => ("theme-new".to_owned(), Side::Bottom, gallery::new_menu()),
         (Menu::Font(p), Some(b)) => (format!("font-{}", p.key()), Side::Bottom, fonts(b, *p, hgt)),
@@ -46,7 +46,6 @@ pub(super) fn view(s: &AppState, w: f32, hgt: f32) -> Option<El> {
             fields::commit(s);
             s.themes.menu = None;
         });
-    let _ = w;
     Some(card)
 }
 
@@ -73,7 +72,7 @@ fn fonts(b: &Builder, p: TextPart, hgt: f32) -> El {
             .radius(r::SM)
             .items_center()
             .hover_fill(t.hover);
-        let mut words = col().grow(1.0).min_w(0.0).child(text(name).font(ty::ZONE_TITLE.family(family)).color(t.ink).truncate());
+        let mut words = col().grow(1.0).min_w(0.0).child(text(name).font(ty::ZONE_TITLE.lh(20.0).family(family)).color(t.ink).truncate());
         if let Some(a) = about {
             words = words.child(text(a.to_owned()).font(ty::META).color(t.mute));
         }

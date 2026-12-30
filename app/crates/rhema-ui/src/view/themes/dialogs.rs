@@ -47,10 +47,10 @@ fn leave(s: &AppState, then: Then) -> El {
     let name = s.themes.builder.as_ref().map(|b| b.name.text.trim().to_owned()).unwrap_or_default();
     let title = if name.is_empty() { "Save this theme?".to_owned() } else { format!("Save changes to {name}?") };
     let body = match then {
-        Then::Quit | Then::CloseWindow => "They will be lost if you close Rhema without saving.",
-        _ => "They will be lost if you leave without saving.",
+        Then::Quit | Then::CloseWindow => "Your changes will be lost if you close Rhema without saving.",
+        _ => "Your changes will be lost if you leave without saving.",
     };
-    card(title, format!("{body} Your outputs still show the last saved version.")).child(
+    card(title, format!("{body} Outputs keep showing the last saved version.")).child(
         row()
             .gap(sp::S2)
             .child(button(Some("Discard"), None, Variant::Neutral, Size::Regular).key("ask-discard").on_press(|s: &mut AppState, tx: &mut Tx| answer_leave(s, false, tx)))

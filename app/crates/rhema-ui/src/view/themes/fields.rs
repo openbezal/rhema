@@ -7,7 +7,7 @@ use rhema_program::Theme;
 use rune::{Color, Cursor, Drag, El, Icon, Phase, Shadow, TextEdit, Tx, el, icon, row, text, text_input};
 
 use super::super::widgets::grow;
-use super::state::{Builder, ColorField, FieldEdit, Menu, ThemesState};
+use super::state::{Builder, ColorField, FieldEdit, Menu, ThemesState, Typed};
 use super::{color, edit_draft};
 use crate::AppState;
 use crate::theme::{NAVE, h, r, sp, ty};
@@ -61,7 +61,7 @@ pub(super) fn commit(s: &mut AppState) {
 }
 
 /// A box that shows `value` and turns into a text field when pressed.
-fn typed_box(b: &Builder, id: String, label: &str, value: String, w: f32, commit_text: Rc<dyn Fn(&mut Theme, &str)>) -> El {
+fn typed_box(b: &Builder, id: String, label: &str, value: String, w: f32, commit_text: Typed) -> El {
     let t = &*NAVE;
     let key = format!("value-{id}");
     let shell = row().w(w).h(h::BUTTON_SMALL).radius(r::SM).px(sp::S2).items_center();
@@ -213,7 +213,7 @@ pub(super) fn segments<T: Copy + PartialEq + 'static>(id: &str, current: Option<
                 .grow(1.0)
                 .flex_basis(0.0)
                 .min_w(0.0)
-                .h(h::BUTTON_SMALL - 2.0)
+                .h(h::BUTTON_SMALL - 4.0)
                 .radius(r::SM)
                 .items_center()
                 .justify_center()

@@ -366,7 +366,7 @@ fn gradient(s: &ThemesState, b: &Builder, out: &mut Vec<El>) {
     if list.len() < rhema_program::sanitize::MAX_STOPS {
         out.push(
             row().h(h::BUTTON + sp::S2).items_center().child(
-                button(Some("Add a colour"), Some(&icons::PLUS), Variant::Quiet, Size::Small).key("stop-add").on_press(|s: &mut AppState| {
+                button(Some("Add a colour"), Some(&icons::PLUS), Variant::Quiet, Size::Small).key("stop-add").ml(-10.0).on_press(|s: &mut AppState| {
                     edit_draft(s, "", |t| {
                         if let Some(st) = stops_mut(&mut t.background)
                             && let [.., a, z] = st.as_slice()

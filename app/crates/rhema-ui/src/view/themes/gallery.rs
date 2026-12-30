@@ -43,9 +43,8 @@ pub(super) fn view(s: &AppState, w: f32, body_h: f32) -> El {
                 .on_press(|s: &mut AppState| s.themes.menu = if s.themes.menu == Some(Menu::New) { None } else { Some(Menu::New) }),
         );
     let chosen = selected(s);
-    let main = main_theme_id(s);
     let grid = |themes: &[Arc<Theme>]| {
-        row().flex_wrap().gap(sp::S4).children(themes.iter().map(|t| card(s, t, card_w, chosen.as_ref().is_some_and(|c| c.id == t.id), &main)))
+        row().flex_wrap().gap(sp::S4).children(themes.iter().map(|t| card(s, t, card_w, chosen.as_ref().is_some_and(|c| c.id == t.id))))
     };
     let own_part = if own.is_empty() {
         col()
@@ -85,7 +84,7 @@ fn section(name: &str) -> El {
     text(name.to_owned()).font(ty::META_STRONG).color(NAVE.mute).role("heading").pt(2.0).pb(sp::S2)
 }
 
-fn card(s: &AppState, theme: &Arc<Theme>, w: f32, on: bool, main: &str) -> El {
+fn card(s: &AppState, theme: &Arc<Theme>, w: f32, on: bool) -> El {
     let t = &*NAVE;
     let id = theme.id.clone();
     let mut pic = el().w(w).h(w * RATIO).radius(r::MD).child(thumb(s, format!("thumb-{id}"), theme, 0, Sample::Short, w, r::MD));
@@ -98,7 +97,6 @@ fn card(s: &AppState, theme: &Arc<Theme>, w: f32, on: bool, main: &str) -> El {
         // Green: in use. Red is only ever for what is on air.
         line.child(dot(6.0, t.ok)).child(text(listed(&users)).font(ty::META).color(t.soft).truncate())
     };
-    let _ = main;
     let (pick, open) = (id.clone(), id.clone());
     col()
         .key(format!("theme-{id}"))

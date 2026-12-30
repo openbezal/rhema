@@ -45,10 +45,10 @@ pub(super) fn screen(s: &AppState, w: f32, body_h: f32) -> El {
 }
 
 /// Popovers and questions, over everything.
-pub(super) fn overlays(s: &AppState, w: f32, hgt: f32) -> Vec<El> {
+pub(super) fn overlays(s: &AppState, hgt: f32) -> Vec<El> {
     let mut out = Vec::new();
     if s.themes.is_open() {
-        out.extend(popover::view(s, w, hgt));
+        out.extend(popover::view(s, hgt));
         out.extend(dialogs::view(s));
     }
     out

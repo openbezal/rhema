@@ -245,11 +245,14 @@ pub fn default_plate() -> Plate {
     Plate { color: Rgba([0x0b, 0x0f, 0x1f, 0xd9]), radius: 16.0, padding: 40.0 }
 }
 
+/// What finishing a typed value does to the draft.
+pub type Typed = Rc<dyn Fn(&mut Theme, &str)>;
+
 /// A value being typed, and what it does to the draft when finished.
 pub struct FieldEdit {
     pub id: String,
     pub edit: TextEdit,
-    pub commit: Rc<dyn Fn(&mut Theme, &str)>,
+    pub commit: Typed,
 }
 
 /// An element being dragged on the canvas.

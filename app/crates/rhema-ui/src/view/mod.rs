@@ -89,7 +89,7 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .child(atmos(w, hgt))
         .child(top_bar(s, lead))
         .child(body.grow(1.0).min_h(0.0));
-    root = root.children(themes::overlays(s, w, hgt));
+    root = root.children(themes::overlays(s, hgt));
     if s.ui.help_open {
         root = root.child(help_sheet());
     }
