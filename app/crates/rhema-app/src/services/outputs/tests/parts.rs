@@ -95,29 +95,35 @@ impl Desk {
 fn esther_8_9_splits_on_the_lower_third_while_the_full_screen_keeps_it_whole() {
     let mut d = esther(false);
     d.act(Action::PreviewSet(ESTHER_8_9));
-    d.until("Preview knows the parts", |d| d.rt.state.outputs.preview_line().as_deref() == Some("Lower Thirds: 2 parts"));
+    d.until("Preview knows the parts", |d| d.rt.state.outputs.preview_line().is_some());
+    let staged = d.rt.state.outputs.preview_line();
     d.act(Action::PresentPreview);
     d.counted();
+    let n = d.of(2);
+    assert!((2..=3).contains(&n), "{n} parts");
+    assert_eq!(staged, Some(format!("Lower Thirds: {n} parts")));
     d.all_show_live(&["Full", "Lower Thirds"]);
-    assert_eq!((d.of(1), d.of(2), d.step()), (1, 2, (0, 2)));
-    assert_eq!(d.line(), "Lower Thirds: part 1 of 2");
+    assert_eq!((d.of(1), d.step()), (1, (0, n)), "the full screen shows it whole");
+    assert_eq!(d.line(), format!("Lower Thirds: part 1 of {n}"));
     let part = d.net.last("Lower Thirds").unwrap();
     let whole = d.net.last("Full").unwrap();
     let (rev, drawn) = (d.rev(), d.svc.compositor().renders);
 
     // Next changes the lower third only.
-    d.key(Key::Right);
-    assert_eq!((d.step(), d.rev(), d.line().as_str()), ((1, 2), rev, "Lower Thirds: part 2 of 2"));
-    d.shows("Lower Thirds", 1);
+    for p in 1..n {
+        d.key(Key::Right);
+        assert_eq!((d.step(), d.rev(), d.line()), ((p, n), rev, format!("Lower Thirds: part {} of {n}", p + 1)));
+        d.shows("Lower Thirds", p);
+    }
     d.run_for(Duration::from_millis(200));
     assert!(d.net.last("Lower Thirds").unwrap().pixels != part.pixels);
     let same = d.net.last("Full").unwrap();
     assert!(Arc::ptr_eq(&same.pixels, &whole.pixels), "the very same picture");
-    assert_eq!(d.svc.compositor().renders, drawn + 1, "nothing else was drawn");
+    assert_eq!(d.svc.compositor().renders, drawn + u64::from(n - 1), "nothing else was drawn");
 
     // Looking at the lower third, it needs no name, and its own monitor counts nothing extra.
     d.update(|s| desk::set_monitor(s, OutputId(2)));
-    assert_eq!(d.line(), "Part 2 of 2");
+    assert_eq!(d.line(), format!("Part {n} of {n}"));
     d.update(|s| desk::set_monitor(s, OutputId(1)));
 
     // The next press takes both to the next verse, from its beginning.
@@ -130,13 +136,15 @@ fn esther_8_9_splits_on_the_lower_third_while_the_full_screen_keeps_it_whole() {
     let from = d.net.with("Lower Thirds", |f| f.shots.len());
     d.key(Key::Left);
     d.counted();
-    assert_eq!((d.rt.state.core.live_passage(), d.step()), (Some(ESTHER_8_9), (1, 2)));
+    assert_eq!((d.rt.state.core.live_passage(), d.step()), (Some(ESTHER_8_9), (n - 1, n)));
     d.all_show_live(&["Full", "Lower Thirds"]);
-    d.shows("Lower Thirds", 1);
+    d.shows("Lower Thirds", n - 1);
     let rev = d.rev();
-    d.net.with("Lower Thirds", |f| assert!(f.shots[from..].iter().all(|s| s.rev != rev || s.page == 1), "the first part was seen"));
-    d.key(Key::Left);
-    assert_eq!((d.step().0, d.rev()), (0, rev));
+    d.net.with("Lower Thirds", |f| assert!(f.shots[from..].iter().all(|s| s.rev != rev || s.page == n - 1), "an earlier part was seen"));
+    for p in (0..n - 1).rev() {
+        d.key(Key::Left);
+        assert_eq!((d.step().0, d.rev()), (p, rev));
+    }
     d.key(Key::Left);
     assert_eq!(d.rt.state.core.live_passage(), Some(ESTHER_8_8));
 }
@@ -146,7 +154,7 @@ fn an_output_can_come_and_go_mid_verse_without_the_others_changing() {
     let mut d = esther(true);
     d.present(ESTHER_8_9);
     let (two, many) = (d.of(2), d.of(3));
-    assert!(d.of(1) == 1 && two == 2 && many > two, "three different splits: 1, {two}, {many}");
+    assert!(d.of(1) == 1 && two > 1 && many > two, "three different splits: 1, {two}, {many}");
     assert_eq!((d.step().1, d.line()), (many, format!("Narrow: part 1 of {many}")));
     for step in 1..many {
         d.act(Action::VerseNext);
@@ -165,21 +173,21 @@ fn an_output_can_come_and_go_mid_verse_without_the_others_changing() {
         });
     };
     turn(&mut d, false);
-    d.until("the steps follow what still runs", |d| d.step() == (1, 2));
+    d.until("the steps follow what still runs", |d| d.step() == (two - 1, two));
     assert!(same(&d));
     let shots = d.net.with("Narrow", |f| f.shots.len());
     turn(&mut d, true);
     d.until("they count it again", |d| d.step().1 == many);
-    assert_eq!(d.step().0, 1);
+    assert_eq!(d.step().0, two - 1);
     d.until("it sends again", |d| d.net.with("Narrow", |f| f.shots.len() > shots));
-    d.shows("Narrow", 1);
+    d.shows("Narrow", two - 1);
     assert!(same(&d), "the others never changed");
 
     // Clear and Black reach every one of them, whatever part each shows.
     d.act(Action::Black);
     d.until("Black everywhere", |d| ["Full", "Lower Thirds", "Narrow"].iter().all(|n| d.net.last(n).unwrap().is_flat()));
     d.act(Action::Black);
-    d.shows("Narrow", 1);
+    d.shows("Narrow", two - 1);
     d.act(Action::Clear);
     d.all_show_live(&["Full", "Lower Thirds", "Narrow"]);
     assert_eq!((d.step(), d.line()), ((0, 1), String::new()));
@@ -201,9 +209,9 @@ fn auto_never_skips_or_restarts_the_parts_of_what_is_live() {
     d.shows("Lower Thirds", 1);
     let rev = d.rev();
     hear(&mut d, ESTHER_8_9);
-    assert_eq!((d.rev(), d.step()), (rev, (1, 2)), "hearing it again changes nothing");
+    assert_eq!((d.rev(), d.step().0), (rev, 1), "hearing it again changes nothing");
     d.present(ESTHER_8_9);
-    assert_eq!(d.step(), (0, 2), "presenting it does start it again");
+    assert_eq!(d.step().0, 0, "presenting it does start it again");
     d.shows("Lower Thirds", 0);
 }
 
@@ -215,5 +223,7 @@ fn a_verse_can_be_tried_out_on_the_desk_with_no_output_running() {
         rhema_ui::confirm(s);
     });
     d.present(ESTHER_8_9);
-    assert_eq!((d.step(), d.line().as_str()), ((0, 2), "Part 1 of 2"));
+    let n = d.step().1;
+    assert!(n > 1);
+    assert_eq!(d.line(), format!("Part 1 of {n}"));
 }

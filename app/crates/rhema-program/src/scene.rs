@@ -134,8 +134,9 @@ impl Pagination {
     /// lone word that paging cannot help. The operator is told when this is true.
     pub fn cuts_text(&self, theme: &Theme, width: u32, height: u32, m: &dyn Measurer) -> bool {
         let geo = Geometry::new(theme, width, height);
-        let (style, h) = layout::fit_reference(m, &self.reference, theme, &geo);
-        let reference_cut = m.measure(&self.reference, &[], &style, geo.inner.w).1 > h + 0.5;
+        let (style, size) = layout::fit_reference(m, &self.reference, theme, &geo);
+        let place = layout::regions(theme, &geo, size, self.secondary.is_some()).reference;
+        let reference_cut = m.measure(&self.reference, &[], &style, place.w).1 > place.h + 0.5;
         reference_cut || !self.fits_with(theme, width, height, m, false)
     }
 
