@@ -85,3 +85,12 @@ fn a_rejected_bookless_verse_does_not_extend_context() {
     assert!(refs(&s.say("Revelation 20:22")).is_empty());
     assert_eq!(refs(&s.at(5_000).say("22:20")), vec!["REV 22:20"]);
 }
+
+#[test]
+fn a_withdrawn_card_can_be_cited_again_at_once() {
+    let mut s = Session::kjv();
+    assert_eq!(refs(&s.at(1_000).partial("John 3:16")), vec!["JHN 3:16"]);
+    let ev = s.at(1_500).say("John 3:18");
+    assert!(ev.iter().any(|e| matches!(&e.event, DetectionEvent::Withdrawn { .. })));
+    assert_eq!(refs(&s.at(2_500).say("John 3:16")), vec!["JHN 3:16"]);
+}

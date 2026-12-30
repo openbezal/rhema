@@ -387,6 +387,8 @@ impl Detector {
             for p in &prior_partial {
                 if !resolved.hits.iter().any(|h| h.passage == *p) {
                     events.push(DetectionEvent::Withdrawn { passage: *p });
+                    // The card is gone: citing the verse again must show it, not be deduped.
+                    self.recent.retain(|(q, _)| q != p);
                 }
             }
         }
