@@ -151,6 +151,8 @@ pub struct SessionContent {
     pub detections: Vec<DetectionEntry>,
     pub suggestions: Vec<SuggestionEntry>,
     pub live_log: Vec<LiveLogEntry>,
+    /// Journaled queue/detection/suggestion/Live entries that could not be read and were left out.
+    pub unreadable: usize,
 }
 
 /// What the Recovery prompt says (STT-63): "Recovered Sunday 09:02: 412 transcript lines, 6 queue items."
@@ -249,9 +251,24 @@ impl Journal {
     }
 
     /// The Recovery prompt for a session left open by a crash or a non-empty quit; `None` if every
-    /// session ended or the open one is empty.
+    /// session ended or no open one holds anything.
+    ///
+    /// The newest open session **with content** is offered, so an empty session stamped later (a
+    /// crash right after launch, a clock that was ahead) never hides the service behind it.
     pub fn recovery(&self) -> Result<Option<Recovery>, JournalError> {
-        let Some(session) = self.open_session()? else {
+        let session = self
+            .conn
+            .query_row(
+                "SELECT id, title, started_at, ended_at, end_reason, app_version FROM sessions s
+                  WHERE ended_at IS NULL
+                    AND (EXISTS (SELECT 1 FROM segments WHERE session_id = s.id)
+                      OR EXISTS (SELECT 1 FROM events WHERE session_id = s.id))
+                  ORDER BY started_at DESC LIMIT 1",
+                [],
+                session_row,
+            )
+            .optional()?;
+        let Some(session) = session else {
             return Ok(None);
         };
         let c = self.load(&session.id)?;
@@ -260,6 +277,7 @@ impl Journal {
             && c.detections.is_empty()
             && c.suggestions.is_empty()
             && c.live_log.is_empty()
+            && c.unreadable == 0
         {
             return Ok(None);
         }
@@ -272,11 +290,26 @@ impl Journal {
         }))
     }
 
+    /// Opens a new session. There is only ever one open session: any other still open is ended in
+    /// the same transaction (`recovered_new` if it holds anything, so it shows in Past sessions
+    /// instead of staying open and invisible; `clean_quit` if empty).
     pub fn start_session(&mut self, s: &NewSession) -> Result<(), JournalError> {
-        self.conn.execute(
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "UPDATE sessions SET ended_at = ?1, end_reason = CASE
+                 WHEN EXISTS (SELECT 1 FROM segments WHERE session_id = sessions.id)
+                   OR EXISTS (SELECT 1 FROM events WHERE session_id = sessions.id)
+                 THEN 'recovered_new' ELSE 'clean_quit' END
+              WHERE ended_at IS NULL",
+            [clock::now()],
+        )?;
+        tx.execute(
             "INSERT INTO sessions (id, title, started_at, app_version) VALUES (?1, ?2, ?3, ?4)",
             params![s.id, s.title, s.started_at, s.app_version],
         )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -355,30 +388,51 @@ impl Journal {
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
-        let latest = |kind: EventKind| -> Result<Option<Value>, JournalError> {
-            let text: Option<String> = self
-                .conn
-                .query_row("SELECT payload FROM events WHERE session_id = ?1 AND kind = ?2 ORDER BY seq DESC LIMIT 1", params![session, kind.as_str()], |r| r.get(0))
-                .optional()?;
-            text.map(|t| serde_json::from_str(&t).map_err(|e| JournalError::Payload(e.to_string())))
-                .transpose()
+        // A payload that cannot be read (a writer bug, another build's shape) is left out and
+        // counted. It must never make the transcript, recovery or the New-session export fail.
+        let mut unreadable = 0usize;
+        let mut snapshot = |kind: EventKind| -> Result<Vec<Value>, JournalError> {
+            let mut stmt = self.conn.prepare(
+                "SELECT payload FROM events WHERE session_id = ?1 AND kind = ?2 ORDER BY seq DESC",
+            )?;
+            let rows =
+                stmt.query_map(params![session, kind.as_str()], |r| r.get::<_, String>(0))?;
+            // Newest first: the newest snapshot that is a list wins.
+            for text in rows {
+                match serde_json::from_str::<Value>(&text?) {
+                    Ok(Value::Array(items)) => return Ok(items),
+                    _ => unreadable += 1,
+                }
+            }
+            Ok(Vec::new())
         };
-        fn list<T: serde::de::DeserializeOwned>(v: Option<Value>) -> Result<Vec<T>, JournalError> {
-            v.map_or_else(
-                || Ok(Vec::new()),
-                |v| serde_json::from_value(v).map_err(|e| JournalError::Payload(e.to_string())),
-            )
+        let queue = snapshot(EventKind::QueueSnapshot)?;
+        let detections = snapshot(EventKind::DetectionsSnapshot)?;
+        let suggestions = snapshot(EventKind::SuggestionsSnapshot)?;
+        fn entries<T: serde::de::DeserializeOwned>(
+            items: Vec<Value>,
+            unreadable: &mut usize,
+        ) -> Vec<T> {
+            items
+                .into_iter()
+                .filter_map(|v| {
+                    let entry = serde_json::from_value(v).ok();
+                    if entry.is_none() {
+                        *unreadable += 1;
+                    }
+                    entry
+                })
+                .collect()
         }
-        let queue = list(latest(EventKind::QueueSnapshot)?)?;
-        let detections = list(latest(EventKind::DetectionsSnapshot)?)?;
-        let suggestions = list(latest(EventKind::SuggestionsSnapshot)?)?;
+        let queue = entries(queue, &mut unreadable);
+        let detections = entries(detections, &mut unreadable);
+        let suggestions = entries(suggestions, &mut unreadable);
         let mut stmt = self.conn.prepare("SELECT payload FROM events WHERE session_id = ?1 AND kind IN ('live_present','live_clear') ORDER BY seq")?;
-        let live_log = stmt
+        let live = stmt
             .query_map([session], |r| r.get::<_, String>(0))?
-            .map(|t| -> Result<LiveLogEntry, JournalError> {
-                serde_json::from_str(&t?).map_err(|e| JournalError::Payload(e.to_string()))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+            .map(|t| Ok(serde_json::from_str::<Value>(&t?).unwrap_or(Value::Null)))
+            .collect::<Result<Vec<Value>, JournalError>>()?;
+        let live_log: Vec<LiveLogEntry> = entries(live, &mut unreadable);
         Ok(SessionContent {
             session: row,
             transcript,
@@ -386,6 +440,7 @@ impl Journal {
             detections,
             suggestions,
             live_log,
+            unreadable,
         })
     }
 

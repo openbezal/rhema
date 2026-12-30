@@ -58,19 +58,14 @@ const SECRET_KEY_PARTS: &[&str] = &[
     "bearer",
 ];
 
-/// Text markers after which the next run of non-delimiter characters is a credential.
-const TEXT_MARKERS: &[&str] = &[
-    "bearer ",
-    "token=",
-    "token:",
-    "token\":\"",
-    "apikey=",
-    "api_key=",
-    "apikey\":\"",
-    "password=",
-    "authorization: ",
-    "x-rhema-token: ",
+/// Words that name a credential in text. The value after `key: value`, `key=value`,
+/// `"key": "value"` or `key: Some("value")` is replaced.
+const TEXT_KEYS: &[&str] = &[
+    "token", "apikey", "api_key", "api-key", "password", "passwd", "secret",
 ];
+
+/// `Authorization` schemes: the credential is the word after the scheme.
+const AUTH_SCHEMES: &[&str] = &["bearer", "token", "basic", "digest"];
 
 impl Redactor {
     pub fn new(secrets: &[String]) -> Self {
@@ -85,10 +80,7 @@ impl Redactor {
         for s in &self.secrets {
             out = out.replace(s.as_str(), REDACTED);
         }
-        for m in TEXT_MARKERS {
-            out = redact_after_marker(&out, m);
-        }
-        out
+        redact_credentials(&redact_url_userinfo(&out))
     }
 
     pub fn json(&self, v: &Value) -> Value {
@@ -121,30 +113,133 @@ impl Redactor {
     }
 }
 
-fn redact_after_marker(s: &str, marker: &str) -> String {
+fn is_value_end(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '"' | '\'' | '&' | ',' | ';' | ')' | ']' | '}' | '\\')
+}
+
+/// Skips any of `chars` at `at`, returning the new offset.
+fn skip(s: &str, mut at: usize, chars: &[char]) -> usize {
+    while let Some(c) = s.get(at..).and_then(|r| r.chars().next())
+        && chars.contains(&c)
+    {
+        at += c.len_utf8();
+    }
+    at
+}
+
+/// The byte range of a value starting at `at`: up to the closing quote when it is quoted,
+/// otherwise up to the next delimiter. `None` when there is nothing to hide.
+fn value_at(s: &str, at: usize) -> Option<(usize, usize)> {
+    let at = skip(s, at, &['\\']);
+    let rest = s.get(at..)?;
+    let (start, len) = match rest.chars().next()? {
+        q @ ('"' | '\'') => (
+            at + 1,
+            rest.get(1..)?
+                .find([q, '\\', '\n'])
+                .unwrap_or(rest.len() - 1),
+        ),
+        _ => (at, rest.find(is_value_end).unwrap_or(rest.len())),
+    };
+    let already = s.get(start..)?.starts_with(REDACTED);
+    (len > 0 && !already).then_some((start, start + len))
+}
+
+/// After a key name ending at `at`: `[quote] [space] (:|=) [space] [Some(]` and then the value.
+fn keyed_value(s: &str, lower: &str, at: usize) -> Option<(usize, usize)> {
+    let at = skip(s, at, &['\\', '"', '\'']);
+    let at = skip(s, at, &[' ', '\t']);
+    if !matches!(s.get(at..)?.chars().next()?, ':' | '=') {
+        return None;
+    }
+    let mut at = skip(s, at + 1, &[' ', '\t']);
+    if lower.get(at..)?.starts_with("some(") {
+        at += "some(".len();
+    }
+    value_at(s, at)
+}
+
+/// Replaces credentials that follow a telltale word (`Authorization: Token …`, `token=…`,
+/// `password: "…"`, `Bearer …`).
+fn redact_credentials(s: &str) -> String {
     let lower = s.to_ascii_lowercase();
     let mut out = String::with_capacity(s.len());
-    let mut pos = 0;
-    while let Some(i) = lower.get(pos..).and_then(|rest| rest.find(marker)) {
-        let start = pos + i + marker.len();
-        out.push_str(s.get(pos..start).unwrap_or_default());
-        let rest = s.get(start..).unwrap_or_default();
-        if rest.starts_with(REDACTED) {
-            out.push_str(REDACTED);
-            pos = start + REDACTED.len();
+    let (mut copied, mut i) = (0, 0);
+    while i < s.len() {
+        let Some(rest) = lower.get(i..) else {
+            // Not a character boundary.
+            i += 1;
             continue;
+        };
+        let (key_len, span) = if rest.starts_with("authorization") {
+            let end = i + "authorization".len();
+            let span = keyed_value(s, &lower, end).map(|(start, word_end)| {
+                // `Token <key>`: the scheme alone is not the secret, the next word is.
+                let scheme = lower.get(start..word_end).unwrap_or_default();
+                let next = AUTH_SCHEMES
+                    .contains(&scheme)
+                    .then(|| s.get(word_end..)?.strip_prefix(' ').map(|_| word_end + 1))
+                    .flatten()
+                    .and_then(|at| {
+                        s.get(at..)?
+                            .find(is_value_end)
+                            .or(Some(s.len() - at))
+                            .map(|n| at + n)
+                    });
+                (
+                    start,
+                    next.filter(|e| *e > word_end + 1).unwrap_or(word_end),
+                )
+            });
+            (end - i, span)
+        } else if rest.starts_with("bearer ") {
+            let end = i + "bearer".len();
+            (end - i, value_at(s, skip(s, end, &[' '])))
+        } else if let Some(k) = TEXT_KEYS.iter().find(|k| rest.starts_with(**k)) {
+            (k.len(), keyed_value(s, &lower, i + k.len()))
+        } else {
+            i += 1;
+            continue;
+        };
+        match span {
+            Some((start, end)) => {
+                out.push_str(s.get(copied..start).unwrap_or_default());
+                out.push_str(REDACTED);
+                copied = end;
+                i = end;
+            }
+            None => i += key_len,
         }
-        let end = rest
+    }
+    out.push_str(s.get(copied..).unwrap_or_default());
+    out
+}
+
+/// Replaces the password (or a lone user-info token) in `scheme://user:password@host` URLs.
+fn redact_url_userinfo(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let (mut copied, mut from) = (0, 0);
+    while let Some(i) = s.get(from..).and_then(|r| r.find("://")) {
+        let start = from + i + 3;
+        let rest = s.get(start..).unwrap_or_default();
+        let len = rest
             .find(|c: char| {
-                c.is_whitespace() || matches!(c, '"' | '\'' | '&' | ',' | ';' | ')' | ']' | '}')
+                c.is_whitespace() || matches!(c, '/' | '?' | '#' | '"' | '\'' | '<' | '>')
             })
             .unwrap_or(rest.len());
-        if end > 0 {
-            out.push_str(REDACTED);
+        let authority = rest.get(..len).unwrap_or_default();
+        if let Some(at) = authority.rfind('@') {
+            let userinfo = authority.get(..at).unwrap_or_default();
+            let secret_from = userinfo.find(':').map_or(0, |c| c + 1);
+            if at > secret_from {
+                out.push_str(s.get(copied..start + secret_from).unwrap_or_default());
+                out.push_str(REDACTED);
+                copied = start + at;
+            }
         }
-        pos = start + end;
+        from = start + len;
     }
-    out.push_str(s.get(pos..).unwrap_or_default());
+    out.push_str(s.get(copied..).unwrap_or_default());
     out
 }
 
@@ -310,5 +405,36 @@ mod tests {
         let once = r.text("token=abc é token=[redacted]");
         assert_eq!(once, "token=[redacted] é token=[redacted]");
         assert_eq!(r.text(&once), once);
+    }
+
+    #[test]
+    fn unlisted_credentials_are_scrubbed_in_every_shape_they_get_logged_in() {
+        let r = Redactor::new(&[]);
+        for line in [
+            // Deepgram's scheme is `Token <key>`, a proxy's is `Basic <base64>`.
+            "GET /v1/listen Authorization: Token LEAKED-KEY-1 Host: api.deepgram.com",
+            "headers: {\"authorization\": \"Token LEAKED-KEY-1\"}",
+            "Proxy-Authorization: Basic LEAKED-KEY-1",
+            // `{:?}` of a config struct, and pretty JSON.
+            "HttpConfig { port: 8080, token: Some(\"LEAKED-KEY-1\"), workers: 4 }",
+            "ProxyConfig { password: \"LEAKED-KEY-1\" }",
+            "{ \"token\": \"LEAKED-KEY-1\" }",
+            "api_key: LEAKED-KEY-1",
+            "apiKey = 'LEAKED-KEY-1'",
+            "secret=LEAKED-KEY-1",
+            // Credentials inside a URL.
+            "connecting through http://alice:LEAKED-KEY-1@proxy.example:3128/",
+        ] {
+            let out = r.text(line);
+            assert!(!out.contains("LEAKED-KEY-1"), "leaked: {out}");
+            assert_eq!(r.text(&out), out, "not idempotent: {line}");
+        }
+        // Ordinary text around the markers survives.
+        assert_eq!(
+            r.text("remote token rotated; 3 tokens kept, see https://example.com/a:b@c"),
+            "remote token rotated; 3 tokens kept, see https://example.com/a:b@c"
+        );
+        let out = r.text("Authorization: Token abc Host: api.deepgram.com");
+        assert!(out.ends_with("Host: api.deepgram.com"), "{out}");
     }
 }

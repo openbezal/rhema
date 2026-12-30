@@ -622,4 +622,20 @@ mod tests {
             vec![Section::Settings]
         );
     }
+
+    #[test]
+    fn set_aside_takes_the_wal_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(PROFILE_FILE);
+        let mut p = fresh(dir.path());
+        p.write(0, vec![(Section::Settings, obj(json!({"gain_db": 3.0})))])
+            .unwrap();
+        std::mem::forget(p);
+        let moved = set_aside(&path, "20261230").unwrap();
+        assert!(!dir.path().join(format!("{PROFILE_FILE}-wal")).exists());
+        // The set-aside copy is still a complete database: its WAL went with it.
+        let got = salvage(&moved);
+        assert_eq!(got.get(&Section::Settings).unwrap()["gain_db"], 3.0);
+        assert!(matches!(Profile::open(&path), OpenOutcome::Created(_)));
+    }
 }
