@@ -154,6 +154,12 @@ pub fn build(opts: &BuildOptions<'_>) -> Result<BuildReport, BuildError> {
             errors.push(format!("{}: in the source but not in the spec", t.code));
         }
     }
+    for s in &spec.translations {
+        let n = loaded.iter().filter(|t| t.code == s.code).count();
+        if n > 1 {
+            errors.push(format!("{}: delivered {n} times by the source", s.code));
+        }
+    }
     let mut valid = Vec::new();
     for s in &spec.translations {
         let Some(i) = loaded.iter().position(|t| t.code == s.code) else {

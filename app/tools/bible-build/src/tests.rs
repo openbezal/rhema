@@ -304,3 +304,44 @@ fn a_non_empty_legacy_wal_is_refused() {
     let err = f.build(&spec_json(SPEC_CODES, "[]", None), &f.out("rhema.db"), None, false).unwrap_err();
     assert!(err.to_string().contains("non-empty -wal"), "{err}");
 }
+
+/// A source that delivers the same code twice (a future reader with two files for one code).
+struct Twice(PathBuf);
+
+impl crate::Source for Twice {
+    fn kind(&self) -> crate::SourceKind {
+        crate::SourceKind::LegacyDb
+    }
+    fn load(&self) -> Result<Vec<crate::SourceTranslation>, BuildError> {
+        let mut all = LegacyDb::new(&self.0).load()?;
+        let mut again = all.iter().find(|t| t.code == "KJV").cloned().expect("KJV in the fixture");
+        for v in &mut again.verses {
+            v.text = format!("other {}", v.text);
+        }
+        all.push(again);
+        Ok(all)
+    }
+}
+
+#[test]
+fn a_code_delivered_twice_by_the_source_fails() {
+    // DATA-01: nothing is skipped silently. The second KJV used to be dropped without a word,
+    // and which of the two was built depended on the source's order.
+    let f = Fixture::new(|_| {});
+    let out = f.out("rhema.db");
+    let src = Twice(f.legacy.clone());
+    let e = build(&BuildOptions { source: &src, spec_text: &spec_json(SPEC_CODES, "[]", None), cross_references: None, out: out.clone(), force: false })
+        .unwrap_err();
+    assert!(validation_errors(e).contains("KJV: delivered 2 times by the source"));
+    assert!(!out.exists());
+}
+
+#[test]
+fn the_finished_file_can_be_fsynced() {
+    // Windows refuses FlushFileBuffers on a handle without write access, so syncing through a
+    // read-only handle failed every build there (DATA-05, DATA-12). Only Windows can fail this.
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("x.db");
+    std::fs::write(&p, b"x").unwrap();
+    crate::write::fsync_file(&p).unwrap();
+}
