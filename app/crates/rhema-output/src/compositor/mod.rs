@@ -203,6 +203,9 @@ struct Shown {
 /// output's first).
 type PageKey = (PresentRev, Vec<(String, u64, u32, u32)>);
 
+/// How long after a picture failed completely to try it again.
+const RETRY: std::time::Duration = std::time::Duration::from_secs(1);
+
 struct Compositor {
     shared: Arc<Shared>,
     epoch: u64,
@@ -234,7 +237,8 @@ impl Compositor {
 
     fn run(mut self) {
         let mut seen = 0;
-        while let Some(job) = self.shared.mail.take(self.epoch, seen) {
+        let mut retry = None;
+        while let Some(job) = self.shared.mail.take(self.epoch, seen, retry) {
             seen = job.seq;
             let before = (self.shared.health(), self.shared.pages());
             let mut turn = catch_unwind(AssertUnwindSafe(|| self.turn(&job)));
@@ -249,6 +253,9 @@ impl Compositor {
                 return;
             }
             let problem = turn.unwrap_or(Some(Problem::HoldingLastPicture));
+            // A verse that could not be drawn is tried again until it can, or something newer is
+            // wanted. Looks that did draw are not drawn again.
+            retry = (problem == Some(Problem::HoldingLastPicture)).then_some(RETRY);
             self.shared.set_problem(problem);
             let _ = catch_unwind(AssertUnwindSafe(|| self.check_text(&job)));
             self.shared.mail.finish(self.epoch, seen);

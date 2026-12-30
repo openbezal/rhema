@@ -74,6 +74,9 @@ pub struct OutputService {
     /// Outputs with a configure/stop in flight, and the wake-up for callers waiting their turn.
     busy: Mutex<HashSet<OutputId>>,
     busy_cv: Condvar,
+    /// Held from reading the registry to handing the list over, so an older list of outputs
+    /// never replaces a newer one. No sink is touched while it is held.
+    publishing: Mutex<()>,
     next_gen: AtomicU64,
     next_trace: AtomicU64,
     watchdog: Option<JoinHandle<()>>,
@@ -97,6 +100,7 @@ impl OutputService {
             registry: Mutex::new(HashMap::new()),
             busy: Mutex::new(HashSet::new()),
             busy_cv: Condvar::new(),
+            publishing: Mutex::new(()),
             next_gen: AtomicU64::new(1),
             next_trace: AtomicU64::new(1),
             watchdog: Some(watchdog),
@@ -325,6 +329,7 @@ impl OutputService {
     }
 
     fn publish_bindings(&self) {
+        let _turn = self.publishing.lock();
         let bindings: Vec<Binding> = {
             let map = self.registry.lock();
             let mut ids: Vec<&OutputId> = map.keys().collect();

@@ -69,3 +69,47 @@ fn three_outputs_with_different_themes_run_independently() {
     assert_eq!(outs[0].last().unwrap().1, 2, "the stopped one got nothing more");
     Arc::try_unwrap(svc).ok().unwrap().shutdown();
 }
+
+/// Outputs start and stop on their own threads. One that starts must never drop out of the list
+/// because another one's older list was handed over later: it would look live, and never get a
+/// Clear.
+#[test]
+fn outputs_started_at_the_same_moment_all_get_the_picture() {
+    let svc = OutputService::start(ServiceOptions::default()).unwrap();
+    for round in 1..=150u64 {
+        let go = std::sync::Barrier::new(8);
+        std::thread::scope(|s| {
+            for i in 1..=8 {
+                let (svc, go) = (&svc, &go);
+                s.spawn(move || {
+                    go.wait();
+                    svc.configure(OutputId(i), OutputConfig::tap(64, 36, AlphaMode::None)).unwrap();
+                });
+            }
+        });
+        svc.submit(cleared(round, ClearMode::Black));
+        assert!(svc.wait_idle(LONG));
+        for i in 1..=8 {
+            assert!(svc.latest_frame(OutputId(i)).is_some(), "round {round}: output {i} got no picture");
+        }
+    }
+}
+
+/// A verse that could not be drawn is tried again without the operator doing anything.
+#[test]
+fn a_failed_verse_is_drawn_as_soon_as_drawing_works_again() {
+    let svc = OutputService::start(ServiceOptions::default()).unwrap();
+    let out = Sent::default();
+    svc.configure(OutputId(1), out.output(theme::CLASSIC_DARK, AlphaMode::None)).unwrap();
+    svc.submit(john(1));
+    wait_for(LONG, || out.last().filter(|l| l.1 == 1));
+    // The theme, the plain theme, and the plain theme on a fresh graphics device all fail.
+    for _ in 0..3 {
+        svc.inject(rhema_output::Fault::Error);
+    }
+    svc.submit(john(2));
+    assert!(svc.wait_idle(LONG));
+    assert!(svc.health().problem.is_some() && out.last().unwrap().1 == 1);
+    wait_for(LONG, || out.last().filter(|l| l.1 == 2));
+    wait_for(LONG, || svc.health().problem.is_none().then_some(()));
+}

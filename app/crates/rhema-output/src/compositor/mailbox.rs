@@ -132,20 +132,27 @@ impl Mailbox {
     }
 
     /// Wait for something to change since `seen`. `None` = stop (or this thread was replaced).
-    pub fn take(&self, epoch: u64, seen: u64) -> Option<Job> {
+    /// With `retry`, hand out the same work again after that long even if nothing changed.
+    pub fn take(&self, epoch: u64, seen: u64, retry: Option<Duration>) -> Option<Job> {
+        let again = retry.map(|d| Instant::now() + d);
         let mut g = self.inner.lock();
         loop {
             if g.stop || g.epoch != epoch {
                 return None;
             }
-            if g.seq != seen || g.force {
+            if g.seq != seen || g.force || again.is_some_and(|t| Instant::now() >= t) {
                 g.busy_since = Some(Instant::now());
                 let job = Job { want: g.want.clone(), seq: g.seq, force: std::mem::take(&mut g.force) };
                 drop(g);
                 self.cv.notify_all(); // the watchdog times this turn
                 return Some(job);
             }
-            self.cv.wait(&mut g);
+            match again {
+                Some(t) => {
+                    self.cv.wait_until(&mut g, t);
+                }
+                None => self.cv.wait(&mut g),
+            }
         }
     }
 
