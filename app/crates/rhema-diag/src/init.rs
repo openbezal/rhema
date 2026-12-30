@@ -26,6 +26,7 @@ pub const NOISY_TARGETS: &[&str] = &[
     "tiny_http",
     "rustls",
     "tungstenite",
+    "tokio_tungstenite",
 ];
 
 /// Log file stem: the live file is `rhema.log`.
