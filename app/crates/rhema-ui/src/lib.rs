@@ -11,6 +11,7 @@ pub mod freeze;
 pub mod icons;
 pub mod keymap;
 pub mod listening;
+pub mod outputs;
 pub mod theme;
 mod view;
 
@@ -23,9 +24,9 @@ use rune::{TextEdit, Tx};
 
 pub use bible::BibleView;
 pub use listening::Listening;
-pub use view::{LIST_KEY, columns, desk, verse_key};
+pub use view::{LIST_KEY, columns, desk, screen_window, verse_key};
 
-/// Where effects go: the effect runner in `rhema-app` (a stub sink until `rhema-output` lands).
+/// Where effects go: the effect runner in `rhema-app` (`rhema-app::effects`).
 pub trait EffectSink {
     fn run(&mut self, effects: Vec<Effect>);
 }
@@ -41,6 +42,7 @@ pub struct AppState {
     pub core: Core,
     pub ui: UiState,
     pub listening: Listening,
+    pub outputs: outputs::Outputs,
     /// The feed clock (the app clock while running; fixed in snapshots). Every `Core` input is
     /// stamped with it.
     pub now: Millis,
@@ -126,6 +128,7 @@ impl AppState {
             core,
             ui: UiState::default(),
             listening: Listening::default(),
+            outputs: outputs::Outputs::default(),
             now: Millis(0),
             services,
         }
@@ -213,6 +216,7 @@ pub fn apply(s: &mut AppState, input: Input) -> Outcome {
     for e in effects {
         match e {
             Effect::Notice(text) => s.toast(text),
+            Effect::MainTheme(name) => outputs::set_main_theme(s, &name),
             e => work.push(e),
         }
     }
@@ -292,14 +296,24 @@ pub fn toggle_listening(s: &mut AppState, via: OperatorVia) {
     };
 }
 
-/// Escape, layered (CTL `ui.escape`): dialog → picker/help → search text → field focus → Clear.
+/// Escape, layered (CTL `ui.escape`): dialog → picker/help → search text → field focus →
+/// Outputs screen → Clear.
 pub fn escape(s: &mut AppState, tx: &mut Tx) {
-    if s.ui.confirm.take().is_some() {
+    if s.ui.confirm.take().is_some() || s.outputs.ask.take().is_some() {
         return;
     }
-    if s.ui.picker_open || s.ui.help_open {
+    if s.ui.picker_open || s.ui.help_open || s.outputs.menu_open {
         s.ui.picker_open = false;
+        s.outputs.menu_open = false;
         s.ui.help_open = false;
+        return;
+    }
+    if s.outputs.open {
+        if tx.text_focused() {
+            tx.blur();
+        } else {
+            outputs::close(s);
+        }
         return;
     }
     if tx.text_focused() {
@@ -372,6 +386,7 @@ pub fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= freeze::sync(s);
+    changed |= outputs::poll(s);
     if s.ui.toast.as_ref().is_some_and(|m| s.now >= m.until) {
         s.ui.toast = None;
         changed = true;

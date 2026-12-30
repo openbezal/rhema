@@ -185,47 +185,62 @@ pub fn switch(key: &str, label: &str, on: bool) -> El {
         .child(track)
 }
 
+/// A row of choices, one of them on (08 §10 Segmented). `pick(i)` runs when one is pressed.
+pub fn segments(key: &str, label: &str, options: &[&str], on: Option<usize>, pick: impl Fn(&mut crate::AppState, usize) + Clone + 'static) -> El {
+    let t = &*NAVE;
+    row().key(key.to_owned()).role("radiogroup").label(label.to_owned()).padding(3.0).gap(2.0).radius(r::MD).fill(t.well).children(options.iter().enumerate().map(|(i, name)| {
+        let chosen = on == Some(i);
+        let pick = pick.clone();
+        let item = row()
+            .key(format!("{key}-{i}"))
+            .role("radio")
+            .label((*name).to_owned())
+            .checked(chosen)
+            .focusable(true)
+            .h(h::SEGMENT)
+            .grow(1.0)
+            .flex_basis(0.0)
+            .px(sp::S2)
+            .radius(r::SM)
+            .items_center()
+            .justify_center()
+            .hover_group()
+            .child(text((*name).to_owned()).font(ty::SMALL_BUTTON).color(if chosen { t.ink } else { t.mute }).group_color(if chosen { t.ink } else { t.soft }))
+            .on_press(move |s: &mut crate::AppState| pick(s, i));
+        if chosen { item.fill(t.raise) } else { item }
+    }))
+}
+
+/// A shadowed list of choices under a header button.
+pub fn menu(key: &str) -> El {
+    let t = &*NAVE;
+    col().key(key.to_owned()).role("menu").padding(6.0).gap(2.0).radius(r::MD).fill(t.raise).box_shadow(Shadow { x: 0.0, y: 8.0, blur: 24.0, spread: 0.0, color: t.drop, inset: false })
+}
+
+/// One choice in a list or menu: a check when on, a name, and an optional muted note.
+pub fn choice(key: String, role: &'static str, label: &str, note: Option<String>, on: bool) -> El {
+    let t = &*NAVE;
+    let mut item = row()
+        .key(key)
+        .role(role)
+        .label(label.to_owned())
+        .checked(on)
+        .focusable(true)
+        .h(h::BUTTON_SMALL + 4.0)
+        .px(sp::S2)
+        .gap(sp::S2)
+        .radius(r::SM)
+        .items_center()
+        .hover_fill(t.well)
+        .child(el().w(sp::ICON).child(if on { icon(&crate::icons::CHECK, sp::ICON).color(t.accent) } else { el() }))
+        .child(text(label.to_owned()).font(ty::BASE_MEDIUM).color(t.ink).shrink().truncate());
+    if let Some(n) = note {
+        item = item.child(grow()).child(text(n).font(ty::META).color(t.mute).truncate());
+    }
+    item
+}
+
 /// A dot, `d` points across.
 pub fn dot(d: f32, c: Color) -> El {
     el().size(d, d).radius(d / 2.0).fill(c)
-}
-
-/// The `screen` placeholder background: three soft radials over the base (08 §1 `screen`).
-pub fn screen_bg(w: f32, hgt: f32) -> El {
-    let t = &*NAVE;
-    let layer = |cx: f32, cy: f32, rx: f32, ry: f32, c: Color, stop: f32| {
-        el().absolute(0.0, 0.0).size(w, hgt).radial_gradient(
-            [cx, cy],
-            [rx, ry],
-            [(0.0, c), (stop, c.alpha(0.0))],
-        )
-    };
-    el().absolute(0.0, 0.0)
-        .size(w, hgt)
-        .fill(t.screen_base)
-        .child(layer(
-            0.5,
-            1.0,
-            w * 0.8 * 0.7,
-            hgt * 0.7 * 0.7,
-            t.screen_green,
-            1.0,
-        ))
-        .child(layer(
-            0.2,
-            0.1,
-            w * 0.9 * 0.6,
-            hgt * 0.8 * 0.6,
-            t.screen_rose,
-            1.0,
-        ))
-        .child(layer(
-            0.85,
-            0.2,
-            w * 0.9 * 0.6,
-            hgt * 0.8 * 0.6,
-            t.screen_blue,
-            1.0,
-        ))
-        .inert()
 }

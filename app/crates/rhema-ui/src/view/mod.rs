@@ -4,6 +4,8 @@ mod bible;
 pub use bible::{LIST_KEY, verse_key};
 mod detections;
 mod hearing;
+mod outputs;
+pub use outputs::screen_window;
 mod screens;
 mod widgets;
 
@@ -75,6 +77,7 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let (w, hgt) = cx.window_size();
     let lead = cx.chrome_insets().leading;
     let body = match s.ui.product {
+        _ if s.outputs.open => outputs::screen(s, w, hgt),
         Product::Bible => desk_columns(s, w, hgt),
         Product::Songs => coming_soon("Songs"),
         Product::Streaming => coming_soon("Streaming"),
@@ -92,6 +95,9 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
     if let Some(c) = &s.ui.confirm {
         root = root.child(confirm_dialog(&c.question));
+    }
+    if let Some(a) = &s.outputs.ask {
+        root = root.child(outputs::ask_dialog(a));
     }
     if let Some(msg) = &s.ui.toast {
         root = root.child(toast(msg, w, hgt));
@@ -146,7 +152,10 @@ fn top_bar(s: &AppState, lead: f32) -> El {
                     .color(if on { t.ink } else { t.mute })
                     .group_color(if on { t.ink } else { t.soft }),
             )
-            .on_press(move |s: &mut AppState| s.ui.product = p);
+            .on_press(move |s: &mut AppState| {
+                crate::outputs::close(s);
+                s.ui.product = p;
+            });
         if on {
             item = item.fill(t.raise).box_shadow(rune::Shadow {
                 x: 0.0,
@@ -270,19 +279,7 @@ fn top_bar(s: &AppState, lead: f32) -> El {
         .child(products)
         .child(grow())
         .child(state)
-        .child(
-            button(
-                Some("Outputs"),
-                Some(&icons::CAST),
-                Variant::Quiet,
-                Size::Regular,
-            )
-            .key("outputs")
-            .help("Outputs (G O)")
-            .on_press(|s: &mut AppState| {
-                s.toast("Outputs open here once the output service lands")
-            }),
-        )
+        .child(outputs_button(s))
         .child(
             button(
                 Some("Themes"),
@@ -301,6 +298,21 @@ fn top_bar(s: &AppState, lead: f32) -> El {
                 .help("Settings (⌘,)")
                 .on_press(|s: &mut AppState| s.toast("Settings are not built yet")),
         )
+}
+
+fn outputs_button(s: &AppState) -> El {
+    let t = &*NAVE;
+    let mut b = button(Some("Outputs"), Some(&icons::CAST), Variant::Quiet, Size::Regular)
+        .key("outputs")
+        .checked(s.outputs.open)
+        .help("Outputs (G O)")
+        .on_press(|s: &mut AppState| {
+            if s.outputs.open { crate::outputs::close(s) } else { crate::outputs::open(s, None) }
+        });
+    if s.outputs.needs_attention() {
+        b = b.child(dot(7.0, t.warn)).label("Outputs, something needs attention");
+    }
+    if s.outputs.open { b.fill(t.raise) } else { b }
 }
 
 fn desk_columns(s: &AppState, w: f32, hgt: f32) -> El {
@@ -393,14 +405,12 @@ fn confirm_dialog(question: &str) -> El {
                 ),
         )
         .on_escape(|s: &mut AppState, _: &mut Tx| s.ui.confirm = None);
-    col()
-        .absolute(0.0, 0.0)
-        .w_full()
-        .h_full()
-        .fill(t.scrim)
-        .items_center()
-        .justify_center()
-        .child(card)
+    scrim(card)
+}
+
+/// A dialog card over a dimmed desk.
+fn scrim(card: El) -> El {
+    col().absolute(0.0, 0.0).w_full().h_full().fill(NAVE.scrim).items_center().justify_center().child(card)
 }
 
 fn help_sheet() -> El {
@@ -432,14 +442,7 @@ fn help_sheet() -> El {
         )
         .children(rows)
         .on_escape(|s: &mut AppState, _: &mut Tx| s.ui.help_open = false);
-    col()
-        .absolute(0.0, 0.0)
-        .w_full()
-        .h_full()
-        .fill(t.scrim)
-        .items_center()
-        .justify_center()
-        .child(card)
+    scrim(card)
 }
 
 fn toast(msg: &Toast, w: f32, hgt: f32) -> El {

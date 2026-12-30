@@ -31,6 +31,25 @@ pub struct DisplayKey {
     pub position: (i32, i32),
 }
 
+impl DisplayKey {
+    /// Which of the connected displays this one is (OUT-21): the same system id and name, else
+    /// the only one with its name and size, else the only one with its name. `None` = it is not
+    /// connected, or it could be more than one: the operator must choose, never a guess.
+    pub fn find(&self, connected: &[DisplayKey]) -> Option<usize> {
+        let only = |same: &dyn Fn(&DisplayKey) -> bool| {
+            let mut at = connected.iter().enumerate().filter(|(_, d)| same(d)).map(|(i, _)| i);
+            at.next().filter(|_| at.next().is_none())
+        };
+        if self.native.is_some()
+            && let Some(i) = only(&|d| d.native == self.native && d.name == self.name)
+        {
+            return Some(i);
+        }
+        self.name.as_ref()?;
+        only(&|d| d.name == self.name && d.size == self.size).or_else(|| only(&|d| d.name == self.name))
+    }
+}
+
 /// One output as the operator set it up. Fields of the kind not in use are kept, so switching
 /// between display and NDI while editing loses nothing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -337,5 +356,19 @@ mod tests {
         let json = serde_json::to_string(&bad).unwrap();
         assert_eq!(serde_json::from_str::<OutputSettings>(&json).unwrap(), bad);
         assert_eq!(OutputSettings { outputs: vec![], monitor: None }.sanitized(), OutputSettings::default());
+    }
+
+    #[test]
+    fn a_display_is_found_again_but_never_guessed() {
+        let d = |native: &str, name: &str, w| DisplayKey { native: Some(native.into()), name: Some(name.into()), size: (w, 1080), position: (0, 0) };
+        let saved = d("macos:3", "Epson", 1920);
+        let laptop = d("macos:1", "Built-in", 3456);
+        assert_eq!(saved.find(&[laptop.clone(), d("macos:3", "Epson", 1280)]), Some(1), "same id, new resolution");
+        assert_eq!(saved.find(&[laptop.clone(), d("macos:9", "Epson", 1920)]), Some(1), "a new id after a restart");
+        assert_eq!(saved.find(&[d("macos:8", "Epson", 1280), d("macos:9", "Epson", 1920)]), Some(1), "size decides between twins");
+        assert_eq!(saved.find(&[d("macos:8", "Epson", 1920), d("macos:9", "Epson", 1920)]), None, "twins: ask");
+        assert_eq!(saved.find(&[d("macos:3", "Built-in", 3456)]), None, "its id now belongs to the laptop screen");
+        assert_eq!(saved.find(&[laptop]), None);
+        assert_eq!(DisplayKey::default().find(&[DisplayKey::default()]), None, "nothing to go by");
     }
 }

@@ -60,11 +60,6 @@ pub struct Tokens {
     pub seg_shadow: Color,
     /// Dialog scrim.
     pub scrim: Color,
-    /// Monitor background stops (`screen`).
-    pub screen_base: Color,
-    pub screen_rose: Color,
-    pub screen_blue: Color,
-    pub screen_green: Color,
     /// Window atmosphere (`atmos`).
     pub atmos_rose: Color,
     pub atmos_blue: Color,
@@ -105,30 +100,10 @@ pub static NAVE: LazyLock<Tokens> = LazyLock::new(|| Tokens {
     drop: hex(0x00000033),
     seg_shadow: hex(0x00000022),
     scrim: hex(0x0000008c),
-    screen_base: hex(0x0d0b10ff),
-    screen_rose: hex(0x7a1f3aff),
-    screen_blue: hex(0x1f3f7aff),
-    screen_green: hex(0x1f6a52ff),
     atmos_rose: hex(0x7a1f3a34),
     atmos_blue: hex(0x1f3f7a34),
     atmos_green: hex(0x1f6a522c),
 });
-
-/// The placeholder program look drawn in the monitors until the compositor frame lands
-/// (04-outputs). Output theme colours, not operator tokens.
-pub mod program {
-    use super::hex;
-    use rune::Color;
-    pub fn plate() -> Color {
-        hex(0x0b0f1fd9)
-    }
-    pub fn text() -> Color {
-        hex(0xf3f1eaff)
-    }
-    pub fn label() -> Color {
-        hex(0xc9cff5ff)
-    }
-}
 
 fn hex(rgba: u32) -> Color {
     Color::srgba(rgba)
@@ -160,11 +135,6 @@ pub mod ty {
     pub const SCRIPTURE_LIVE: TextStyle = TextStyle::new(16.0, 400.0)
         .family(SCRIPTURE)
         .lh(16.0 * 1.45);
-    /// Placeholder program text inside the monitors.
-    pub const PROGRAM_LABEL: TextStyle = TextStyle::new(9.5, 600.0).lh(9.5);
-    pub const PROGRAM_TEXT: TextStyle = TextStyle::new(12.0, 400.0)
-        .family(SCRIPTURE)
-        .lh(12.0 * 1.35);
 }
 
 /// Spacing (08 §3): 8 px grid, 16 px content inset.

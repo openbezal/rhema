@@ -1,130 +1,76 @@
 //! Column 4: what is on screen (UI-82–94): Main output, Preview and Live display.
 //!
-//! The monitors draw the verse in Rune directly for now; they switch to the compositor's frame
-//! (`El::pixels`) when `rhema-output` lands, so Main output shows exactly what outputs send.
+//! The monitors show the compositor's own frames: Main output is the very picture the chosen
+//! output sends, and Preview is the staged verse drawn the same way.
 
-use rhema_core::{Action, ClearMode, LiveContent, OperatorVia, Passage};
-use rune::{El, ScrollSpec, col, el, icon, row, text};
+use rhema_core::{Action, LiveContent, OperatorVia, OutputState};
+use rune::{El, Pixels, ScrollSpec, col, el, icon, row, text};
 
-use super::widgets::{
-    Size, Variant, button, disabled, dot, grow, header_sub, screen_bg, zone, zone_header,
-};
-use crate::theme::{NAVE, program, r, sp, ty};
-use crate::{AppState, dispatch, icons};
+use super::outputs::{picture, status_colour};
+use super::widgets::{Size, Variant, button, choice, disabled, dot, grow, header_sub, menu, zone, zone_header};
+use crate::theme::{NAVE, r, sp, ty};
+use crate::{AppState, dispatch, icons, outputs};
 
-/// What a monitor draws.
-enum Frame {
-    Verse {
-        label: String,
-        text: String,
-        second: Option<String>,
-    },
-    Background,
-    Black,
-    Empty(&'static str),
-}
-
-fn monitor(key: &str, frame: Frame, col_w: f32, on_air: bool, dim: bool) -> El {
+/// A monitor: a real picture, 16:9, letterboxed on black, with a page badge when a verse has
+/// more than one page (UI-97).
+fn monitor(key: &str, px: Option<&Pixels>, col_w: f32, pages: Option<(u16, u16)>, over: Option<El>) -> El {
     let t = &*NAVE;
     let w = (col_w - 2.0 * sp::S4).max(0.0);
     let hgt = (w * 9.0 / 16.0).round();
-    let mut m = el()
-        .key(key.to_owned())
-        .role("img")
-        .size(w, hgt)
-        .radius(r::MD)
-        .clip_rounded(r::MD);
-    m = match &frame {
-        Frame::Black => m.fill(rune::Color::BLACK),
-        _ => m.child(screen_bg(w, hgt)),
-    };
-    match frame {
-        Frame::Verse {
-            label,
-            text: body,
-            second,
-        } => {
-            let mut plate = col()
-                .w(w * 0.88)
-                .py(hgt * 0.0533)
-                .px(w * 0.88 * 0.045)
-                .radius(6.0)
-                .fill(program::plate())
-                .child(
-                    text(label)
-                        .font(ty::PROGRAM_LABEL)
-                        .color(program::label())
-                        .mb(5.0),
-                )
-                .child(
-                    text(body)
-                        .font(ty::PROGRAM_TEXT)
-                        .color(program::text())
-                        .wrap()
-                        .max_lines(3),
-                );
-            if let Some(sec) = second {
-                plate = plate.child(
-                    text(sec)
-                        .font(ty::PROGRAM_TEXT)
-                        .color(program::label())
-                        .wrap()
-                        .max_lines(2)
-                        .mt(3.0),
-                );
-            }
-            m = m.child(
-                col()
-                    .absolute(0.0, 0.0)
-                    .size(w, hgt)
-                    .items_center()
-                    .justify_end()
-                    .pb(hgt * 0.08)
-                    .child(plate)
-                    .opacity(if dim { 0.4 } else { 1.0 }),
-            );
-        }
-        Frame::Empty(msg) => {
-            m = m.child(
-                col()
-                    .absolute(0.0, 0.0)
-                    .size(w, hgt)
-                    .items_center()
-                    .justify_center()
-                    .child(text(msg).font(ty::BASE_MEDIUM).color(program::label())),
-            );
-        }
-        Frame::Background | Frame::Black => {}
+    let mut m = picture(px, w, hgt).key(key.to_owned()).role("img");
+    if let Some((page, count)) = pages.filter(|p| p.1 > 1) {
+        let badge = row().h(20.0).px(7.0).radius(r::XS).fill(t.scrim).items_center().child(text(format!("{}/{count}", page + 1)).font(ty::BADGE).color(t.ink));
+        m = m.child(row().absolute(0.0, sp::S2).w(w).pr(sp::S2).justify_end().child(badge));
+    }
+    if let Some(o) = over {
+        m = m.child(col().absolute(0.0, 0.0).size(w, hgt).items_center().justify_end().child(o));
     }
     // The outline sits on a wrapper so the monitor's rounded clip doesn't cut it (DS-19).
-    let mut frame_el = el().radius(r::MD).child(m);
-    if on_air {
-        frame_el = frame_el.outline(2.0, 0.0, t.live);
-    }
-    frame_el
+    el().radius(r::MD).child(m)
 }
 
-fn verse_frame(s: &AppState, p: Passage) -> Frame {
-    let bible = s.bible();
-    let label = format!("{} · {}", s.label(p).to_uppercase(), s.core.primary);
-    let text_of = |code: &rhema_core::TranslationCode| {
-        p.verses()
-            .filter_map(|v| bible.text(code, v))
-            .map(|t| t.to_string())
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    let second = s
-        .core
-        .secondary
-        .as_ref()
-        .map(text_of)
-        .filter(|t| !t.is_empty());
-    Frame::Verse {
-        label,
-        text: text_of(&s.core.primary),
-        second,
+/// Which output the Main output panel shows (UI-82).
+fn output_menu(s: &AppState) -> El {
+    let shown = s.outputs.settings.monitored().map(|o| o.id);
+    let mut m = menu("output-menu").absolute(sp::S2, sp::ZONE_HEADER - sp::S1).w(300.0);
+    for o in &s.outputs.settings.outputs {
+        let id = o.id;
+        m = m.child(choice(format!("output-pick-{}", id.0), "menuitemradio", &o.name, Some(s.outputs.status_line(id)), shown == Some(id)).on_press(move |s: &mut AppState| outputs::set_monitor(s, id)));
     }
+    m.child(choice("output-menu-edit".into(), "menuitem", "Set up outputs…", None, false).on_press(|s: &mut AppState| outputs::open(s, None)))
+        .on_escape(|s: &mut AppState, _: &mut rune::Tx| s.outputs.menu_open = false)
+}
+
+/// Why the shown output is not on screen, with a way to fix it (UI-85).
+fn not_showing(s: &AppState) -> Option<El> {
+    let t = &*NAVE;
+    let o = s.outputs.settings.monitored()?;
+    let id = o.id;
+    let state = s.outputs.report(id).state;
+    if state == OutputState::Live || s.outputs.control.is_none() {
+        return None;
+    }
+    let why = match &state {
+        OutputState::Off => "it is turned off".to_owned(),
+        OutputState::Opening => "it is starting".to_owned(),
+        _ => s.outputs.status_line(id),
+    };
+    Some(
+        row()
+            .key("not-showing")
+            .role("status")
+            .w_full()
+            .h(32.0)
+            .pl(sp::S3)
+            .pr(sp::S1)
+            .gap(sp::S2)
+            .items_center()
+            .fill(t.bg)
+            .child(dot(7.0, status_colour(&state)))
+            .child(text(format!("Not showing — {why}")).font(ty::META).color(t.soft).shrink().truncate())
+            .child(grow())
+            .child(button(Some("Fix in Outputs"), None, Variant::Quiet, Size::Small).key("fix-output").on_press(move |s: &mut AppState| outputs::open(s, Some(id)))),
+    )
 }
 
 pub fn main_output(s: &AppState, col_w: f32) -> El {
@@ -153,12 +99,27 @@ pub fn main_output(s: &AppState, col_w: f32) -> El {
             .child(dot(7.0, t.live_text))
             .child(text("On air").font(ty::BADGE).color(t.live_text))
     };
+    let shown = s.outputs.settings.monitored();
+    let name = shown.map(|o| o.name.clone()).unwrap_or_default();
     let mut header = zone_header("Main output", None)
         .child(
-            icon(&icons::DOWN, sp::ICON)
-                .color(t.mute)
-                .label("Choose output")
-                .help("Choose which output this mirrors"),
+            row()
+                .key("output-picker")
+                .role("button")
+                .label(format!("Showing {name}. Choose output"))
+                .focusable(true)
+                .h(28.0)
+                .px(6.0)
+                .gap(sp::S1)
+                .radius(r::SM)
+                .shrink()
+                .min_w(0.0)
+                .items_center()
+                .hover_fill(t.well)
+                .help("Choose which output this shows")
+                .child(text(name).font(ty::META).color(t.mute).shrink().truncate())
+                .child(icon(&icons::DOWN, sp::ICON).color(t.mute))
+                .on_press(|s: &mut AppState| s.outputs.menu_open = !s.outputs.menu_open),
         )
         .child(grow());
     if core.auto {
@@ -175,16 +136,21 @@ pub fn main_output(s: &AppState, col_w: f32) -> El {
     }
     let header = header.child(badge.key("output-badge").pr(10.0));
 
-    let frame = if core.black {
-        Frame::Black
+    let (page, pages) = core.live_page();
+    let live_on_screen = core.on_air && !core.black && !cleared && shown.is_some_and(|o| s.outputs.report(o.id).state == OutputState::Live || s.outputs.control.is_none());
+    let px = shown.and_then(|o| s.outputs.pictures.get(&o.id));
+    let over = not_showing(s);
+    let cut_off: Vec<&str> = s.outputs.settings.outputs.iter().filter(|o| s.outputs.report(o.id).cut_off).map(|o| o.name.as_str()).collect();
+    let middle = if let [name, ..] = cut_off[..] {
+        text(if cut_off.len() == 1 { format!("Words cut off on {name}") } else { format!("Words cut off on {} outputs", cut_off.len()) }).color(t.warn)
+    } else if pages > 1 {
+        text(format!("Page {} of {pages}", page + 1)).color(t.soft)
     } else {
-        match &core.live.content {
-            LiveContent::Scripture { passage, .. } => verse_frame(s, *passage),
-            LiveContent::Cleared(ClearMode::Black) => Frame::Black,
-            LiveContent::Cleared(_) => Frame::Background,
-        }
+        text("")
     };
-    let live_on_screen = core.on_air && !core.black;
+    let middle = middle.font(ty::META).shrink().truncate().key("live-page");
+    let back = if page > 0 { "Previous page (←)" } else { "Previous verse on screen (←)" };
+    let on = if page + 1 < pages { "Next page (→)" } else { "Next verse on screen (→)" };
     let controls = row()
         .mt(sp::S3)
         .gap(6.0)
@@ -195,11 +161,12 @@ pub fn main_output(s: &AppState, col_w: f32) -> El {
                 .on_press(|s: &mut AppState| s.toast("Lexicon is not built yet")),
         )
         .child(grow())
+        .child(middle)
         .child(
             button(None, Some(&icons::LEFT), Variant::Neutral, Size::Small)
                 .key("live-prev")
-                .label("Previous verse on screen")
-                .help("Previous verse on screen (←)")
+                .label(back)
+                .help(back)
                 .on_press(|s: &mut AppState| {
                     dispatch(s, Action::VersePrev, OperatorVia::Ui);
                 }),
@@ -207,25 +174,18 @@ pub fn main_output(s: &AppState, col_w: f32) -> El {
         .child(
             button(None, Some(&icons::RIGHT), Variant::Neutral, Size::Small)
                 .key("live-next")
-                .label("Next verse on screen")
-                .help("Next verse on screen (→)")
+                .label(on)
+                .help(on)
                 .on_press(|s: &mut AppState| {
                     dispatch(s, Action::VerseNext, OperatorVia::Ui);
                 }),
         );
-    zone("main-output").child(header).child(
-        col()
-            .px(sp::S4)
-            .pb(sp::S4)
-            .child(monitor(
-                "monitor-main",
-                frame,
-                col_w,
-                live_on_screen,
-                !core.on_air,
-            ))
-            .child(controls),
-    )
+    let mut pic = monitor("monitor-main", px, col_w, Some((page, pages)), over);
+    if live_on_screen {
+        pic = pic.outline(2.0, 0.0, t.live);
+    }
+    let z = zone("main-output").child(header).child(col().px(sp::S4).pb(sp::S4).child(pic).child(controls));
+    if s.outputs.menu_open { z.child(output_menu(s)) } else { z }
 }
 
 pub fn preview(s: &AppState, col_w: f32) -> El {
@@ -236,10 +196,10 @@ pub fn preview(s: &AppState, col_w: f32) -> El {
     } else if s.ui.one_click_live {
         header = header.child(header_sub("One-click live"));
     }
-    let frame = match s.core.preview {
-        Some(p) => verse_frame(s, p),
-        None => Frame::Empty("Click a verse to stage it here."),
-    };
+    let info = s.outputs.preview_info;
+    let empty = s.core.preview.is_none().then(|| {
+        row().h(28.0).mb(sp::S3).px(sp::S3).radius(r::SM).fill(t.scrim).items_center().child(text("Click a verse to stage it here.").font(ty::BASE_MEDIUM).color(t.ink))
+    });
     let show = button(
         Some("Show on screen"),
         None,
@@ -264,7 +224,9 @@ pub fn preview(s: &AppState, col_w: f32) -> El {
         }
         _ => None,
     };
-    if let Some(note) = missing_second {
+    if s.core.preview.is_some() && info.cut_off {
+        controls = controls.child(text("Some words will not fit").font(ty::META).color(t.warn).shrink().truncate());
+    } else if let Some(note) = missing_second {
         controls = controls.child(text(note).font(ty::META).color(t.mute).shrink().truncate());
     } else if !s.core.on_air && s.core.preview.is_some() {
         controls = controls.child(
@@ -280,7 +242,7 @@ pub fn preview(s: &AppState, col_w: f32) -> El {
         col()
             .px(sp::S4)
             .pb(sp::S4)
-            .child(monitor("monitor-preview", frame, col_w, false, false))
+            .child(monitor("monitor-preview", s.outputs.preview.as_ref(), col_w, s.core.preview.map(|_| (0, info.pages)), empty))
             .child(controls),
     )
 }
@@ -326,7 +288,14 @@ pub fn live_display(s: &AppState) -> El {
                                 text(format!("On screen · {}", s.label(*passage)))
                                     .font(ty::LIVE_HEADING)
                                     .color(t.live_text),
-                            ),
+                            )
+                            .child(grow())
+                            .child(if core.live_page().1 > 1 {
+                                let (page, pages) = core.live_page();
+                                text(format!("Page {} of {pages}", page + 1)).font(ty::META).color(t.soft)
+                            } else {
+                                el()
+                            }),
                     );
                 for v in verses {
                     let mut line = col().gap(2.0);

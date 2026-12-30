@@ -5,7 +5,7 @@
 use rhema_core::{Action, OperatorVia};
 use rune::{Key, KeyEvent, Mods, Tx};
 
-use crate::{AppState, dispatch, escape, toggle_listening};
+use crate::{AppState, dispatch, escape, outputs, toggle_listening};
 
 /// Every binding, for the shortcut sheet and tooltips (UI-98).
 pub const BINDINGS: &[(&str, &str)] = &[
@@ -25,6 +25,8 @@ pub const BINDINGS: &[(&str, &str)] = &[
     ("⇧A", "Auto"),
     ("F", "Follow"),
     ("S", "Start / stop listening"),
+    ("G O", "Outputs"),
+    ("⇧Esc", "Turn off a screen that covers this window"),
     ("/  ⌘K", "Search the Bible"),
     ("?", "This sheet"),
 ];
@@ -46,7 +48,9 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return false;
         }
         // A question waits for its answer; menus give way to the search field.
-        if s.ui.confirm.is_none() {
+        if s.ui.confirm.is_none() && s.outputs.ask.is_none() {
+            crate::outputs::close(s);
+            s.outputs.menu_open = false;
             s.ui.picker_open = false;
             s.ui.help_open = false;
             tx.focus(SEARCH_KEY, true);
@@ -60,7 +64,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // or answer a question the same press asked.
     let held = tx.key_repeat();
     if matches!(ev.key, Key::Escape) {
-        if !held {
+        if !held && !(ev.mods.shift && outputs::uncover_desk(s)) {
             escape(s, tx);
         }
         return true;
@@ -78,8 +82,32 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return false;
     }
+    if s.outputs.ask.is_some() {
+        return false; // answered with its buttons, never by a stray Enter
+    }
+    if s.outputs.menu_open {
+        return false;
+    }
     let help_key = matches!(&ev.key, Key::Text(t) if t == "?");
     if s.ui.picker_open || (s.ui.help_open && !help_key) {
+        return false;
+    }
+    // `G` then `O` (UI-32).
+    let letter = match &ev.key {
+        Key::Text(t) if !ev.mods.shift => t.to_lowercase(),
+        _ => String::new(),
+    };
+    let chord = s.outputs.chord_until.take().is_some_and(|until| s.now < until);
+    if letter == "g" {
+        s.outputs.chord_until = Some(s.now.plus(1_500));
+        return true;
+    }
+    if chord && letter == "o" {
+        if s.outputs.open { outputs::close(s) } else { outputs::open(s, None) }
+        return true;
+    }
+    // Only what is always safe works while the Outputs screen covers the desk.
+    if s.outputs.open && !matches!(letter.as_str(), "l" | "b" | "c") {
         return false;
     }
     // A focused control keeps the keys it uses itself: Space, Enter and the arrows (CTL §2).

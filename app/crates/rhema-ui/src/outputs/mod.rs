@@ -1,0 +1,304 @@
+//! Outputs as the desk knows them: the operator's settings, what each output reports, the real
+//! pictures, and the changes the Outputs screen makes. The work itself is done by the app's
+//! output service behind [`OutputsControl`].
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use rhema_core::{ClearMode, DisplayKey, Input, Live, LiveContent, Millis, OutputId, OutputKind, OutputSettings, OutputSpec, OutputState, Passage, PresentRev, ProgramState, TranslationCode};
+use rune::{Pixels, TextEdit};
+
+use crate::AppState;
+
+mod changes;
+pub use changes::{add, answer, cancel_edit, choose_display, duplicate, edit, remove, retry, save, select, set_enabled, set_monitor, uncover_desk};
+
+/// The output service, as the desk drives it. Nothing here may block the desk.
+pub trait OutputsControl {
+    /// The settings changed: start, stop and edit whatever differs, and save them.
+    fn apply(&mut self, settings: &OutputSettings);
+    /// Start an output that failed again, or (`None`) drawing itself.
+    fn retry(&mut self, id: Option<OutputId>);
+    /// Draw this in the Preview monitor. It never reaches an output (OUT-46).
+    fn preview(&mut self, program: Arc<ProgramState>);
+    /// What happened since the last call.
+    fn poll(&mut self) -> Vec<OutputEvent>;
+    /// A display was connected, removed or changed.
+    fn displays_changed(&mut self) {}
+    /// Whether everything asked for has been drawn.
+    fn is_settled(&self) -> bool {
+        true
+    }
+}
+
+/// News from the output service.
+#[derive(Clone)]
+pub enum OutputEvent {
+    Status(BTreeMap<OutputId, OutputReport>),
+    Displays(Vec<DisplayChoice>),
+    Themes(Vec<ThemeChoice>),
+    /// Whether anyone can see an output now (OUT-60).
+    Audience(bool),
+    /// Drawing has a problem, in words for the operator; `None` = all well.
+    Problem(Option<String>),
+    LivePages { rev: PresentRev, count: u16 },
+    PreviewInfo(PreviewInfo),
+    /// The picture each output sends, to show in the desk.
+    Pictures(BTreeMap<OutputId, Pixels>),
+    /// What each full-screen window shows.
+    Screens(BTreeMap<OutputId, Pixels>),
+    PreviewPicture(Pixels),
+    Notice(String),
+}
+
+/// One output's news.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OutputReport {
+    pub state: OutputState,
+    /// Connected NDI receivers, if known.
+    pub receivers: Option<u32>,
+    /// Some words of what is Live do not fit, even at the smallest size.
+    pub cut_off: bool,
+}
+
+/// A connected display.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DisplayChoice {
+    pub key: DisplayKey,
+    pub label: String,
+    /// The Rhema window is on it.
+    pub has_desk: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThemeChoice {
+    pub id: Arc<str>,
+    pub name: Arc<str>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreviewInfo {
+    pub pages: u16,
+    pub cut_off: bool,
+}
+
+impl Default for PreviewInfo {
+    fn default() -> Self {
+        PreviewInfo { pages: 1, cut_off: false }
+    }
+}
+
+/// A change to the outputs, applied at once or after a question.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+    Save(OutputSpec),
+    Remove(OutputId),
+    Enable(OutputId, bool),
+}
+
+/// A question about a change that the audience may notice (OUT-27, OUT-62).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ask {
+    pub title: String,
+    pub detail: String,
+    pub keep: &'static str,
+    pub go: &'static str,
+    pub then: Change,
+}
+
+/// What Preview was last drawn for.
+type PreviewKey = (Option<Passage>, TranslationCode, Option<TranslationCode>);
+
+/// Everything the desk knows about outputs.
+#[derive(Default)]
+pub struct Outputs {
+    pub settings: OutputSettings,
+    pub reports: BTreeMap<OutputId, OutputReport>,
+    pub displays: Vec<DisplayChoice>,
+    pub themes: Vec<ThemeChoice>,
+    pub problem: Option<String>,
+    /// The picture each output sends.
+    pub pictures: BTreeMap<OutputId, Pixels>,
+    /// What full-screen windows show, by output.
+    pub screens: BTreeMap<OutputId, Pixels>,
+    pub preview: Option<Pixels>,
+    pub preview_info: PreviewInfo,
+    pub control: Option<Box<dyn OutputsControl>>,
+
+    // The Outputs screen.
+    pub open: bool,
+    pub selected: Option<OutputId>,
+    /// Edits not saved yet, kept while the operator looks at another output.
+    pub drafts: BTreeMap<OutputId, OutputSpec>,
+    pub name: TextEdit,
+    pub ask: Option<Ask>,
+    /// The Main output panel's list of outputs is open.
+    pub menu_open: bool,
+    /// `G` was pressed; `O` opens the screen until then.
+    pub chord_until: Option<Millis>,
+    preview_key: Option<PreviewKey>,
+    preview_rev: u64,
+}
+
+impl Outputs {
+    /// What `id` is doing. An output that is on but has not reported yet is starting.
+    pub fn report(&self, id: OutputId) -> OutputReport {
+        let enabled = self.settings.get(id).is_some_and(|o| o.enabled);
+        match self.reports.get(&id) {
+            _ if !enabled => OutputReport::default(),
+            Some(r) => r.clone(),
+            None => OutputReport { state: OutputState::Opening, ..OutputReport::default() },
+        }
+    }
+
+    /// Whether stopping `id` could be noticed: it is running, or nobody knows (OUT-62).
+    pub fn may_be_seen(&self, id: OutputId) -> bool {
+        matches!(self.report(id).state, OutputState::Live | OutputState::Opening)
+    }
+
+    /// Whether something needs the operator's attention (UI-32).
+    pub fn needs_attention(&self) -> bool {
+        self.problem.is_some() || self.settings.outputs.iter().any(|o| matches!(self.report(o.id).state, OutputState::Error(_) | OutputState::WaitingForDisplay))
+    }
+
+    /// The connected display an output is set to use, if it is there.
+    pub fn display_of(&self, spec: &OutputSpec) -> Option<&DisplayChoice> {
+        let keys: Vec<DisplayKey> = self.displays.iter().map(|d| d.key.clone()).collect();
+        self.displays.get(spec.display.as_ref()?.find(&keys)?)
+    }
+
+    pub fn theme_name(&self, id: &str) -> Arc<str> {
+        self.themes.iter().find(|t| *t.id == *id).map_or_else(|| "Missing theme".into(), |t| t.name.clone())
+    }
+
+    /// The output being edited: with its unsaved changes, if any.
+    pub fn editing(&self) -> Option<&OutputSpec> {
+        let id = self.selected?;
+        self.drafts.get(&id).or_else(|| self.settings.get(id))
+    }
+    pub fn is_edited(&self, id: OutputId) -> bool {
+        self.drafts.get(&id).is_some_and(|d| self.settings.get(id) != Some(d))
+    }
+
+    /// One line on what `id` is doing, for the operator.
+    pub fn status_line(&self, id: OutputId) -> String {
+        let Some(o) = self.settings.get(id) else { return String::new() };
+        let r = self.report(id);
+        match r.state {
+            OutputState::Off => "Off".into(),
+            OutputState::Opening => "Starting…".into(),
+            OutputState::Live => match (o.kind, r.receivers) {
+                (OutputKind::Display, _) => format!("Showing on {}", self.display_name(o)),
+                (OutputKind::Ndi, Some(0)) => "Sending · nobody is receiving".into(),
+                (OutputKind::Ndi, Some(1)) => "Sending · 1 receiver".into(),
+                (OutputKind::Ndi, Some(n)) => format!("Sending · {n} receivers"),
+                (OutputKind::Ndi, None) => "Sending".into(),
+            },
+            OutputState::WaitingForDisplay if o.display.is_none() => "Choose a display".into(),
+            OutputState::WaitingForDisplay => format!("Waiting for {}", self.display_name(o)),
+            OutputState::Error(e) => e,
+        }
+    }
+
+    fn display_name(&self, o: &OutputSpec) -> String {
+        match self.display_of(o) {
+            Some(d) => d.label.clone(),
+            None => o.display.as_ref().and_then(|k| k.name.clone()).unwrap_or_else(|| "its display".into()),
+        }
+    }
+}
+
+/// Open the Outputs screen (top bar, `G` `O`), at `id` if given.
+pub fn open(s: &mut AppState, id: Option<OutputId>) {
+    let o = &mut s.outputs;
+    o.open = true;
+    o.menu_open = false;
+    let id = id.or(o.selected).filter(|id| o.settings.get(*id).is_some()).or_else(|| o.settings.monitored().map(|m| m.id));
+    if let Some(id) = id {
+        select(s, id);
+    }
+}
+
+/// Close it. Unsaved edits are dropped, as with any Cancel.
+pub fn close(s: &mut AppState) {
+    s.outputs.open = false;
+    s.outputs.ask = None;
+    s.outputs.drafts.clear();
+}
+
+/// Load settings into the desk and start what is turned on.
+pub fn load(s: &mut AppState, settings: OutputSettings) {
+    s.outputs.settings = settings.sanitized();
+    changes::push(s);
+}
+
+/// The operator (or a voice command) picked a theme for what is on screen: the main output's.
+pub fn set_main_theme(s: &mut AppState, name: &str) {
+    let o = &mut s.outputs;
+    let Some(theme) = o.themes.iter().find(|t| *t.id == *name || t.name.eq_ignore_ascii_case(name)).map(|t| t.id.to_string()) else { return };
+    let main = o.settings.main().map(|m| m.id);
+    if let Some(m) = main.and_then(|id| o.settings.get_mut(id)) {
+        m.theme = theme;
+        changes::push(s);
+    }
+}
+
+/// Take in news from the service, and keep Preview's picture up to date. Part of `rhema_ui::poll`.
+pub(crate) fn poll(s: &mut AppState) -> bool {
+    let events = s.outputs.control.as_mut().map(|c| c.poll()).unwrap_or_default();
+    let mut changed = !events.is_empty();
+    for e in events {
+        event(s, e);
+    }
+    changed |= s.outputs.open && changes::sync_name(s);
+    changed |= sync_preview(s);
+    changed
+}
+
+/// Apply one piece of news.
+pub fn event(s: &mut AppState, e: OutputEvent) {
+    match e {
+        OutputEvent::Status(r) => s.outputs.reports = r,
+        OutputEvent::Displays(d) => s.outputs.displays = d,
+        OutputEvent::Themes(t) => {
+            crate::apply(s, Input::ThemesAvailable(t.iter().map(|t| t.name.clone()).collect()));
+            s.outputs.themes = t;
+        }
+        OutputEvent::Audience(yes) => {
+            crate::apply(s, Input::OutputsAvailable(yes));
+            if yes && !s.core.on_air {
+                // The question was "nobody can see this, go live anyway?" (OUT-61).
+                s.ui.confirm = None;
+            }
+        }
+        OutputEvent::Problem(p) => s.outputs.problem = p,
+        OutputEvent::LivePages { rev, count } => {
+            crate::apply(s, Input::LivePages { rev, count });
+        }
+        OutputEvent::PreviewInfo(p) => s.outputs.preview_info = p,
+        OutputEvent::Pictures(p) => s.outputs.pictures = p,
+        OutputEvent::Screens(p) => s.outputs.screens = p,
+        OutputEvent::PreviewPicture(p) => s.outputs.preview = Some(p),
+        OutputEvent::Notice(text) => s.toast(text),
+    }
+}
+
+fn sync_preview(s: &mut AppState) -> bool {
+    let key = (s.core.preview, s.core.primary.clone(), s.core.secondary.clone());
+    if s.outputs.control.is_none() || s.outputs.preview_key.as_ref() == Some(&key) {
+        return false;
+    }
+    let bible = s.services.bible.clone();
+    let content = s.core.preview_content(&*bible).unwrap_or(LiveContent::Cleared(ClearMode::Background));
+    let o = &mut s.outputs;
+    o.preview_key = Some(key);
+    o.preview_rev += 1;
+    let live = Live { rev: PresentRev(o.preview_rev), content, by_operator: true };
+    if let Some(c) = &mut o.control {
+        c.preview(Arc::new(ProgramState { live, on_air: true, black: false }));
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests;
