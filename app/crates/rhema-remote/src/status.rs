@@ -65,13 +65,10 @@ pub struct OutputStatus {
     pub fps: Option<u32>,
 }
 
-/// Status facts that live outside `Core` today (theme, threshold, services). Supplied by the
-/// effect runner alongside `Core`.
+/// Status facts that live outside `Core` (output services, the build). Supplied by the effect runner
+/// alongside `Core`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StatusExtras {
-    pub active_theme: Option<String>,
-    pub confidence_threshold: f32,
-    pub transcription: TranscriptionStatus,
     pub outputs: Vec<OutputStatus>,
     pub version: String,
 }
@@ -134,9 +131,12 @@ impl StatusSnapshot {
             }),
             queue_length: core.queue.len(),
             queue_active,
-            active_theme: extras.active_theme.clone(),
-            confidence_threshold: extras.confidence_threshold,
-            transcription: extras.transcription,
+            active_theme: core.main_theme.as_ref().map(ToString::to_string),
+            confidence_threshold: f32::from(core.detect_threshold) / 1000.0,
+            transcription: TranscriptionStatus {
+                running: core.listening,
+                connected: core.run.is_some(),
+            },
             outputs: extras.outputs.clone(),
             session_revision: core.session.0,
             version: extras.version.clone(),
