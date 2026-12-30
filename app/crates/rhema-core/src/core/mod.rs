@@ -15,9 +15,11 @@ mod present;
 mod queue;
 mod reduce;
 mod resolve;
+mod restore;
 
 pub use action::{Action, Effect, Input, Outcome};
 pub use resolve::verified_texts;
+pub use restore::{Preferences, SavedCard, SavedSession};
 
 /// Read-only verse access, implemented by `rhema-bible::VerseStore`.
 pub trait VerseLookup {
@@ -334,6 +336,14 @@ impl Core {
             }
             Input::ReadingActive(v) => {
                 self.reading = v;
+                Outcome::Applied
+            }
+            Input::PreferencesLoaded(p) => {
+                self.load_preferences(p, bible);
+                Outcome::Applied
+            }
+            Input::SessionRestored(saved) => {
+                self.restore_session(*saved, bible);
                 Outcome::Applied
             }
             Input::Tick => Outcome::NoOp("time passed"),

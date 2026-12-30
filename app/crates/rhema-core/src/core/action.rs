@@ -112,6 +112,10 @@ pub enum Input {
     /// Installed theme names, for `theme.set`.
     ThemesAvailable(Vec<Arc<str>>),
     ReadingActive(bool),
+    /// Saved preferences, once at launch and after an import.
+    PreferencesLoaded(Preferences),
+    /// The operator chose to continue a session left open by the last run. Live stays as it is.
+    SessionRestored(Box<SavedSession>),
     /// Time passed: expires old cards and undo windows when nothing else is happening.
     Tick,
 }

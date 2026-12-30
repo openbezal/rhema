@@ -250,6 +250,16 @@ impl Core {
                 self.session = SessionRev(self.session.0 + 1);
                 self.feeds.reset();
                 self.reading = false;
+                // STT-67: the service is over, so its queue, Preview and Live verse go too.
+                self.queue.clear();
+                self.queue_active = None;
+                self.queue_start = false;
+                self.preview = None;
+                self.preview_rev += 1;
+                if self.live_passage().is_some() {
+                    self.commit(LiveContent::Cleared(ClearMode::Background), true);
+                }
+                self.explicit_clear = false;
                 self.effects.push(Effect::SessionReset(self.session));
                 Outcome::Applied
             }
