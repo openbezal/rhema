@@ -1,0 +1,2 @@
+{ "format": "rhema-replay/1", "name": "rc-120-voice-translation", "primary_translation": "KJV",
+  "installed": ["KJV", "NIV", "MSG"], "settings": { "voice_translation": true }, "source": "bug #5; RC-120 – RC-124" }

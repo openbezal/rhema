@@ -1,0 +1,2 @@
+{ "format": "rhema-replay/1", "name": "rc-089-loop-10min", "primary_translation": "KJV",
+  "installed": ["KJV"], "settings": { "auto": false, "follow_reading": true }, "source": "combined_direct_and_reading_replay (10-minute loop); RC-89", "duration_ms": 600000 }

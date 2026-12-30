@@ -8,7 +8,9 @@ publish.workspace = true
 
 [dependencies]
 rhema-core = { workspace = true }
-rhema-bible = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
 
 [lints]
 workspace = true

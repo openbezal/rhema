@@ -1,0 +1,6 @@
+{ "t_ms": 0, "kind": "partial", "utt": 1, "seq": 1, "text": "switch to niv" }
+{ "t_ms": 500, "kind": "final", "utt": 1, "text": "switch to niv" }
+{ "t_ms": 3000, "kind": "final", "utt": 2, "text": "God sent a message to his people" }
+{ "t_ms": 6000, "kind": "final", "utt": 3, "text": "show me the message" }
+{ "t_ms": 9000, "kind": "final", "utt": 4, "text": "switch to NASB" }
+{ "t_ms": 12000, "kind": "final", "utt": 5, "text": "french toast" }

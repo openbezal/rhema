@@ -264,8 +264,10 @@ dependencies = [
 name = "rhema-detect"
 version = "0.1.0"
 dependencies = [
- "rhema-bible",
  "rhema-core",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]
@@ -316,6 +318,7 @@ name = "rhema-replay"
 version = "0.1.0"
 dependencies = [
  "rhema-core",
+ "rhema-detect",
 ]
 
 [[package]]
