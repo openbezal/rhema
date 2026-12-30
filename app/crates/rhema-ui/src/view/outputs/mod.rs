@@ -131,9 +131,7 @@ fn card(s: &AppState, o: &OutputSpec, w: f32) -> El {
     let starting = report.state == OutputState::Opening;
     let px = s.outputs.pictures.get(&id).filter(|_| o.enabled && !starting);
     let mut pic = picture(px, pic_w, pic_h);
-    if !o.enabled {
-        pic = pic.items_center().justify_center().child(text("Off").font(ty::BASE_MEDIUM).color(t.mute));
-    } else if starting {
+    if starting {
         pic = pic.items_center().justify_center().child(text("Starting…").key(format!("output-starting-{}", id.0)).font(ty::BASE_MEDIUM).color(t.mute));
     }
     let colour = status_colour(&report.state);
@@ -150,8 +148,11 @@ fn card(s: &AppState, o: &OutputSpec, w: f32) -> El {
         .min_w(0.0)
         .gap(2.0)
         .child(title)
-        .child(text(format!("{} · {}", details(s, o), s.outputs.theme_name(&o.theme))).font(ty::META).color(t.mute).truncate())
-        .child(row().gap(6.0).items_center().child(dot(7.0, colour)).child(text(s.outputs.status_line(id)).font(ty::META).color(words).shrink().truncate().key(format!("output-status-{}", id.0))));
+        .child(text(format!("{} · {}", details(s, o), s.outputs.theme_name(&o.theme))).font(ty::META).color(t.mute).truncate());
+    // The switch already says Off.
+    if o.enabled || report.state != OutputState::Off {
+        about = about.child(row().gap(6.0).items_center().child(dot(7.0, colour)).child(text(s.outputs.status_line(id)).font(ty::META).color(words).shrink().truncate().key(format!("output-status-{}", id.0))));
+    }
     if report.cut_off {
         about = about.child(text("Some words do not fit on this output").font(ty::META).color(t.warn).truncate());
     }
@@ -163,7 +164,7 @@ fn card(s: &AppState, o: &OutputSpec, w: f32) -> El {
         let on = s.outputs.settings.get(id).is_some_and(|o| o.enabled);
         outputs::set_enabled(s, id, !on);
     }));
-    let card = col()
+    col()
         .key(format!("output-{}", id.0))
         .role("button")
         .label(format!("Edit {}", o.name))
@@ -171,11 +172,11 @@ fn card(s: &AppState, o: &OutputSpec, w: f32) -> El {
         .w(w)
         .padding(pad)
         .radius(r::ZONE)
-        .hover_fill(t.well)
+        .fill(if selected { t.sel } else { t.zone2 })
+        .hover_fill(if selected { t.sel } else { t.well })
         .child(pic)
         .child(foot)
-        .on_press(move |s: &mut AppState| outputs::select(s, id));
-    if selected { card.fill(t.sel).outline(1.5, 0.0, t.accent) } else { card.fill(t.zone2) }
+        .on_press(move |s: &mut AppState| outputs::select(s, id))
 }
 
 pub fn tag(label: &str) -> El {
