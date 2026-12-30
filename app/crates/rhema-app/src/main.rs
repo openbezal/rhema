@@ -9,6 +9,7 @@
 
 mod bible;
 mod demo;
+mod demo_data;
 mod effects;
 mod services;
 
@@ -17,8 +18,12 @@ use std::sync::Arc;
 use rhema_core::{Core, TranslationCode};
 use rhema_detect::PassageSearch;
 use rhema_ui::{AppState, BibleView, Services, keymap, theme};
-use rune::{App, AppHandle, AppSpec, Titlebar};
-use services::listen::{Deps, Listen};
+use rune::credentials::Credentials;
+use rune::dirs::AppDirs;
+use rune::{App, AppHandle, AppSpec, Titlebar, Tx};
+use services::listen::{Deps, Listen, key};
+use services::remote::Remote;
+use services::{Emit, persist};
 
 /// The Bible the desk opens on.
 struct Opened {
@@ -43,7 +48,7 @@ fn load_bible() -> Opened {
     let real = match bible::RealBible::open(&path) {
         Ok(real) => real,
         Err(e) => {
-            eprintln!("rhema: cannot open {}: {e}", path.display());
+            tracing::error!(target: "rhema", "cannot open {}: {e}", path.display());
             let why = format!("{}: using a small KJV sample.", rhema_bible::DAMAGED_MESSAGE);
             return Opened::sample(Some(why));
         }
@@ -54,26 +59,47 @@ fn load_bible() -> Opened {
     let search = match real.search() {
         Ok(s) => Some(Box::new(s) as Box<dyn PassageSearch>),
         Err(e) => {
-            eprintln!("rhema: paraphrase search is off: {e}");
+            tracing::error!(target: "rhema", "paraphrase search is off: {e}");
             None
         }
     };
     Opened { bible: Arc::new(real), primary, search, problem: None }
 }
 
-fn state(with_demo: bool, listen: Option<Listen>) -> AppState {
-    let sample = std::env::var_os("RHEMA_SAMPLE_BIBLE").is_some();
-    let Opened { bible, primary, search, problem } = if sample { Opened::sample(None) } else { load_bible() };
-    if let Some(l) = &listen {
-        l.open(bible.clone(), search);
-    }
-    let services = Services {
-        bible,
-        effects: Box::new(effects::Runner {
-            output: effects::StubSink::default(),
-            listen,
-        }),
+/// How to start. The default touches nothing outside the process.
+#[derive(Default)]
+pub struct Setup {
+    pub with_demo: bool,
+    /// Where to save; without it nothing is saved and there is no remote control.
+    pub data: Option<persist::Config>,
+    /// Instead of the installed Bible (tests).
+    pub bible: Option<Arc<dyn BibleView + Send + Sync>>,
+}
+
+fn state(setup: Setup, services: Option<(AppHandle<AppState>, Option<Listen>)>) -> AppState {
+    let Setup { with_demo, data, bible } = setup;
+    let sample = bible.is_none() && std::env::var_os("RHEMA_SAMPLE_BIBLE").is_some();
+    let Opened { bible, primary, search, mut problem } = match bible {
+        Some(bible) => Opened { bible, ..Opened::sample(None) },
+        None if sample => Opened::sample(None),
+        None => load_bible(),
     };
+    let mut runner =
+        effects::Runner { output: effects::StubSink::default(), listen: None, persist: None, remote: None };
+    if let Some((desk, listen)) = services {
+        if let Some(l) = &listen {
+            l.open(bible.clone(), search);
+        }
+        runner.listen = listen;
+        if let Some(mut cfg) = data {
+            cfg.real_bible &= !sample && problem.is_none();
+            if let Err(e) = start_saving(&mut runner, cfg, bible.clone(), &desk) {
+                tracing::error!(target: "rhema", "services did not start: {e}");
+                problem = Some("Rhema could not start saving. Restart it before the service.".into());
+            }
+        }
+    }
+    let services = Services { bible, effects: Box::new(runner) };
     let mut s = AppState::new(Core::new(primary), services);
     if let Some(msg) = problem {
         s.toast(msg);
@@ -84,37 +110,92 @@ fn state(with_demo: bool, listen: Option<Listen>) -> AppState {
     s
 }
 
+fn start_saving(
+    runner: &mut effects::Runner<effects::StubSink>,
+    cfg: persist::Config,
+    bible: Arc<dyn BibleView + Send + Sync>,
+    desk: &AppHandle<AppState>,
+) -> std::io::Result<()> {
+    let (to_desk, jobs) = (desk.clone(), desk.clone());
+    let emit: Emit = Arc::new(move |ev| to_desk.update(move |s, tx| rhema_ui::data::receive(s, ev, tx)));
+    let on_ui = Box::new(move |job: Box<dyn FnOnce(&mut AppState) + Send>| jobs.update(move |s, _| job(s)));
+    runner.remote = Some(Remote::start(on_ui, emit.clone(), cfg.keys.clone())?);
+    runner.persist = Some(persist::Persist::start(cfg, bible, emit)?);
+    Ok(())
+}
+
 fn init() -> AppState {
-    state(false, None)
+    state(Setup::default(), None)
 }
 
 /// The desk. `listen` starts the listening service; without it Start does nothing (tests).
-pub fn app(with_demo: bool, listen: impl FnOnce(AppHandle<AppState>) -> Option<Listen>) -> App<AppState> {
+pub fn app(setup: Setup, listen: impl FnOnce(AppHandle<AppState>) -> Option<Listen>) -> App<AppState> {
     let spec = AppSpec {
         min_size: Some((1280.0, 800.0)),
         fonts: theme::FONTS,
         families: theme::FAMILIES,
         poll: Some(rhema_ui::poll),
-        scenes: &[("demo", demo::seed), ("trouble", demo::trouble), ("blocked", demo::blocked)],
+        scenes: demo_data::SCENES,
         ..AppSpec::new("Rhema", (1512.0, 945.0), init, rhema_ui::desk)
     };
     let app = App::new(spec);
-    let listen = listen(app.handle());
+    let desk = app.handle();
+    let listen = listen(desk.clone());
     let ready = listen.clone();
-    app.init(move || state(with_demo, listen))
+    app.init(move || state(setup, Some((desk, listen))))
         .on_ready(move |_| {
             if let Some(l) = &ready {
                 l.check();
             }
         })
         .on_key_capture(keymap::on_key)
+        .on_quit(|s: &mut AppState, _: &mut Tx| s.services.effects.closing())
         .titlebar(Titlebar::new(56.0))
 }
 
+/// This build's folders. They stay apart from the installed Rhema's (`com.openbezal.rhema`), whose
+/// files are only read for the import.
+const APP_ID: &str = "com.openbezal.rhema.live";
+
+fn microphones() -> Vec<String> {
+    use rhema_audio::backend::{Backend, CpalBackend};
+    CpalBackend.devices().map_or_else(|_| Vec::new(), |l| l.iter().map(|d| d.name().to_owned()).collect())
+}
+
+/// Where a real run keeps its data. Demos and headless captures keep none, unless `RUNE_DIRS_ROOT`
+/// moves every folder somewhere else.
+fn data_config(with_demo: bool) -> Option<persist::Config> {
+    let dirs = AppDirs::new(APP_ID)?;
+    if with_demo || (rune::is_headless() && !dirs.is_rooted()) {
+        return None;
+    }
+    Some(persist::Config {
+        dir: dirs.data().to_owned(),
+        logs: dirs.logs().to_owned(),
+        old_app: dirs.sibling(rhema_store::legacy::OLD_IDENTIFIER).data().to_owned(),
+        keys: Credentials::system(),
+        microphones,
+        real_bible: true,
+    })
+}
+
 fn main() {
-    rune::prewarm_gpu();
     let with_demo = std::env::args().any(|a| a == "--demo");
-    app(with_demo, |desk| Some(Listen::new(desk, Deps::real()))).run();
+    let data = data_config(with_demo);
+    // First, with its panic hook, so whatever goes wrong next is on record.
+    let _log = data.as_ref().and_then(|d| {
+        rhema_diag::init(&rhema_diag::LogConfig::new(&d.logs))
+            .inspect_err(|e| eprintln!("rhema: no log file: {e}"))
+            .ok()
+    });
+    rune::prewarm_gpu();
+    // A demo keeps to the environment, like the rest of its data.
+    let key = match &data {
+        Some(d) => key::from_environment_or(d.keys.clone()),
+        None => key::from_environment(),
+    };
+    let deps = Deps { key, ..Deps::real() };
+    app(Setup { with_demo, data, bible: None }, |desk| Some(Listen::new(desk, deps))).run();
 }
 
 #[cfg(test)]

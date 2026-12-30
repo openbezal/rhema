@@ -49,7 +49,7 @@ fn rig_with(
         provider,
         key: Arc::new(move || key.and_then(ApiKey::new)),
     };
-    let app = crate::app(false, |desk| {
+    let app = crate::app(crate::Setup::default(), |desk| {
         let listen = Listen::new(desk, deps);
         prepare(&listen);
         Some(listen)

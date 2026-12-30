@@ -2,6 +2,7 @@
 
 mod bible;
 pub use bible::{LIST_KEY, verse_key};
+mod data;
 mod detections;
 mod hearing;
 mod screens;
@@ -74,8 +75,9 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let t = &*NAVE;
     let (w, hgt) = cx.window_size();
     let lead = cx.chrome_insets().leading;
+    let banners = data::banners(s);
     let body = match s.ui.product {
-        Product::Bible => desk_columns(s, w, hgt),
+        Product::Bible => desk_columns(s, w, hgt - data::BANNER * banners.len() as f32),
         Product::Songs => coming_soon("Songs"),
         Product::Streaming => coming_soon("Streaming"),
     };
@@ -86,9 +88,13 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .fill(t.bg)
         .child(atmos(w, hgt))
         .child(top_bar(s, lead))
+        .children(banners)
         .child(body.grow(1.0).min_h(0.0));
     if s.ui.help_open {
         root = root.child(help_sheet());
+    }
+    if let Some(d) = s.ui.data.dialog() {
+        root = root.child(data::dialog(s, d, hgt));
     }
     if let Some(c) = &s.ui.confirm {
         root = root.child(confirm_dialog(&c.question));
@@ -278,6 +284,12 @@ fn top_bar(s: &AppState, lead: f32) -> El {
         .child(products)
         .child(grow())
         .child(state)
+        .child(
+            button(Some("New session"), None, Variant::Quiet, Size::Regular)
+                .key("new-session")
+                .help("Finish this service and start a new one")
+                .on_press(|s: &mut AppState| crate::data::open_new_session(s)),
+        )
         .child(
             button(
                 Some("Outputs"),

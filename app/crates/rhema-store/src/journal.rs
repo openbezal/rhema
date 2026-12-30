@@ -163,6 +163,8 @@ pub struct Recovery {
     pub queue_items: usize,
     pub detections: usize,
     pub suggestions: usize,
+    /// Entries that could not be read and are left out.
+    pub unreadable: usize,
 }
 
 /// New-session review (STT-65): counts plus the export, captured before any dialog opens.
@@ -286,6 +288,7 @@ impl Journal {
             queue_items: c.queue.len(),
             detections: c.detections.len(),
             suggestions: c.suggestions.len(),
+            unreadable: c.unreadable,
             session,
         }))
     }
@@ -728,6 +731,11 @@ impl JournalWriter {
 
     pub fn health(&self) -> &JournalHealth {
         &self.health
+    }
+
+    /// Items still waiting to be written, oldest first.
+    pub fn pending(&self) -> impl Iterator<Item = &Pending> {
+        self.pending.iter()
     }
 
     pub fn journal(&self) -> &Journal {

@@ -395,6 +395,55 @@ fn new_session_requires_stopped_and_off_air_then_resets_feeds() {
 }
 
 #[test]
+fn new_session_clears_the_queue_preview_and_live_verse() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    act(&mut c, &b, Action::PresentPassage(j(3, 16)));
+    act(&mut c, &b, Action::QueueAdd);
+    act(&mut c, &b, Action::AutoSet(true));
+    let (o, fx) = act(&mut c, &b, Action::SessionNew);
+    assert_eq!(o, Outcome::Applied);
+    assert!(matches!(&fx[..], [Effect::Render(p), Effect::SessionReset(_)] if !p.on_air));
+    assert!(c.queue.is_empty() && c.preview.is_none() && c.live_passage().is_none());
+    assert!(c.auto, "Auto is a setting, not part of the session");
+}
+
+#[test]
+fn a_restored_session_never_reaches_live() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    let seg = |n: u64| Segment { utterance: u64::MAX - n, text: format!("line {n}").into(), start_ms: 0, end_ms: 0, replayed: false };
+    let saved = SavedSession {
+        transcript: vec![seg(1), seg(0)],
+        queue: vec![(j(3, 16), QueueOrigin::Direct, Millis(5)), (j(3, 17), QueueOrigin::Manual, Millis(9))],
+        direct: vec![SavedCard { card: card(j(3, 16), 950), first_at: Millis(1), last_at: Millis(2) }],
+        paraphrases: Vec::new(),
+    };
+    let live = c.live.clone();
+    c.apply(Input::PreferencesLoaded(Preferences { auto: Some(true), ..Preferences::default() }), &b);
+    let (o, fx) = c.apply(Input::SessionRestored(Box::new(saved)), &b);
+    assert_eq!((o, fx), (Outcome::Applied, vec![]));
+    assert_eq!((c.live.clone(), c.on_air), (live, false));
+    assert_eq!(c.queue.iter().map(|q| q.passage).collect::<Vec<_>>(), [j(3, 16), j(3, 17)]);
+    assert_eq!(c.feeds.transcript.finals.iter().map(|s| &*s.text).collect::<Vec<_>>(), ["line 1", "line 0"]);
+    assert_eq!(c.feeds.direct.len(), 1);
+}
+
+#[test]
+fn preferences_ignore_translations_that_are_gone() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    let gone = TranslationCode::new("GONE").unwrap();
+    let p = Preferences {
+        primary: Some(gone.clone()),
+        secondary: Some(Some(gone)),
+        detect_threshold: Some(100),
+        main_theme: Some("Vespers".into()),
+        ..Preferences::default()
+    };
+    let (_, fx) = c.apply(Input::PreferencesLoaded(p), &b);
+    assert_eq!((c.primary.clone(), c.secondary.clone(), c.follow), (kjv(), None, false));
+    assert_eq!(fx, vec![Effect::DetectThreshold(500), Effect::MainTheme("Vespers".into())]);
+}
+
+#[test]
 fn go_live_question_uses_operator_wording() {
     let (b, mut c) = (Fake::new(), Core::new(kjv()));
     assert_eq!(act(&mut c, &b, Action::LiveToggle).0, Outcome::NeedsConfirm(CONFIRM_GO_LIVE));

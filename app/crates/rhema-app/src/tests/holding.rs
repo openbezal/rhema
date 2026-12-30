@@ -21,7 +21,7 @@ fn hover(rt: &mut Runtime<AppState>, key: &str) {
 }
 
 fn at(size: (f32, f32)) -> Runtime<AppState> {
-    let mut rt = crate::app(true, |_| None).headless_runtime(size, Env::new(true, 1.0));
+    let mut rt = crate::app(crate::Setup { with_demo: true, ..Default::default() }, |_| None).headless_runtime(size, Env::new(true, 1.0));
     settle(&mut rt);
     rt
 }

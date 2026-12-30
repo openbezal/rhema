@@ -6,15 +6,20 @@ use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 mod holding;
 mod keyboard;
+mod home;
+mod import;
 mod listening;
 mod paraphrases;
+mod recovery;
+mod remote;
+mod saving;
 
 fn v(book: u8, chapter: u16, verse: u16) -> Passage {
     Passage::verse(PassageRef::new(book, chapter, verse).unwrap())
 }
 
 fn desk(with_demo: bool) -> Runtime<AppState> {
-    let mut rt = super::app(with_demo, |_| None).headless_runtime((1512.0, 945.0), Env::new(true, 1.0));
+    let mut rt = super::app(crate::Setup { with_demo, ..Default::default() }, |_| None).headless_runtime((1512.0, 945.0), Env::new(true, 1.0));
     settle(&mut rt);
     rt
 }

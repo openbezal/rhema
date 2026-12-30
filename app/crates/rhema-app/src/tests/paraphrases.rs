@@ -191,7 +191,7 @@ fn queue_and_dismiss_go_through_core() {
 #[test]
 fn the_updates_pill_fits_beside_clear_at_every_window_width() {
     for (w, h) in [(1280.0, 800.0), (1512.0, 945.0), (1920.0, 1200.0)] {
-        let mut rt = crate::app(true, |_| None).headless_runtime((w, h), Env::new(true, 1.0));
+        let mut rt = crate::app(crate::Setup { with_demo: true, ..Default::default() }, |_| None).headless_runtime((w, h), Env::new(true, 1.0));
         settle(&mut rt);
         let clear = rt.find("paraphrase-clear").expect("clear");
         let target = key_of(&rt, v(19, 23, 1));

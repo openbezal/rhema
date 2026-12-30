@@ -8,11 +8,11 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use rhema_core::{Action, Core, Input, Outcome, Passage, PassageRef, TranslationCode, VerseLookup};
+use rhema_core::{Action, Core, Input, Passage, PassageRef, TranslationCode, VerseLookup};
 use rhema_remote::http::StartError;
 use rhema_remote::{
-    HttpConfig, HttpServer, OscConfig, OscServer, Proto, RemoteAction, RemoteReply, RemoteRequest,
-    StatusExtras, StatusFn, StatusSnapshot, WireValue, parse_command,
+    HttpConfig, HttpServer, OscConfig, OscServer, Proto, RemoteReply, RemoteRequest, StatusExtras,
+    StatusFn, StatusSnapshot, WireValue, parse_command,
 };
 use rosc::{OscBundle, OscMessage, OscPacket, OscTime, OscType};
 
@@ -42,7 +42,7 @@ fn passage(book: u8, chapter: u16, verse: u16) -> Passage {
     Passage::verse(PassageRef::new(book, chapter, verse).unwrap())
 }
 
-type Seen = Arc<Mutex<Vec<(Proto, &'static str, RemoteAction)>>>;
+type Seen = Arc<Mutex<Vec<(Proto, &'static str, Action)>>>;
 
 /// The app side: applies requests to `Core` in arrival order and publishes the status snapshot.
 struct FakeApp {
@@ -51,12 +51,12 @@ struct FakeApp {
     status: StatusFn,
 }
 
-fn spawn_app(rx: Receiver<RemoteRequest>, core: Core) -> FakeApp {
+fn spawn_app(rx: Receiver<RemoteRequest>, mut core: Core) -> FakeApp {
+    core.apply(Input::ThemesAvailable(vec!["Vespers".into()]), &Bible);
+    core.main_theme = Some("Vespers".into());
     let core = Arc::new(Mutex::new(core));
     let seen = Arc::new(Mutex::new(Vec::new()));
     let extras = StatusExtras {
-        active_theme: Some("Vespers".into()),
-        confidence_threshold: 0.8,
         version: "test".into(),
         ..Default::default()
     };
@@ -66,34 +66,20 @@ fn spawn_app(rx: Receiver<RemoteRequest>, core: Core) -> FakeApp {
     ))));
     let (c, s, p) = (core.clone(), seen.clone(), published.clone());
     thread::spawn(move || {
-        let mut extras = extras;
         for req in rx {
             s.lock()
                 .unwrap()
                 .push((req.proto, req.wire, req.action.clone()));
             let mut core = c.lock().unwrap();
-            let outcome = match req.action.clone() {
-                RemoteAction::Core(action) => {
-                    core.apply(
-                        Input::Action {
-                            action,
-                            source: req.source,
-                        },
-                        &Bible,
-                    )
-                    .0
-                }
-                RemoteAction::ThemeSet(name) if name.eq_ignore_ascii_case("vespers") => {
-                    extras.active_theme = Some("Vespers".into());
-                    Outcome::Applied
-                }
-                RemoteAction::ThemeSet(name) => Outcome::Rejected(format!("no theme named {name}")),
-                RemoteAction::DetectThreshold(v) => {
-                    extras.confidence_threshold = v;
-                    Outcome::Applied
-                }
-                RemoteAction::OutputFade(_) | RemoteAction::PresentDetection(_) => Outcome::Applied,
-            };
+            let outcome = core
+                .apply(
+                    Input::Action {
+                        action: req.action.clone(),
+                        source: req.source,
+                    },
+                    &Bible,
+                )
+                .0;
             *p.lock().unwrap() = Arc::new(StatusSnapshot::from_core(&core, &extras));
             let rev = core.live.rev.0;
             drop(core);
@@ -181,73 +167,72 @@ fn cmd(addr: SocketAddr, body: &str) -> Resp {
 type Case = (
     &'static str,
     Option<serde_json::Value>,
-    RemoteAction,
+    Action,
     Option<OscType>,
 );
 
 fn every_command() -> Vec<Case> {
-    use RemoteAction::Core as C;
     use serde_json::json;
     let kjv = TranslationCode::new("KJV").unwrap();
     vec![
-        ("next", None, C(Action::QueueNext), None),
-        ("prev", None, C(Action::QueuePrev), None),
-        ("show", None, C(Action::LiveSet(true)), None),
-        ("hide", None, C(Action::LiveSet(false)), None),
+        ("next", None, Action::QueueNext, None),
+        ("prev", None, Action::QueuePrev, None),
+        ("show", None, Action::LiveSet(true), None),
+        ("hide", None, Action::LiveSet(false), None),
         (
             "on_air",
             Some(json!(true)),
-            C(Action::LiveSet(true)),
+            Action::LiveSet(true),
             Some(OscType::Int(1)),
         ),
         (
             "theme",
             Some(json!("Vespers")),
-            RemoteAction::ThemeSet("Vespers".into()),
+            Action::ThemeSet("Vespers".into()),
             Some(OscType::String("Vespers".into())),
         ),
         (
             "opacity",
             Some(json!(0.25)),
-            RemoteAction::OutputFade(0.25),
+            Action::OutputFade(250),
             Some(OscType::Float(0.25)),
         ),
         (
             "confidence",
             Some(json!(0.9)),
-            RemoteAction::DetectThreshold(0.9),
+            Action::DetectThreshold(900),
             Some(OscType::Int(90)),
         ),
-        ("send_to_live", None, C(Action::PresentPreview), None),
-        ("bible_next", None, C(Action::VerseNext), None),
-        ("bible_prev", None, C(Action::VersePrev), None),
-        ("add_to_queue", None, C(Action::QueueAdd), None),
-        ("auto_broadcast", None, C(Action::AutoToggle), None),
+        ("send_to_live", None, Action::PresentPreview, None),
+        ("bible_next", None, Action::VerseNext, None),
+        ("bible_prev", None, Action::VersePrev, None),
+        ("add_to_queue", None, Action::QueueAdd, None),
+        ("auto_broadcast", None, Action::AutoToggle, None),
         (
             "set_auto_broadcast",
             Some(json!("on")),
-            C(Action::AutoSet(true)),
+            Action::AutoSet(true),
             Some(OscType::String("on".into())),
         ),
-        ("black", None, C(Action::Black), None),
-        ("clear", None, C(Action::Clear), None),
+        ("black", None, Action::Black, None),
+        ("clear", None, Action::Clear, None),
         (
             "present_detection",
             Some(json!(3)),
-            RemoteAction::PresentDetection(3),
+            Action::PresentDetection(3),
             Some(OscType::Float(3.0)),
         ),
-        ("follow", None, C(Action::FollowToggle), None),
+        ("follow", None, Action::FollowToggle, None),
         (
             "set_follow",
             Some(json!(false)),
-            C(Action::FollowSet(false)),
+            Action::FollowSet(false),
             Some(OscType::Bool(false)),
         ),
         (
             "translation",
             Some(json!("kjv")),
-            C(Action::TranslationSet(kjv)),
+            Action::TranslationSet(kjv),
             Some(OscType::String("kjv".into())),
         ),
     ]
@@ -439,10 +424,7 @@ fn needs_confirm_and_rejected_are_409_with_the_reason() {
     let r = cmd(addr, r#"{"command":"show"}"#);
     assert_eq!(r.code, 409);
     assert_eq!(r.body["outcome"], "needs_confirm");
-    assert_eq!(
-        r.body["reason"],
-        rhema_core::CONFIRM_GO_LIVE
-    );
+    assert_eq!(r.body["reason"], rhema_core::CONFIRM_GO_LIVE);
     let r = cmd(addr, r#"{"command":"theme","value":"Nope"}"#);
     assert_eq!(
         (r.code, r.body["outcome"].as_str()),
@@ -636,11 +618,11 @@ fn malformed_unknown_and_bad_values() {
 
 #[test]
 fn opacity_and_confidence_clamp_identically_on_http_and_osc() {
-    let cases: &[(serde_json::Value, OscType, f32)] = &[
-        (serde_json::json!(1.7), OscType::Float(1.7), 1.0),
-        (serde_json::json!(-0.3), OscType::Double(-0.3), 0.0),
-        (serde_json::json!(75), OscType::Int(75), 0.75),
-        (serde_json::json!(300), OscType::Long(300), 1.0),
+    let cases: &[(serde_json::Value, OscType, u16)] = &[
+        (serde_json::json!(1.7), OscType::Float(1.7), 1000),
+        (serde_json::json!(-0.3), OscType::Double(-0.3), 0),
+        (serde_json::json!(75), OscType::Int(75), 750),
+        (serde_json::json!(300), OscType::Long(300), 1000),
     ];
     for (json, osc, want) in cases {
         let (server, app) = start(None, core_with_preview(passage(43, 3, 16)));
@@ -654,7 +636,7 @@ fn opacity_and_confidence_clamp_identically_on_http_and_osc() {
             args: vec![osc.clone()],
         };
         let (_, osc_action) = rhema_remote::osc::parse_message(&msg).unwrap();
-        assert_eq!(http, RemoteAction::OutputFade(*want));
+        assert_eq!(http, Action::OutputFade(*want));
         assert_eq!(osc_action, http);
     }
 }

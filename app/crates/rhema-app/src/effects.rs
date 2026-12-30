@@ -3,8 +3,12 @@
 
 use std::sync::Arc;
 
-use rhema_core::{Effect, ProgramState};
+use rhema_core::{Core, Effect, Millis, ProgramState};
 use rhema_ui::EffectSink;
+use rhema_ui::data::DataRequest;
+
+use crate::services::persist::Persist;
+use crate::services::remote::Remote;
 
 use crate::services::listen::Listen;
 
@@ -31,6 +35,9 @@ pub struct Runner<O: OutputSink> {
     pub output: O,
     /// `None` in tests that do not listen.
     pub listen: Option<Listen>,
+    /// Saved settings and the journal; `None` for demos and snapshots.
+    pub persist: Option<Persist>,
+    pub remote: Option<Remote>,
 }
 
 impl<O: OutputSink> EffectSink for Runner<O> {
@@ -39,10 +46,46 @@ impl<O: OutputSink> EffectSink for Runner<O> {
             if let Some(l) = &self.listen {
                 l.effect(&e);
             }
-            // The journal and themes are not wired into the app yet.
+            if let Some(p) = &mut self.persist {
+                p.effect(&e);
+            }
+            // Themes are not wired into the app yet.
             if let Effect::Render(p) = e {
                 self.output.render(p);
             }
+        }
+    }
+
+    fn settled(&mut self, core: &Core, now: Millis) {
+        if let Some(p) = &mut self.persist {
+            p.settled(core, now);
+        }
+        if let Some(r) = &self.remote {
+            r.publish(core);
+        }
+    }
+
+    fn data(&mut self, req: DataRequest) {
+        if let DataRequest::Remote { settings, save } = &req {
+            if let Some(r) = &self.remote {
+                r.set(settings.clone());
+            }
+            if !save {
+                return;
+            }
+        }
+        if let Some(p) = &mut self.persist {
+            let remote = &self.remote;
+            p.request(req, || {
+                let status = remote.as_ref().map(|r| serde_json::to_value(&*r.status()));
+                status.and_then(Result::ok).unwrap_or_default()
+            });
+        }
+    }
+
+    fn closing(&mut self) {
+        if let Some(p) = &mut self.persist {
+            p.close();
         }
     }
 }
