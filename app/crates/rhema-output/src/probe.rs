@@ -89,6 +89,17 @@ impl ProbeReceiver {
     }
 }
 
+impl Drop for ProbeReceiver {
+    /// Dropping without [`stop`](Self::stop) (an early error return) still ends the receiver
+    /// thread; it used to keep polling NDI for the rest of the process.
+    fn drop(&mut self) {
+        self.stop.store(true, Relaxed);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
 /// Percentile (nearest rank) of an unsorted slice; NaN when empty.
 pub fn percentile(v: &[f64], q: f64) -> f64 {
     if v.is_empty() {
@@ -130,6 +141,19 @@ pub struct Report {
     pub final_is_clear: bool,
     pub stale_after_clear: usize,
     pub render_us_last: u64,
+}
+
+impl Report {
+    /// Whether the run passes OUT-91: every revision arrived, the picture matched its metadata
+    /// (stamp), the rate was exact `N/1`, and nothing stale followed the final Clear.
+    pub fn passed(&self) -> bool {
+        self.measured > 0
+            && self.received == self.measured
+            && self.stamp_mismatches == 0
+            && self.bad_rate_frames == 0
+            && self.final_is_clear
+            && self.stale_after_clear == 0
+    }
 }
 
 impl std::fmt::Display for Report {
@@ -235,4 +259,26 @@ pub fn self_test(rt: &'static NdiRuntime, opts: &SelfTest) -> Result<Report, Str
         stale_after_clear,
         render_us_last,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clean() -> Report {
+        Report { fps: 30, measured: 40, received: 40, latencies_ms: vec![20.0; 40], connect_s: 1.0, stamp_mismatches: 0, bad_rate_frames: 0, final_is_clear: true, stale_after_clear: 0, render_us_last: 0 }
+    }
+
+    #[test]
+    fn a_run_passes_only_when_every_check_is_clean() {
+        assert!(clean().passed());
+        // A picture that does not match its metadata is a wrong frame on air: the probe tool
+        // used to exit 0 on it.
+        assert!(!Report { stamp_mismatches: 1, ..clean() }.passed());
+        assert!(!Report { received: 39, ..clean() }.passed());
+        assert!(!Report { bad_rate_frames: 1, ..clean() }.passed());
+        assert!(!Report { final_is_clear: false, ..clean() }.passed());
+        assert!(!Report { stale_after_clear: 1, ..clean() }.passed());
+        assert!(!Report { measured: 0, received: 0, ..clean() }.passed(), "nothing measured is not a pass");
+    }
 }
