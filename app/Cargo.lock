@@ -983,6 +983,7 @@ dependencies = [
 name = "rhema-app"
 version = "0.1.0"
 dependencies = [
+ "rhema-bible",
  "rhema-core",
  "rhema-ui",
  "rune",
