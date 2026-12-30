@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rhema_audio::Frame;
+pub use rhema_core::RunId;
 use rhema_core::SessionRev;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -13,11 +14,6 @@ use crate::BoxFuture;
 use crate::event::{SttEvent, SttFailure, Tagged};
 use crate::key::ApiKey;
 use crate::proxy::ProxyConfig;
-
-/// Identifies one transcription run; a fresh one per successful start (ARCH §4). Defined here
-/// until `rhema-core` grows its own; it is a plain `u64` newtype either way.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RunId(pub u64);
 
 /// Cancellation for one run. Cancelling stops new audio and reconnects; trailing finals are
 /// still drained for up to 2 s under the same token (STT-43).

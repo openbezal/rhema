@@ -4,8 +4,15 @@ use rhema_core::{CardIn, Input, LiveContent, Passage, PassageRef, Score};
 use rhema_ui::AppState;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
+mod holding;
 mod keyboard;
+mod home;
+mod import;
+mod listening;
 mod paraphrases;
+mod recovery;
+mod remote;
+mod saving;
 mod themes;
 
 fn v(book: u8, chapter: u16, verse: u16) -> Passage {
@@ -13,7 +20,7 @@ fn v(book: u8, chapter: u16, verse: u16) -> Passage {
 }
 
 fn desk(with_demo: bool) -> Runtime<AppState> {
-    let mut rt = super::app(with_demo).headless_runtime((1512.0, 945.0), Env::new(true, 1.0));
+    let mut rt = super::app(crate::Setup { with_demo, ..Default::default() }, |_| None).headless_runtime((1512.0, 945.0), Env::new(true, 1.0));
     settle(&mut rt);
     rt
 }
@@ -212,6 +219,22 @@ fn clear_and_black_buttons_dispatch() {
         LiveContent::Cleared(_)
     ));
     assert!(rt.state.core.on_air, "Clear keeps the outputs on air");
+}
+
+#[test]
+fn a_verse_comes_back_after_black_and_clear() {
+    let mut rt = desk(true);
+    for cover in ["black", "clear"] {
+        click(&mut rt, cover);
+        click(&mut rt, "show-on-screen");
+        assert!(!rt.state.core.black, "{cover}");
+        assert!(rt.state.core.live_passage().is_some(), "{cover}");
+    }
+    let shown = rt.state.core.live_passage();
+    click(&mut rt, "clear");
+    assert_eq!(rt.state.core.live_passage(), None);
+    click(&mut rt, "clear");
+    assert_eq!(rt.state.core.live_passage(), shown, "the lit Clear button undoes it (UI-30)");
 }
 
 #[test]

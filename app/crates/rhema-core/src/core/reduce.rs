@@ -30,6 +30,8 @@ impl Core {
                 if matches!(self.live.content, LiveContent::Cleared(m) if m == self.clear_mode) {
                     return Outcome::NoOp("already cleared");
                 }
+                // Changing only the clear mode keeps the verse that was there before.
+                self.before_clear = self.live_passage().or(self.before_clear);
                 self.commit(LiveContent::Cleared(self.clear_mode), op);
                 self.explicit_clear = true;
                 Outcome::Applied
@@ -209,12 +211,26 @@ impl Core {
                 }
                 Outcome::Applied
             }
+            DirectApply => {
+                if self.feeds.apply_direct() { Outcome::Applied } else { Outcome::NoOp("no updates") }
+            }
+            DirectFreeze(v) => {
+                if self.feeds.direct_frozen == v {
+                    return Outcome::NoOp("already set");
+                }
+                self.feeds.direct_frozen = v;
+                if !v {
+                    self.feeds.apply_direct();
+                }
+                Outcome::Applied
+            }
             ListenToggle => {
                 if !self.listening
                     && let Some(why) = &self.listen_blocked {
                         return Outcome::Rejected(why.clone());
                     }
                 self.listening = !self.listening;
+                self.restart = self.listening && self.run.is_some();
                 self.effects.push(Effect::Listen(self.listening));
                 Outcome::Applied
             }
@@ -250,6 +266,17 @@ impl Core {
                 self.session = SessionRev(self.session.0 + 1);
                 self.feeds.reset();
                 self.reading = false;
+                // STT-67: the service is over, so its queue, Preview and Live verse go too.
+                self.queue.clear();
+                self.queue_active = None;
+                self.queue_start = false;
+                self.preview = None;
+                self.preview_rev += 1;
+                if self.live_passage().is_some() {
+                    self.commit(LiveContent::Cleared(ClearMode::Background), true);
+                }
+                self.explicit_clear = false;
+                self.before_clear = None;
                 self.effects.push(Effect::SessionReset(self.session));
                 Outcome::Applied
             }

@@ -11,9 +11,10 @@ use std::sync::mpsc::{SyncSender, TrySendError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use rhema_core::Action;
 use rosc::{OscMessage, OscPacket, OscType};
 
-use crate::command::{CommandError, RemoteAction, ValueKind, WireValue, parse_command, spec};
+use crate::command::{CommandError, ValueKind, WireValue, parse_command, spec};
 use crate::{Proto, REMOTE_SOURCE, RemoteRequest};
 
 const PREFIX: &str = "/rhema/";
@@ -52,7 +53,7 @@ fn wire_value(arg: Option<&OscType>) -> WireValue {
 }
 
 /// Maps one OSC message to a command (wire name + action).
-pub fn parse_message(msg: &OscMessage) -> Result<(&'static str, RemoteAction), CommandError> {
+pub fn parse_message(msg: &OscMessage) -> Result<(&'static str, Action), CommandError> {
     let name = msg
         .addr
         .strip_prefix(PREFIX)

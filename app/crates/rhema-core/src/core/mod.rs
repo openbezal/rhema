@@ -15,9 +15,11 @@ mod present;
 mod queue;
 mod reduce;
 mod resolve;
+mod restore;
 
 pub use action::{Action, Effect, Input, Outcome};
 pub use resolve::verified_texts;
+pub use restore::{Preferences, SavedCard, SavedSession};
 
 /// Read-only verse access, implemented by `rhema-bible::VerseStore`.
 pub trait VerseLookup {
@@ -164,6 +166,8 @@ pub struct Core {
     pub run: Option<RunId>,
     /// Listening was asked for (desired state; `run` is the observed one).
     pub listening: bool,
+    /// Listening was asked for again while the previous run is still finishing.
+    restart: bool,
     pub listen_blocked: Option<String>,
     pub reading: bool,
     /// Time of the last `apply_at`.
@@ -173,6 +177,8 @@ pub struct Core {
     pub auto_epoch: u64,
     /// Live holds an explicit operator Clear (not the empty start state).
     pub explicit_clear: bool,
+    /// What the last Clear took off the screen; pressing the lit Clear button brings it back (UI-30).
+    pub before_clear: Option<Passage>,
     next_id: u64,
     effects: Vec<Effect>,
 }
@@ -204,12 +210,14 @@ impl Core {
             detect_threshold: DEFAULT_THRESHOLD,
             run: None,
             listening: false,
+            restart: false,
             listen_blocked: None,
             reading: false,
             now: Millis(0),
             preview_rev: 0,
             auto_epoch: 0,
             explicit_clear: false,
+            before_clear: None,
             next_id: 1,
             effects: Vec::new(),
         }
@@ -248,7 +256,8 @@ impl Core {
                 action: Action::DetectionsClear(_)
                     | Action::DetectionsUndoClear(_)
                     | Action::DetectionsDismiss(_)
-                    | Action::SuggestionsApply,
+                    | Action::SuggestionsApply
+                    | Action::DirectApply,
                 source: Source::Operator(_),
             }
         );
@@ -317,11 +326,21 @@ impl Core {
             Input::RunEnded(run) => {
                 if self.run == Some(run) {
                     self.run = None;
-                    self.listening = false;
+                    // Stop, then Start before the old run finished: the new start still stands.
+                    self.listening = self.listening && self.restart;
+                    self.restart = false;
                     self.feeds.transcript.partial = None;
                     Outcome::Applied
                 } else {
                     Outcome::NoOp("stale run")
+                }
+            }
+            Input::StartFailed => {
+                if self.run.is_some() || !self.listening {
+                    Outcome::NoOp("nothing was starting")
+                } else {
+                    self.listening = false;
+                    Outcome::Applied
                 }
             }
             Input::ListenBlocked(b) => {
@@ -334,6 +353,14 @@ impl Core {
             }
             Input::ReadingActive(v) => {
                 self.reading = v;
+                Outcome::Applied
+            }
+            Input::PreferencesLoaded(p) => {
+                self.load_preferences(p, bible);
+                Outcome::Applied
+            }
+            Input::SessionRestored(saved) => {
+                self.restore_session(*saved, bible);
                 Outcome::Applied
             }
             Input::Tick => Outcome::NoOp("time passed"),

@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use rhema_core::stopwords::is_stop_word;
 use rhema_core::{PassageRef, SessionRev, TranslationCode, VerseLookup};
 
 use crate::detector::RunId;
@@ -64,52 +65,6 @@ pub trait PassageSearch: Send + Sync {
     fn nearest(&self, text: &str, k: usize) -> Option<Vec<VectorHit>>;
 }
 
-/// Words that are never FTS stop words: negations, "all", question words, modals, scripture
-/// adverbs (DET-61, fix #115).
-const KEEP: &[&str] = &[
-    "not",
-    "no",
-    "nor",
-    "never",
-    "none",
-    "all",
-    "who",
-    "what",
-    "when",
-    "where",
-    "why",
-    "how",
-    "which",
-    "shall",
-    "shalt",
-    "will",
-    "wilt",
-    "may",
-    "might",
-    "must",
-    "can",
-    "could",
-    "should",
-    "would",
-    "thus",
-    "therefore",
-    "verily",
-    "behold",
-];
-
-const STOP: &[&str] = &[
-    "a", "an", "the", "and", "or", "of", "to", "in", "on", "at", "for", "with", "is", "are", "was",
-    "were", "be", "been", "am", "i", "you", "he", "she", "it", "we", "they", "me", "him", "her",
-    "us", "them", "my", "your", "his", "its", "our", "their", "this", "that", "these", "those",
-    "so", "as", "by", "from", "about", "into", "over", "than", "just", "do", "does", "did", "have",
-    "has", "had", "um", "uh", "okay", "yeah", "going", "gonna", "very", "really", "today",
-    "morning", "get", "got", "let", "let's",
-];
-
-fn is_stop(w: &str) -> bool {
-    !KEEP.contains(&w) && STOP.contains(&w)
-}
-
 /// Longest query considered: a quotation fits; a 10 000-word fragment does not stall the worker.
 pub const MAX_QUERY_WORDS: usize = 64;
 
@@ -135,7 +90,7 @@ pub fn tier_queries(utterance: &str) -> Vec<FtsQuery> {
     let mut and: Vec<String> = Vec::new();
     for w in words
         .iter()
-        .filter(|w| w.chars().count() >= 2 && !is_stop(w))
+        .filter(|w| w.chars().count() >= 2 && !is_stop_word(w))
     {
         if !and.contains(w) && and.len() < 12 {
             and.push(w.clone());
@@ -369,7 +324,7 @@ fn reason_for(
     if matches!(f.tier, Some(FtsTier::And | FtsTier::Phrase)) {
         let terms: Vec<&String> = query
             .iter()
-            .filter(|w| w.chars().count() >= 2 && !is_stop(w))
+            .filter(|w| w.chars().count() >= 2 && !is_stop_word(w))
             .collect();
         let n = terms.iter().filter(|t| verse.contains(t)).count();
         let cosine_ok = !embeddings || f.cosine.is_some_and(|c| c >= KEY_TERMS_COSINE);
@@ -380,7 +335,7 @@ fn reason_for(
     // In the chapter being read: still needs two shared content terms (counting is not reading).
     let shared = query
         .iter()
-        .filter(|w| w.chars().count() >= 3 && !is_stop(w) && verse.contains(w))
+        .filter(|w| w.chars().count() >= 3 && !is_stop_word(w) && verse.contains(w))
         .count();
     if job.reading == Some((f.verse.book, f.verse.chapter)) && shared >= 2 {
         return Some(Reason::PassageBeingRead);

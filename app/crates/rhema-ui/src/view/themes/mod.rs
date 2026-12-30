@@ -18,7 +18,7 @@ mod state;
 use std::path::Path;
 use std::sync::Arc;
 
-use rhema_core::{Action, Input, OperatorVia};
+use rhema_core::{CardKind, Action, Input, OperatorVia};
 use rhema_program::theme::CLASSIC_DARK;
 use rhema_program::Theme;
 use rune::{CloseResponse, El, FileDialogOptions, Key, KeyEvent, QuitResponse, Tx, col};
@@ -158,8 +158,10 @@ fn change<T>(s: &mut AppState, f: impl FnOnce(&mut dyn ThemeLibrary) -> Result<T
 // ---- getting around -------------------------------------------------------------------------
 
 pub fn open_gallery(s: &mut AppState) {
-    // The Paraphrases list is off screen from now on, so nothing would report leaving it.
-    freeze::note(s, |a| *a = freeze::Attention::default());
+    // Both detection lists are off screen from now on, so nothing would report leaving them.
+    for section in [CardKind::Direct, CardKind::Paraphrase] {
+        freeze::note(s, section, |a| *a = freeze::Attention::default());
+    }
     s.themes.page = Page::Gallery;
     s.themes.builder = None;
     s.themes.menu = None;

@@ -93,6 +93,46 @@ fn clear_bumps_rev_and_black_keeps_live_underneath() {
 }
 
 #[test]
+fn showing_a_verse_lifts_black_and_clear() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    act(&mut c, &b, Action::PreviewSet(j(3, 16)));
+    for show in [Action::PresentPreview, Action::PresentPassage(j(3, 17)), Action::VerseNext] {
+        act(&mut c, &b, Action::Clear);
+        act(&mut c, &b, Action::Black);
+        assert!(c.black);
+        assert_eq!(act(&mut c, &b, show).0, Outcome::Applied);
+        assert!(!c.black);
+        assert!(c.live_passage().is_some());
+    }
+    // A verse that cannot be shown leaves Black alone.
+    act(&mut c, &b, Action::Black);
+    assert!(matches!(act(&mut c, &b, Action::PresentPassage(j(4, 60))).0, Outcome::Rejected(_)));
+    assert!(c.black);
+}
+
+#[test]
+fn auto_never_lifts_black() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    act(&mut c, &b, Action::AutoSet(true));
+    act(&mut c, &b, Action::Black);
+    assert_eq!(detect_now(&mut c, &b, j(3, 16)), Outcome::Applied);
+    assert!(c.black);
+    assert_eq!(c.live_passage(), Some(j(3, 16)));
+}
+
+#[test]
+fn clear_remembers_what_it_took_off() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    act(&mut c, &b, Action::PresentPassage(j(3, 16)));
+    act(&mut c, &b, Action::Clear);
+    assert_eq!(c.before_clear, Some(j(3, 16)));
+    act(&mut c, &b, Action::Clear);
+    assert_eq!(c.live_passage(), None, "Clear twice still means clear");
+    act(&mut c, &b, Action::PresentPassage(j(3, 17)));
+    assert_eq!(c.before_clear, None);
+}
+
+#[test]
 fn going_live_without_outputs_asks_first() {
     let (b, mut c) = (Fake::new(), Core::new(kjv()));
     assert!(matches!(act(&mut c, &b, Action::LiveToggle).0, Outcome::NeedsConfirm(_)));
@@ -355,6 +395,55 @@ fn new_session_requires_stopped_and_off_air_then_resets_feeds() {
 }
 
 #[test]
+fn new_session_clears_the_queue_preview_and_live_verse() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    act(&mut c, &b, Action::PresentPassage(j(3, 16)));
+    act(&mut c, &b, Action::QueueAdd);
+    act(&mut c, &b, Action::AutoSet(true));
+    let (o, fx) = act(&mut c, &b, Action::SessionNew);
+    assert_eq!(o, Outcome::Applied);
+    assert!(matches!(&fx[..], [Effect::Render(p), Effect::SessionReset(_)] if !p.on_air));
+    assert!(c.queue.is_empty() && c.preview.is_none() && c.live_passage().is_none());
+    assert!(c.auto, "Auto is a setting, not part of the session");
+}
+
+#[test]
+fn a_restored_session_never_reaches_live() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    let seg = |n: u64| Segment { utterance: u64::MAX - n, text: format!("line {n}").into(), start_ms: 0, end_ms: 0, replayed: false };
+    let saved = SavedSession {
+        transcript: vec![seg(1), seg(0)],
+        queue: vec![(j(3, 16), QueueOrigin::Direct, Millis(5)), (j(3, 17), QueueOrigin::Manual, Millis(9))],
+        direct: vec![SavedCard { card: card(j(3, 16), 950), first_at: Millis(1), last_at: Millis(2) }],
+        paraphrases: Vec::new(),
+    };
+    let live = c.live.clone();
+    c.apply(Input::PreferencesLoaded(Preferences { auto: Some(true), ..Preferences::default() }), &b);
+    let (o, fx) = c.apply(Input::SessionRestored(Box::new(saved)), &b);
+    assert_eq!((o, fx), (Outcome::Applied, vec![]));
+    assert_eq!((c.live.clone(), c.on_air), (live, false));
+    assert_eq!(c.queue.iter().map(|q| q.passage).collect::<Vec<_>>(), [j(3, 16), j(3, 17)]);
+    assert_eq!(c.feeds.transcript.finals.iter().map(|s| &*s.text).collect::<Vec<_>>(), ["line 1", "line 0"]);
+    assert_eq!(c.feeds.direct.len(), 1);
+}
+
+#[test]
+fn preferences_ignore_translations_that_are_gone() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    let gone = TranslationCode::new("GONE").unwrap();
+    let p = Preferences {
+        primary: Some(gone.clone()),
+        secondary: Some(Some(gone)),
+        detect_threshold: Some(100),
+        main_theme: Some("Vespers".into()),
+        ..Preferences::default()
+    };
+    let (_, fx) = c.apply(Input::PreferencesLoaded(p), &b);
+    assert_eq!((c.primary.clone(), c.secondary.clone(), c.follow), (kjv(), None, false));
+    assert_eq!(fx, vec![Effect::DetectThreshold(500), Effect::MainTheme("Vespers".into())]);
+}
+
+#[test]
 fn go_live_question_uses_operator_wording() {
     let (b, mut c) = (Fake::new(), Core::new(kjv()));
     assert_eq!(act(&mut c, &b, Action::LiveToggle).0, Outcome::NeedsConfirm(CONFIRM_GO_LIVE));
@@ -576,4 +665,109 @@ fn time_alone_expires_paraphrases() {
     assert_eq!(c.feeds.paraphrases.len(), 1);
     c.apply_at(Input::Tick, Millis(60_000), &b);
     assert!(c.feeds.paraphrases.is_empty());
+}
+
+// ---- holding Direct references, and listening ----
+
+fn listed(c: &Core) -> Vec<Passage> { c.feeds.direct.iter().map(|d| d.passage).collect() }
+fn withdrawn(c: &mut Core, b: &Fake, p: Passage) -> Outcome { let s = c.session; c.apply(Input::DirectWithdrawn { passage: p, session: s }, b).0 }
+
+#[test]
+fn a_held_direct_list_does_not_change_until_it_is_released() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    direct(&mut c, &b, 0, j(3, 16));
+    direct(&mut c, &b, 1, j(4, 1));
+    act(&mut c, &b, Action::DirectFreeze(true));
+    let before = c.feeds.direct.clone();
+    direct(&mut c, &b, 10, j(21, 1));
+    direct(&mut c, &b, 11, j(3, 16));
+    direct(&mut c, &b, 12, j(21, 2));
+    assert_eq!(c.feeds.direct, before, "nothing added, moved or refreshed");
+    assert_eq!(c.feeds.direct_pending_count(), 2, "3:16 is already listed");
+    assert_eq!(act(&mut c, &b, Action::DirectApply).0, Outcome::Applied);
+    assert_eq!(listed(&c), [j(21, 2), j(3, 16), j(21, 1), j(4, 1)], "as if it had never been held");
+    assert_eq!(c.feeds.direct[1].id, before[1].id, "a repeat is still the same card");
+    assert_eq!(c.feeds.direct[0].first_at, Millis(12), "when it was heard, not when it was shown");
+    assert_eq!(act(&mut c, &b, Action::DirectApply).0, Outcome::NoOp("no updates"));
+    direct(&mut c, &b, 20, j(4, 2));
+    act(&mut c, &b, Action::DirectFreeze(false));
+    assert_eq!(listed(&c)[0], j(4, 2), "leaving applies the rest");
+}
+
+#[test]
+fn a_card_withdrawn_while_held_goes_when_released() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    direct(&mut c, &b, 0, j(3, 1));
+    direct(&mut c, &b, 1, j(4, 1));
+    act(&mut c, &b, Action::DirectFreeze(true));
+    withdrawn(&mut c, &b, j(4, 1));
+    assert_eq!(listed(&c), [j(4, 1), j(3, 1)], "still in place under the pointer");
+    direct(&mut c, &b, 2, j(21, 1));
+    withdrawn(&mut c, &b, j(21, 1));
+    assert_eq!(c.feeds.direct_pending_count(), 0);
+    act(&mut c, &b, Action::DirectFreeze(false));
+    assert_eq!(listed(&c), [j(3, 1)]);
+    // Withdrawn, then really cited: it stays.
+    act(&mut c, &b, Action::DirectFreeze(true));
+    withdrawn(&mut c, &b, j(3, 1));
+    direct(&mut c, &b, 3, j(3, 1));
+    act(&mut c, &b, Action::DirectFreeze(false));
+    assert_eq!(listed(&c), [j(3, 1)]);
+}
+
+#[test]
+fn auto_presents_while_the_direct_list_is_held() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    act(&mut c, &b, Action::AutoSet(true));
+    direct(&mut c, &b, 0, j(3, 1));
+    act(&mut c, &b, Action::DirectFreeze(true));
+    let (session, seen) = (c.session, c.seen());
+    direct(&mut c, &b, 1, j(3, 16));
+    c.apply(Input::Detected { passage: j(3, 16), kind: AutoKind::Detection, session, seen }, &b);
+    assert_eq!(c.live_passage(), Some(j(3, 16)));
+    assert_eq!(listed(&c), [j(3, 1)]);
+    // It was on screen, so its final cannot take it out of the list.
+    withdrawn(&mut c, &b, j(3, 16));
+    act(&mut c, &b, Action::DirectFreeze(false));
+    assert_eq!(listed(&c), [j(3, 16), j(3, 1)]);
+    assert!(c.feeds.direct[0].presented);
+}
+
+#[test]
+fn an_empty_list_is_never_held_and_clear_takes_what_was_waiting() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    act(&mut c, &b, Action::DirectFreeze(true));
+    act(&mut c, &b, Action::ParaphrasesFreeze(true));
+    direct(&mut c, &b, 0, j(3, 1));
+    paras(&mut c, &b, 0, &[j(4, 1)]);
+    assert_eq!((c.feeds.direct.len(), c.feeds.paraphrases.len()), (1, 1));
+    direct(&mut c, &b, 1, j(3, 2));
+    act(&mut c, &b, Action::DetectionsClear(Some(CardKind::Direct)));
+    assert_eq!((c.feeds.direct.len(), c.feeds.direct_pending_count()), (0, 0));
+    act(&mut c, &b, Action::DetectionsUndoClear(Some(CardKind::Direct)));
+    assert_eq!(listed(&c), [j(3, 2), j(3, 1)]);
+    // Dismissing a listed card also drops its waiting repeat.
+    direct(&mut c, &b, 2, j(3, 1));
+    let id = c.feeds.direct[1].id;
+    act(&mut c, &b, Action::DetectionsDismiss(id));
+    act(&mut c, &b, Action::DirectFreeze(false));
+    assert_eq!(listed(&c), [j(3, 2)]);
+}
+
+#[test]
+fn a_failed_start_and_a_quick_restart_leave_listening_right() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    act(&mut c, &b, Action::ListenToggle);
+    assert_eq!(c.apply(Input::StartFailed, &b).0, Outcome::Applied);
+    assert!(!c.listening);
+    act(&mut c, &b, Action::ListenToggle);
+    c.apply(Input::RunStarted(RunId(1)), &b);
+    act(&mut c, &b, Action::ListenToggle);
+    assert!(!c.listening && c.run.is_some(), "the last words are still coming in");
+    act(&mut c, &b, Action::ListenToggle);
+    c.apply(Input::RunEnded(RunId(1)), &b);
+    assert!(c.listening, "the old run ending does not cancel the new start");
+    c.apply(Input::RunStarted(RunId(2)), &b);
+    c.apply(Input::RunEnded(RunId(2)), &b);
+    assert!(!c.listening, "a run that ends by itself does");
 }

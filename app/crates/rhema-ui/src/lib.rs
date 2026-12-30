@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bible;
+pub mod data;
 pub mod freeze;
 pub mod icons;
 pub mod keymap;
@@ -28,6 +29,12 @@ pub use view::{LIST_KEY, columns, desk, themes, verse_key};
 /// Where effects go: the effect runner in `rhema-app` (a stub sink until `rhema-output` lands).
 pub trait EffectSink {
     fn run(&mut self, effects: Vec<Effect>);
+    /// `Core` after every input: what to save, journal and publish.
+    fn settled(&mut self, _core: &Core, _now: Millis) {}
+    /// Work for the settings, journal and remote control services.
+    fn data(&mut self, _req: data::DataRequest) {}
+    /// The app is quitting: finish writing. Must return within a couple of seconds.
+    fn closing(&mut self) {}
     /// The saved themes changed (at start-up, and after every save, rename, import or delete).
     fn themes_changed(&mut self, _: themes::ThemesChanged) {}
 }
@@ -116,12 +123,14 @@ pub struct UiState {
     pub hovered: Option<String>,
     /// A row to scroll into view on the next poll (explicit navigation only, UI-77).
     pub reveal: Option<Reveal>,
-    /// How the operator is using the Paraphrases section (holds the list still).
-    pub attention: freeze::Attention,
+    /// How the operator is using each detection section (holds its list still).
+    pub attention: freeze::Sections,
     /// Added to the poll clock to give the feed clock.
     pub clock_offset: Millis,
     /// Settings › Display › One-click live (UI-12), default off.
     pub one_click_live: bool,
+    /// Questions and banners about saved data.
+    pub data: data::DataUi,
 }
 
 impl AppState {
@@ -218,12 +227,18 @@ pub fn apply(s: &mut AppState, input: Input) -> Outcome {
     for e in effects {
         match e {
             Effect::Notice(text) => s.toast(text),
-            e => work.push(e),
+            e => {
+                if let Effect::Listen(on) = e {
+                    s.listening.asked(on, s.now);
+                }
+                work.push(e);
+            }
         }
     }
     if !work.is_empty() {
         s.services.effects.run(work);
     }
+    s.services.effects.settled(&s.core, s.now);
     outcome
 }
 
@@ -279,27 +294,18 @@ pub fn undo_clear(s: &mut AppState) {
     }
 }
 
-/// `listen.toggle`. The transcription service is not wired yet; the listening bar reflects the
-/// request.
+/// `listen.toggle`; [`apply`] shows the request in the listening bar, whoever made it.
 pub fn toggle_listening(s: &mut AppState, via: OperatorVia) {
-    use listening::{Bar, since};
-    if dispatch(s, Action::ListenToggle, via) != Outcome::Applied {
-        return;
-    }
-    s.listening.bar = match s.listening.bar {
-        _ if s.core.listening => Bar::Listening { since: s.now },
-        Bar::Listening { since: at } | Bar::QuietMic { since: at } | Bar::Reconnecting { since: at } => {
-            Bar::Stopped {
-                ms: since(s.now, at),
-            }
-        }
-        _ => Bar::Idle,
-    };
+    dispatch(s, Action::ListenToggle, via);
 }
 
 /// Escape, layered (CTL `ui.escape`): dialog → picker/help → search text → field focus → Clear.
 pub fn escape(s: &mut AppState, tx: &mut Tx) {
     if s.ui.confirm.take().is_some() {
+        return;
+    }
+    if s.ui.data.dialog().is_some() {
+        data::dismiss(s);
         return;
     }
     if s.ui.picker_open || s.ui.help_open {
@@ -365,8 +371,8 @@ pub fn browse_chapter(s: &mut AppState, delta: i32) {
     }
 }
 
-/// `AppSpec::poll`: advances the feed clock, lets `Core` expire old cards, releases the Paraphrases
-/// list once the operator has left it, expires the toast, and performs a pending explicit reveal in
+/// `AppSpec::poll`: advances the feed clock, lets `Core` expire old cards, releases a held
+/// detection list once the operator has left it, expires the toast, and performs a pending explicit reveal in
 /// the Bible list. Rune runs it at the start of a frame, before input, and again after handlers.
 pub fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
     let before = s.now;
@@ -392,9 +398,7 @@ pub fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
         || s.ui.toast.is_some()
         || !s.core.feeds.paraphrases.is_empty();
     tx.wake_at(t.floor() + if busy { 1.0 } else { 10.0 });
-    if s.core.feeds.paraphrases_frozen
-        && let Some(due) = s.ui.attention.release_due()
-    {
+    if let Some(due) = freeze::next_release(s) {
         tx.wake_after(std::time::Duration::from_millis(listening::since(due, s.now)));
     }
     changed

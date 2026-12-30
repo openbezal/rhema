@@ -5,37 +5,6 @@
 
 use rhema_core::{Action, TranslationCode};
 
-/// What a remote command asks `Core` to do.
-///
-/// Most commands are plain [`Action`]s. `theme.set`, `output.fade`, `detect.threshold` and
-/// `present.detection(n)` are in the CTL §1 table but not yet variants of `rhema_core::Action`;
-/// they are carried here with their registry ids until `rhema-core` grows them.
-#[derive(Clone, Debug, PartialEq)]
-pub enum RemoteAction {
-    Core(Action),
-    /// `theme.set(name)` — case-insensitive theme name.
-    ThemeSet(String),
-    /// `output.fade(level)` — master program opacity, 0.0–1.0.
-    OutputFade(f32),
-    /// `detect.threshold(value)` — automatic-present confidence, 0.5–1.0.
-    DetectThreshold(f32),
-    /// `present.detection(n)` — the n-th Direct reference as numbered on screen, 1–9.
-    PresentDetection(u8),
-}
-
-impl RemoteAction {
-    /// The registry id (CTL §1), as used in logs and `/actions`.
-    pub fn id(&self) -> &'static str {
-        match self {
-            RemoteAction::Core(a) => a.id(),
-            RemoteAction::ThemeSet(_) => "theme.set",
-            RemoteAction::OutputFade(_) => "output.fade",
-            RemoteAction::DetectThreshold(_) => "detect.threshold",
-            RemoteAction::PresentDetection(_) => "present.detection",
-        }
-    }
-}
-
 /// The type of value a command takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ValueKind {
@@ -236,9 +205,9 @@ pub enum CommandError {
 /// Longest theme name accepted over the wire.
 const MAX_TEXT: usize = 200;
 
-/// Maps a wire command and its value to a [`RemoteAction`]. Callers that ignore extra arguments
+/// Maps a wire command and its value to the `Core` action it asks for. Callers that ignore extra arguments
 /// (OSC) pass [`WireValue::None`] for argument-free commands.
-pub fn parse_command(name: &str, value: WireValue) -> Result<RemoteAction, CommandError> {
+pub fn parse_command(name: &str, value: WireValue) -> Result<Action, CommandError> {
     let spec = spec(name).ok_or_else(|| CommandError::Unknown(name.to_owned()))?;
     let n = spec.name;
     let bad = |got: &WireValue| CommandError::BadValue {
@@ -257,40 +226,33 @@ pub fn parse_command(name: &str, value: WireValue) -> Result<RemoteAction, Comma
         });
     }
     use Action as A;
-    use RemoteAction::Core;
     Ok(match n {
-        "next" => Core(A::QueueNext),
-        "prev" => Core(A::QueuePrev),
-        "show" => Core(A::LiveSet(true)),
-        "hide" => Core(A::LiveSet(false)),
-        "on_air" => Core(A::LiveSet(coerce_bool(&value).ok_or_else(|| bad(&value))?)),
-        "theme" => RemoteAction::ThemeSet(coerce_text(&value).ok_or_else(|| bad(&value))?),
-        "opacity" => RemoteAction::OutputFade(coerce_unit(&value).ok_or_else(|| bad(&value))?),
-        "confidence" => RemoteAction::DetectThreshold(
-            coerce_unit(&value)
-                .ok_or_else(|| bad(&value))?
-                .clamp(0.5, 1.0),
+        "next" => A::QueueNext,
+        "prev" => A::QueuePrev,
+        "show" => A::LiveSet(true),
+        "hide" => A::LiveSet(false),
+        "on_air" => A::LiveSet(coerce_bool(&value).ok_or_else(|| bad(&value))?),
+        "theme" => A::ThemeSet(coerce_text(&value).ok_or_else(|| bad(&value))?),
+        "opacity" => A::OutputFade(thousandths(coerce_unit(&value).ok_or_else(|| bad(&value))?)),
+        "confidence" => A::DetectThreshold(
+            thousandths(coerce_unit(&value).ok_or_else(|| bad(&value))?).clamp(500, 1000),
         ),
-        "send_to_live" => Core(A::PresentPreview),
-        "bible_next" => Core(A::VerseNext),
-        "bible_prev" => Core(A::VersePrev),
-        "add_to_queue" => Core(A::QueueAdd),
-        "auto_broadcast" => Core(A::AutoToggle),
-        "set_auto_broadcast" => Core(A::AutoSet(coerce_bool(&value).ok_or_else(|| bad(&value))?)),
-        "black" => Core(A::Black),
-        "clear" => Core(A::Clear),
+        "send_to_live" => A::PresentPreview,
+        "bible_next" => A::VerseNext,
+        "bible_prev" => A::VersePrev,
+        "add_to_queue" => A::QueueAdd,
+        "auto_broadcast" => A::AutoToggle,
+        "set_auto_broadcast" => A::AutoSet(coerce_bool(&value).ok_or_else(|| bad(&value))?),
+        "black" => A::Black,
+        "clear" => A::Clear,
         "present_detection" => {
-            RemoteAction::PresentDetection(coerce_index(&value).ok_or_else(|| bad(&value))?)
+            A::PresentDetection(coerce_index(&value).ok_or_else(|| bad(&value))?)
         }
-        "follow" => Core(A::FollowToggle),
-        "set_follow" => Core(A::FollowSet(
-            coerce_bool(&value).ok_or_else(|| bad(&value))?,
-        )),
+        "follow" => A::FollowToggle,
+        "set_follow" => A::FollowSet(coerce_bool(&value).ok_or_else(|| bad(&value))?),
         "translation" => {
             let t = coerce_text(&value).ok_or_else(|| bad(&value))?;
-            Core(A::TranslationSet(
-                TranslationCode::new(&t).map_err(|_| bad(&value))?,
-            ))
+            A::TranslationSet(TranslationCode::new(&t).map_err(|_| bad(&value))?)
         }
         _ => return Err(CommandError::Unknown(name.to_owned())),
     })
@@ -332,6 +294,11 @@ pub fn coerce_unit(v: &WireValue) -> Option<f32> {
         _ => return None,
     };
     Some(f.clamp(0.0, 1.0) as f32)
+}
+
+/// 0.0–1.0 in the thousandths `Core` works in.
+fn thousandths(v: f32) -> u16 {
+    (v.clamp(0.0, 1.0) * 1000.0).round() as u16
 }
 
 /// Integer 1–9 (an integral float is accepted, as many OSC controllers only send floats).
@@ -412,11 +379,11 @@ mod tests {
     fn confidence_is_clamped_to_the_threshold_domain() {
         assert_eq!(
             parse_command("confidence", WireValue::Float(0.2)),
-            Ok(RemoteAction::DetectThreshold(0.5))
+            Ok(Action::DetectThreshold(500))
         );
         assert_eq!(
             parse_command("confidence", WireValue::Int(90)),
-            Ok(RemoteAction::DetectThreshold(0.9))
+            Ok(Action::DetectThreshold(900))
         );
     }
 

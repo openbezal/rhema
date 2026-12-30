@@ -12,6 +12,7 @@ pub mod pipeline;
 pub mod queue;
 pub mod quiet;
 pub mod resample;
+pub mod testing;
 
 pub use backend::{
     Backend, CpalBackend, ListError, OpenError, OpenedStream, RawSink, StreamFormat,

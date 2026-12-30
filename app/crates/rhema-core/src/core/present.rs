@@ -86,7 +86,10 @@ impl Core {
             Some(content) => {
                 self.commit(content, by_operator);
                 self.explicit_clear = false;
+                self.before_clear = None;
                 if by_operator {
+                    // Showing a verse means seeing it: Black must not keep hiding it (UI-30a).
+                    self.black = false;
                     // UI-13: what the operator puts on screen is also staged in Preview.
                     self.preview = Some(p);
                     self.preview_rev += 1;

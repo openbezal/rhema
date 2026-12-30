@@ -1,0 +1,103 @@
+//! The one-time import from the previous Rhema.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use rhema_store::profile::PROFILE_FILE;
+use rhema_ui::data::{Dialog, SummaryKind};
+
+use super::click;
+use super::home::{Home, code, crash, dialog, quit, until};
+use crate::services::keys;
+
+const SECRET: &str = "dg-SECRET-legacy-0123456789abcdef";
+
+fn plant(home: &Home) -> BTreeMap<PathBuf, Vec<u8>> {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rhema-store/tests/fixtures/legacy");
+    fs::create_dir_all(home.old_app()).unwrap();
+    for f in ["settings.json", "bible.json", "broadcast-themes.json"] {
+        fs::copy(from.join(f), home.old_app().join(f)).unwrap();
+    }
+    contents(home)
+}
+
+fn contents(home: &Home) -> BTreeMap<PathBuf, Vec<u8>> {
+    fs::read_dir(home.old_app())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .map(|p| (p.clone(), fs::read(p).unwrap()))
+        .collect()
+}
+
+fn no_secret_on_disk(home: &Home) {
+    for f in fs::read_dir(home.data()).unwrap() {
+        let bytes = fs::read(f.unwrap().path()).unwrap();
+        assert!(!bytes.windows(SECRET.len()).any(|w| w == SECRET.as_bytes()));
+    }
+}
+
+#[test]
+fn import_with_the_key_ticked() {
+    let home = Home::new();
+    let before = plant(&home);
+    let mut rt = home.open();
+    until(&mut rt, "the offer", |s| dialog(s) == Some("import"));
+    assert!(matches!(rt.state.ui.data.dialog(), Some(Dialog::Import { has_key: true, move_key: false })));
+    click(&mut rt, "move-key");
+    click(&mut rt, "import-ok");
+    until(&mut rt, "the summary", |s| dialog(s) == Some("summary"));
+    match rt.state.ui.data.dialog() {
+        Some(Dialog::ImportSummary(l)) => {
+            assert!(l.iter().any(|l| l.what == "Deepgram key" && l.kind == SummaryKind::Kept));
+            assert!(l.iter().all(|l| !l.note.contains(SECRET)));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(keys::read(&home.keys, keys::DEEPGRAM_KEY).unwrap().as_deref(), Some(SECRET));
+    assert_eq!(rt.state.core.detect_threshold, 850);
+    assert!(rt.state.core.auto);
+    click(&mut rt, "summary-ok");
+    // The old numeric translation is not trusted.
+    assert_eq!(dialog(&rt.state), Some("choose"));
+    click(&mut rt, "choose-ESV");
+    quit(rt);
+    assert_eq!(contents(&home), before, "the old files are untouched");
+    no_secret_on_disk(&home);
+
+    let rt = home.launch();
+    assert_eq!((dialog(&rt.state), &rt.state.core.primary), (None, &code("ESV")));
+}
+
+#[test]
+fn the_key_stays_where_it_is_unless_ticked() {
+    let home = Home::new();
+    plant(&home);
+    let mut rt = home.open();
+    until(&mut rt, "the offer", |s| dialog(s) == Some("import"));
+    click(&mut rt, "import-ok");
+    until(&mut rt, "the summary", |s| dialog(s) == Some("summary"));
+    assert_eq!(keys::read(&home.keys, keys::DEEPGRAM_KEY).unwrap(), None);
+    quit(rt);
+    no_secret_on_disk(&home);
+}
+
+#[test]
+fn the_offer_returns_after_a_crash_and_goes_after_an_answer() {
+    let home = Home::new();
+    let before = plant(&home);
+    let mut rt = home.open();
+    until(&mut rt, "the offer", |s| dialog(s) == Some("import"));
+    crash(rt);
+    assert!(home.data().join(PROFILE_FILE).exists());
+    let mut rt = home.open();
+    until(&mut rt, "the offer again", |s| dialog(s) == Some("import"));
+    click(&mut rt, "import-fresh");
+    until(&mut rt, "settings", |s| s.ui.data.loaded);
+    quit(rt);
+    let mut rt = home.launch();
+    super::home::pass(&mut rt, 100);
+    assert_eq!(dialog(&rt.state), None);
+    assert_eq!(contents(&home), before);
+    quit(rt);
+}

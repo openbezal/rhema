@@ -1,10 +1,11 @@
 //! What the desk shows about listening that `Core` does not hold: the listening bar, meter, provider
-//! and the marked phrases in the transcript. Written only by service events and the Start / Stop
-//! button. The transcript itself and both detection lists are read from `Core::feeds`.
+//! and the marked phrases in the transcript. Written only by the listening service and by
+//! [`Listening::asked`]. The transcript itself and both detection lists are read from `Core::feeds`.
 
 use std::collections::BTreeMap;
 
-use rhema_core::{Millis, Passage};
+use rhema_core::{Millis, Passage, RunId};
+use rune::Live;
 
 /// Listening bar state (UI-37).
 #[derive(Clone, Debug, PartialEq)]
@@ -13,9 +14,6 @@ pub enum Bar {
     Idle,
     Connecting,
     Listening {
-        since: Millis,
-    },
-    QuietMic {
         since: Millis,
     },
     Reconnecting {
@@ -31,13 +29,71 @@ pub enum Bar {
 
 impl Bar {
     pub fn is_running(&self) -> bool {
-        matches!(
-            self,
-            Bar::Connecting
-                | Bar::Listening { .. }
-                | Bar::QuietMic { .. }
-                | Bar::Reconnecting { .. }
-        )
+        matches!(self, Bar::Connecting | Bar::Listening { .. } | Bar::Reconnecting { .. })
+    }
+
+    /// When transcription first worked, while it is running.
+    pub fn since(&self) -> Option<Millis> {
+        match self {
+            Bar::Listening { since } | Bar::Reconnecting { since } => Some(*since),
+            _ => None,
+        }
+    }
+}
+
+/// What the microphone is giving us while listening.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mic {
+    #[default]
+    Good,
+    Quiet,
+    /// Exact silence: usually a refused permission.
+    Silent,
+    /// It stopped working and another one is being looked for.
+    Lost,
+}
+
+/// Which problem a line above the listening bar is about; at most one line for each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Note {
+    Connection,
+    Mic,
+    Behind,
+    /// Listening on a different mic from the chosen one.
+    Switched,
+}
+
+/// The tallest a meter bar gets, in points.
+pub const METER_H: f32 = 14.0;
+
+/// The six-bar level meter. Bar heights are live values, written from the audio side about 15 times
+/// a second without rebuilding the desk (UI-39). Clones share the same bars.
+#[derive(Clone, Debug)]
+pub struct Meter(pub(crate) [Live<f32>; 6]);
+
+impl Default for Meter {
+    fn default() -> Self {
+        Self(std::array::from_fn(|_| Live::new(0.0)))
+    }
+}
+
+impl Meter {
+    /// Light the bars from the left for a loudness of 0–1.
+    pub fn set(&self, level: f32) {
+        let lit = level.clamp(0.0, 1.0) * self.0.len() as f32;
+        self.show(std::array::from_fn(|i| lit - i as f32));
+    }
+
+    /// Set every bar, 0–1.
+    pub fn show(&self, bars: [f32; 6]) {
+        for (bar, v) in self.0.iter().zip(bars) {
+            bar.set(v.clamp(0.0, 1.0) * METER_H);
+        }
+    }
+
+    /// Every bar, 0–1.
+    pub fn bars(&self) -> [f32; 6] {
+        std::array::from_fn(|i| self.0[i].get() / METER_H)
     }
 }
 
@@ -50,13 +106,17 @@ pub struct Mark {
     pub passage: Passage,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Listening {
     pub provider: String,
     pub latency_ms: Option<u32>,
     pub bar: Bar,
-    /// Six meter levels, 0–1 (UI-37).
-    pub level: [f32; 6],
+    pub mic: Mic,
+    /// Problems the operator should know about, most urgent first.
+    pub notes: BTreeMap<Note, String>,
+    pub meter: Meter,
+    /// The run the bar, notes and meter are about. News from any other run is ignored.
+    pub run: Option<RunId>,
     /// Marks by utterance id (`Core` segments carry only text).
     pub marks: BTreeMap<u64, Vec<Mark>>,
 }
@@ -67,9 +127,33 @@ impl Default for Listening {
             provider: "Deepgram".into(),
             latency_ms: None,
             bar: Bar::Idle,
-            level: [0.0; 6],
+            mic: Mic::Good,
+            notes: BTreeMap::new(),
+            meter: Meter::default(),
+            run: None,
             marks: BTreeMap::new(),
         }
+    }
+}
+
+impl Listening {
+    /// Listening was asked for or stopped: show it at once, before the service has caught up.
+    pub fn asked(&mut self, on: bool, now: Millis) {
+        let bar = if on {
+            Bar::Connecting
+        } else {
+            self.bar.since().map_or(Bar::Idle, |at| Bar::Stopped { ms: since(now, at) })
+        };
+        self.end(bar);
+    }
+
+    /// The run is over; nothing about it stays on screen except `bar`.
+    pub fn end(&mut self, bar: Bar) {
+        self.bar = bar;
+        self.run = None;
+        self.mic = Mic::Good;
+        self.notes.clear();
+        self.meter.set(0.0);
     }
 }
 
@@ -101,6 +185,15 @@ pub fn clock(ms: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_meter_lights_from_the_left() {
+        let m = Meter::default();
+        m.set(0.5);
+        assert_eq!(m.bars(), [1.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
+        m.set(2.0);
+        assert_eq!(m.bars(), [1.0; 6]);
+    }
 
     #[test]
     fn times_read_like_the_spec() {

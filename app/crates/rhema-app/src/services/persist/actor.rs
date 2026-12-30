@@ -1,0 +1,425 @@
+//! The thread that owns the profile and the journal.
+
+use std::fs::{File, TryLockError};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant, SystemTime};
+
+use rhema_core::{Preferences, TranslationCode};
+use rhema_store::journal::JOURNAL_FILE;
+use rhema_store::legacy::{self, LegacyFiles};
+use rhema_store::profile::{self, OpenOutcome, PROFILE_FILE, Profile, ProfileError};
+use rhema_store::sections::{self, OnboardingSection, Section};
+use rhema_ui::BibleView;
+use rhema_ui::data::{DataEvent, DataRequest, RemoteSettings};
+use serde_json::{Map, Value};
+
+use super::files::{self, Imported};
+use super::prefs::{self, Prefs};
+use super::sessions::Sessions;
+use super::{Config, Msg, old_app};
+use crate::services::Emit;
+
+/// Changes made within this time are saved together (DATA-51).
+const COALESCE: Duration = Duration::from_millis(500);
+/// How often a failed write is tried again (STT-64).
+const RETRY: Duration = Duration::from_secs(5);
+const ELSEWHERE: &str = "Rhema is already open, so this window does not save anything.";
+
+struct Actor {
+    cfg: Config,
+    installed: Vec<TranslationCode>,
+    emit: Emit,
+    /// `None` when the file is unreadable: nothing is written until the operator resets it.
+    profile: Option<Profile>,
+    /// Files of the previous app, while the operator decides about them.
+    offered: Option<LegacyFiles>,
+    /// The operator has yet to pick a translation; what the desk shows is only a stand-in.
+    choosing: bool,
+    saved: Option<Prefs>,
+    /// Loading changed something (a translation is gone): save what the desk settled on.
+    save_first: bool,
+    latest: Option<Prefs>,
+    save_at: Option<Instant>,
+    save_failed: bool,
+    sessions: Sessions,
+}
+
+pub fn run(cfg: Config, bible: Arc<dyn BibleView + Send + Sync>, emit: Emit, rx: &Receiver<Msg>) {
+    let _lock = match lock(&cfg) {
+        Ok(f) => f,
+        Err(why) => {
+            tracing::warn!(target: "rhema::persist", "not saving: {why}");
+            return idle(&why, &emit, rx);
+        }
+    };
+    let mut a = Actor {
+        installed: if cfg.real_bible { bible.translations() } else { Vec::new() },
+        sessions: Sessions::new(cfg.dir.join(JOURNAL_FILE), emit.clone()),
+        cfg,
+        emit,
+        profile: None,
+        offered: None,
+        choosing: false,
+        saved: None,
+        save_first: false,
+        latest: None,
+        save_at: None,
+        save_failed: false,
+    };
+    a.open_profile();
+    a.sessions.open();
+    let mut retry_at = Instant::now() + RETRY;
+    loop {
+        let now = Instant::now();
+        if a.save_at.is_some_and(|t| now >= t) {
+            a.save();
+        }
+        if now >= retry_at {
+            retry_at = now + RETRY;
+            if a.sessions.needs_retry() {
+                a.sessions.retry();
+            }
+        }
+        let wake = a.save_at.map_or(retry_at, |t| t.min(retry_at));
+        match rx.recv_timeout(wake.saturating_duration_since(Instant::now())) {
+            Ok(Msg::Prefs(p)) => a.changed(p),
+            Ok(Msg::Journal { rev, items }) => a.sessions.push(rev, items),
+            Ok(Msg::Reset(rev)) => a.sessions.reset(rev),
+            Ok(Msg::Request(r)) => a.request(r),
+            Ok(Msg::Diagnostics { path, status }) => a.diagnostics(path, status),
+            Ok(Msg::Quit(done)) => {
+                a.save();
+                a.sessions.quit();
+                if let Some(p) = a.profile.take()
+                    && let Err(e) = p.close()
+                {
+                    tracing::warn!(target: "rhema::persist", "the profile did not close: {e}");
+                }
+                let _ = done.send(());
+                return;
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                a.save();
+                return;
+            }
+        }
+    }
+}
+
+/// One Rhema at a time writes here: a second would close the first one's session.
+fn lock(cfg: &Config) -> Result<File, String> {
+    let open = || {
+        std::fs::create_dir_all(&cfg.dir)?;
+        File::options().create(true).truncate(false).write(true).open(cfg.dir.join("in-use.lock"))
+    };
+    let file = open().map_err(|e| format!("Nothing can be saved in {}: {e}", cfg.dir.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(ELSEWHERE.into()),
+        // Some network folders have no locks; saving matters more.
+        Err(TryLockError::Error(e)) => {
+            tracing::warn!(target: "rhema::persist", "no lock on {}: {e}", cfg.dir.display());
+            Ok(file)
+        }
+    }
+}
+
+fn idle(why: &str, emit: &Emit, rx: &Receiver<Msg>) {
+    emit(DataEvent::NotSaving(Some(why.to_owned())));
+    while let Ok(m) = rx.recv() {
+        match m {
+            Msg::Request(_) | Msg::Diagnostics { .. } => emit(DataEvent::Message(why.to_owned())),
+            Msg::Quit(done) => {
+                let _ = done.send(());
+                return;
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Actor {
+    fn tell(&self, msg: impl Into<String>) {
+        (self.emit)(DataEvent::Message(msg.into()));
+    }
+
+    fn profile_path(&self) -> PathBuf {
+        self.cfg.dir.join(PROFILE_FILE)
+    }
+
+    fn open_profile(&mut self) {
+        match Profile::open(&self.profile_path()) {
+            OpenOutcome::Ready(p) | OpenOutcome::Created(p) => {
+                // Revision 0 means no choice was ever saved, even if the app crashed at the question.
+                if p.revision().is_ok_and(|r| r == 0) {
+                    self.offered = legacy::find(&self.cfg.old_app);
+                }
+                self.profile = Some(p);
+                match &self.offered {
+                    Some(f) => (self.emit)(DataEvent::OfferImport { has_key: has_key(f) }),
+                    None => self.load(),
+                }
+            }
+            OpenOutcome::Unreadable(u) => {
+                tracing::error!(target: "rhema::persist", "settings unreadable: {}", u.reason);
+                (self.emit)(DataEvent::SettingsUnreadable { dir: self.cfg.dir.clone() });
+                (self.emit)(DataEvent::Preferences(Preferences::default()));
+            }
+        }
+    }
+
+    /// Sends the saved preferences to the desk.
+    fn load(&mut self) {
+        let Some(p) = &self.profile else { return };
+        let installed = self.cfg.real_bible.then_some(&self.installed[..]);
+        let loaded = p.read().map_err(|e| e.to_string()).and_then(|snap| {
+            let network = snap.get(Section::Network).map(remote_from);
+            prefs::load(&snap, installed).map(|l| (l, network)).map_err(|e| e.to_string())
+        });
+        match loaded {
+            Ok((l, network)) => {
+                self.choosing = l.choose.is_some();
+                (self.emit)(DataEvent::Preferences(l.prefs));
+                if let Some(n) = network {
+                    (self.emit)(DataEvent::Remote(n));
+                }
+                if let Some(code) = l.missing {
+                    self.save_first = true;
+                    self.tell(format!("{code} is not installed, so there is no second translation."));
+                }
+                if let Some(reason) = l.choose {
+                    (self.emit)(DataEvent::ChooseTranslation { reason, import: None });
+                }
+            }
+            Err(e) => {
+                tracing::error!(target: "rhema::persist", "settings unreadable: {e}");
+                self.profile = None;
+                (self.emit)(DataEvent::SettingsUnreadable { dir: self.cfg.dir.clone() });
+                (self.emit)(DataEvent::Preferences(Preferences::default()));
+            }
+        }
+    }
+
+    fn changed(&mut self, p: Prefs) {
+        // The first report after loading is what the desk starts with, not a change.
+        if self.saved.is_none() && !std::mem::take(&mut self.save_first) {
+            self.saved = Some(p.clone());
+        }
+        if self.saved.as_ref() == Some(&p) {
+            self.save_at = None;
+        } else if self.save_at.is_none() {
+            self.save_at = Some(Instant::now() + COALESCE);
+        }
+        self.latest = Some(p);
+    }
+
+    fn save(&mut self) {
+        self.save_at = None;
+        let (Some(profile), Some(new)) = (&mut self.profile, &self.latest) else { return };
+        if self.saved.as_ref() == Some(new) || self.offered.is_some() {
+            return;
+        }
+        let translation = self.cfg.real_bible && !self.choosing;
+        match prefs::save(profile, self.saved.as_ref(), new, translation) {
+            Ok(_) => {
+                self.saved = Some(new.clone());
+                self.save_failed = false;
+            }
+            Err(e) => self.not_saved(&e),
+        }
+    }
+
+    fn not_saved(&mut self, e: &ProfileError) {
+        tracing::error!(target: "rhema::persist", "settings not saved: {e}");
+        if !std::mem::replace(&mut self.save_failed, true) {
+            self.tell(format!("Your settings could not be saved: {e}"));
+        }
+        self.save_at = Some(Instant::now() + RETRY);
+    }
+
+    fn request(&mut self, r: DataRequest) {
+        match r {
+            DataRequest::TranslationChosen => {
+                self.choosing = false;
+                if let (Some(p), Some(new)) = (&mut self.profile, &self.latest) {
+                    match prefs::save(p, None, new, self.cfg.real_bible) {
+                        Ok(_) => self.saved = Some(new.clone()),
+                        Err(e) => self.not_saved(&e),
+                    }
+                }
+            }
+            DataRequest::ImportOldApp { move_key } => self.import_old(move_key),
+            DataRequest::StartFresh => {
+                self.offered = None;
+                self.mark_begun();
+                self.load();
+            }
+            DataRequest::ContinueSession => self.sessions.resume(),
+            DataRequest::ReviewRecovered | DataRequest::ReviewSession => self.sessions.review(false),
+            DataRequest::CaptureSession => self.sessions.capture(),
+            DataRequest::ExportSession { format, path } => self.sessions.export(format, &path),
+            DataRequest::CommitSession => self.sessions.commit(),
+            DataRequest::SessionKept => self.sessions.kept(),
+            DataRequest::ExportReadable(path) => {
+                let primary = self.latest.as_ref().map(|p| &p.primary);
+                let r = files::export_readable(&self.profile_path(), primary, &path);
+                self.report_file("Settings saved to a file", r);
+            }
+            DataRequest::ResetProfile => self.reset(),
+            DataRequest::ExportPreferences(path) => {
+                self.save();
+                let r = match &self.profile {
+                    Some(p) => files::export_preferences(p, self.latest.as_ref().map(|p| &p.primary), &path),
+                    None => Err("your settings could not be read".into()),
+                };
+                self.report_file("Settings saved to a file", r);
+            }
+            DataRequest::ImportFile { path, primary, ready } => {
+                self.save();
+                let r = match &mut self.profile {
+                    Some(p) => files::import(p, &path, &self.installed, primary, ready),
+                    None => Err("your settings could not be read".into()),
+                };
+                match r {
+                    Ok(Imported::Preferences) => {
+                        self.saved = None;
+                        self.load();
+                        self.tell("Settings imported");
+                    }
+                    Ok(Imported::Themes(n)) => {
+                        self.tell(if n == 1 { "1 theme imported".into() } else { format!("{n} themes imported") });
+                    }
+                    Ok(Imported::NeedsPrimary(code)) => (self.emit)(DataEvent::ChooseTranslation {
+                        reason: format!("The file uses {code}, which is not installed. Pick one to use instead."),
+                        import: Some(path),
+                    }),
+                    Err(e) => self.tell(format!("Nothing was imported: {e}")),
+                }
+            }
+            DataRequest::Remote { settings, .. } => self.save_remote(&settings),
+            // Handled before they get here.
+            DataRequest::PreferencesArrived | DataRequest::ExportDiagnostics(_) => {}
+        }
+    }
+
+    fn report_file(&self, done: &str, r: Result<(), String>) {
+        self.tell(match r {
+            Ok(()) => done.to_owned(),
+            Err(e) => format!("The file was not saved: {e}"),
+        });
+    }
+
+    fn import_old(&mut self, move_key: bool) {
+        let (Some(files), Some(profile)) = (&self.offered, &mut self.profile) else { return };
+        let mics = (self.cfg.microphones)();
+        match old_app::import(files, profile, &self.installed, &mics, &self.cfg.keys, move_key) {
+            Ok(summary) => {
+                self.offered = None;
+                (self.emit)(DataEvent::Imported { summary });
+                self.load();
+            }
+            Err(e) => {
+                tracing::error!(target: "rhema::persist", "import failed: {e}");
+                let has_key = has_key(files);
+                self.tell(format!("The import did not work: {e}"));
+                (self.emit)(DataEvent::OfferImport { has_key });
+            }
+        }
+    }
+
+    /// Records that the operator has started with this profile, so the import is not offered again.
+    fn mark_begun(&mut self) {
+        let Some(p) = &mut self.profile else { return };
+        let write = sections::encode(Section::Onboarding, &OnboardingSection::default())
+            .map_err(ProfileError::from)
+            .and_then(|m| p.write(p.revision()?, vec![(Section::Onboarding, m)]));
+        if let Err(e) = write {
+            self.not_saved(&e);
+        }
+    }
+
+    /// "Reset settings": the unreadable file is renamed, never deleted, and a new one takes over from
+    /// what is on the desk.
+    fn reset(&mut self) {
+        if self.profile.is_some() {
+            return;
+        }
+        let path = self.profile_path();
+        let stamp = rhema_store::clock::rfc3339(SystemTime::now()).replace([':', '.'], "-");
+        if let Err(e) = profile::set_aside(&path, &stamp) {
+            self.tell(format!("The settings could not be reset: {e}"));
+            return;
+        }
+        match Profile::open(&path) {
+            OpenOutcome::Ready(p) | OpenOutcome::Created(p) => {
+                self.profile = Some(p);
+                self.mark_begun();
+                self.saved = None;
+                if let (Some(p), Some(new)) = (&mut self.profile, &self.latest) {
+                    match prefs::save(p, None, new, self.cfg.real_bible) {
+                        Ok(_) => self.saved = Some(new.clone()),
+                        Err(e) => self.not_saved(&e),
+                    }
+                }
+                (self.emit)(DataEvent::SettingsReset);
+            }
+            OpenOutcome::Unreadable(u) => self.tell(format!("The settings could not be reset: {}", u.reason)),
+        }
+    }
+
+    fn save_remote(&mut self, s: &RemoteSettings) {
+        let Some(p) = &mut self.profile else { return };
+        let r = p.read().and_then(|snap| {
+            let mut map = snap.get(Section::Network).cloned().unwrap_or_default();
+            remote_into(s, &mut map);
+            p.write(snap.revision, vec![(Section::Network, map)])
+        });
+        if let Err(e) = r {
+            tracing::error!(target: "rhema::persist", "remote control settings not saved: {e}");
+            self.tell(format!("Your settings could not be saved: {e}"));
+        }
+    }
+
+    fn diagnostics(&self, path: PathBuf, status: Value) {
+        let mut out = vec![("status".to_owned(), status)];
+        if let Some(Ok(snap)) = self.profile.as_ref().map(Profile::read) {
+            out.extend(snap.sections.into_iter().map(|(s, m)| (format!("settings/{s}"), Value::Object(m))));
+        }
+        files::export_diagnostics(path, self.cfg.logs.clone(), self.cfg.keys.clone(), out, self.emit.clone());
+    }
+}
+
+fn has_key(f: &LegacyFiles) -> bool {
+    match &f.settings {
+        legacy::LegacyFile::Parsed(m) => {
+            m.get("deepgramApiKey").and_then(Value::as_str).is_some_and(|k| !k.trim().is_empty())
+        }
+        _ => false,
+    }
+}
+
+/// Anything missing or odd falls back to the safe default: off, this computer only.
+fn remote_from(m: &Map<String, Value>) -> RemoteSettings {
+    let d = RemoteSettings::default();
+    let flag = |k: &str| m.get(k).and_then(Value::as_bool).unwrap_or(false);
+    let port = |k: &str, or: u16| m.get(k).and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok()).unwrap_or(or);
+    let from = m.get("osc_allowlist").and_then(Value::as_array);
+    RemoteSettings {
+        on: flag("remote_enabled"),
+        other_devices: flag("allow_other_devices"),
+        http_port: port("http_port", d.http_port),
+        osc_port: port("osc_port", d.osc_port),
+        osc_from: from.into_iter().flatten().filter_map(|v| v.as_str()?.parse().ok()).collect(),
+    }
+}
+
+fn remote_into(s: &RemoteSettings, m: &mut Map<String, Value>) {
+    m.insert("remote_enabled".into(), s.on.into());
+    m.insert("allow_other_devices".into(), s.other_devices.into());
+    m.insert("http_port".into(), s.http_port.into());
+    m.insert("osc_port".into(), s.osc_port.into());
+    m.insert("osc_allowlist".into(), s.osc_from.iter().map(ToString::to_string).collect::<Vec<_>>().into());
+}
