@@ -44,6 +44,11 @@ const LICENCES: &[(&str, &str, Text)] = &[
         Text::Is(include_str!("../../../assets/rune-licence.txt")),
     ),
     (
+        "Hugeicons",
+        "Icons of this window",
+        Text::Is(include_str!("../../../assets/hugeicons-licence.txt")),
+    ),
+    (
         "Other software",
         "Parts and their licences",
         Text::Is(include_str!("../../../assets/software.txt")),
