@@ -173,6 +173,8 @@ pub struct Core {
     pub auto_epoch: u64,
     /// Live holds an explicit operator Clear (not the empty start state).
     pub explicit_clear: bool,
+    /// What the last Clear took off the screen; pressing the lit Clear button brings it back (UI-30).
+    pub before_clear: Option<Passage>,
     next_id: u64,
     effects: Vec<Effect>,
 }
@@ -210,6 +212,7 @@ impl Core {
             preview_rev: 0,
             auto_epoch: 0,
             explicit_clear: false,
+            before_clear: None,
             next_id: 1,
             effects: Vec::new(),
         }

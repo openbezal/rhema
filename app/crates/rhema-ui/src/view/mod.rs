@@ -254,8 +254,16 @@ fn top_bar(s: &AppState, lead: f32) -> El {
             "clear",
             "Clear",
             cleared,
-            "Clear the text, keep the background (C)",
-            Action::Clear,
+            if s.core.before_clear.is_some() {
+                "Bring the verse back"
+            } else {
+                "Clear the text, keep the background (C)"
+            },
+            // Only this button restores: C and Esc always mean "take it off".
+            match s.core.before_clear {
+                Some(p) if cleared => Action::PresentPassage(p),
+                _ => Action::Clear,
+            },
         ));
 
     row()

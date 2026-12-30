@@ -30,6 +30,8 @@ impl Core {
                 if matches!(self.live.content, LiveContent::Cleared(m) if m == self.clear_mode) {
                     return Outcome::NoOp("already cleared");
                 }
+                // Changing only the clear mode keeps the verse that was there before.
+                self.before_clear = self.live_passage().or(self.before_clear);
                 self.commit(LiveContent::Cleared(self.clear_mode), op);
                 self.explicit_clear = true;
                 Outcome::Applied

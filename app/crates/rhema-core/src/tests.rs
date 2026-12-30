@@ -93,6 +93,46 @@ fn clear_bumps_rev_and_black_keeps_live_underneath() {
 }
 
 #[test]
+fn showing_a_verse_lifts_black_and_clear() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    act(&mut c, &b, Action::PreviewSet(j(3, 16)));
+    for show in [Action::PresentPreview, Action::PresentPassage(j(3, 17)), Action::VerseNext] {
+        act(&mut c, &b, Action::Clear);
+        act(&mut c, &b, Action::Black);
+        assert!(c.black);
+        assert_eq!(act(&mut c, &b, show).0, Outcome::Applied);
+        assert!(!c.black);
+        assert!(c.live_passage().is_some());
+    }
+    // A verse that cannot be shown leaves Black alone.
+    act(&mut c, &b, Action::Black);
+    assert!(matches!(act(&mut c, &b, Action::PresentPassage(j(4, 60))).0, Outcome::Rejected(_)));
+    assert!(c.black);
+}
+
+#[test]
+fn auto_never_lifts_black() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    act(&mut c, &b, Action::AutoSet(true));
+    act(&mut c, &b, Action::Black);
+    assert_eq!(detect_now(&mut c, &b, j(3, 16)), Outcome::Applied);
+    assert!(c.black);
+    assert_eq!(c.live_passage(), Some(j(3, 16)));
+}
+
+#[test]
+fn clear_remembers_what_it_took_off() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    act(&mut c, &b, Action::PresentPassage(j(3, 16)));
+    act(&mut c, &b, Action::Clear);
+    assert_eq!(c.before_clear, Some(j(3, 16)));
+    act(&mut c, &b, Action::Clear);
+    assert_eq!(c.live_passage(), None, "Clear twice still means clear");
+    act(&mut c, &b, Action::PresentPassage(j(3, 17)));
+    assert_eq!(c.before_clear, None);
+}
+
+#[test]
 fn going_live_without_outputs_asks_first() {
     let (b, mut c) = (Fake::new(), Core::new(kjv()));
     assert!(matches!(act(&mut c, &b, Action::LiveToggle).0, Outcome::NeedsConfirm(_)));

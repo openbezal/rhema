@@ -214,6 +214,22 @@ fn clear_and_black_buttons_dispatch() {
 }
 
 #[test]
+fn a_verse_comes_back_after_black_and_clear() {
+    let mut rt = desk(true);
+    for cover in ["black", "clear"] {
+        click(&mut rt, cover);
+        click(&mut rt, "show-on-screen");
+        assert!(!rt.state.core.black, "{cover}");
+        assert!(rt.state.core.live_passage().is_some(), "{cover}");
+    }
+    let shown = rt.state.core.live_passage();
+    click(&mut rt, "clear");
+    assert_eq!(rt.state.core.live_passage(), None);
+    click(&mut rt, "clear");
+    assert_eq!(rt.state.core.live_passage(), shown, "the lit Clear button undoes it (UI-30)");
+}
+
+#[test]
 fn keyboard_live_black_clear() {
     let mut rt = desk(true);
     text_key(&mut rt, "b");
