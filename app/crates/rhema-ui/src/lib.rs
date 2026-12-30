@@ -417,6 +417,8 @@ pub fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
     }
     changed |= freeze::sync(s);
     changed |= outputs::poll(s);
+    let (themes_changed, look_again) = view::themes::poll(s);
+    changed |= themes_changed;
     if s.ui.toast.as_ref().is_some_and(|m| s.now >= m.until) {
         s.ui.toast = None;
         changed = true;
@@ -432,6 +434,9 @@ pub fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
         || s.ui.toast.is_some()
         || !s.core.feeds.paraphrases.is_empty();
     tx.wake_at(t.floor() + if busy { 1.0 } else { 10.0 });
+    if let Some(wait) = look_again {
+        tx.wake_after(wait);
+    }
     if let Some(due) = freeze::next_release(s) {
         tx.wake_after(std::time::Duration::from_millis(listening::since(due, s.now)));
     }

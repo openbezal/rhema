@@ -42,6 +42,10 @@ pub trait Sink: Send + Sync {
     fn stop(&self);
     /// For readers that pull frames from a tap.
     fn as_any(&self) -> &dyn std::any::Any;
+    /// Whether a video on it should move at full speed. Operator monitors do with less.
+    fn full_rate(&self) -> bool {
+        true
+    }
 }
 
 pub(crate) const ST_OPENING: u8 = 0;

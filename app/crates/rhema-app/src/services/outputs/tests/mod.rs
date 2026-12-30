@@ -127,7 +127,7 @@ fn desk_from(settings: OutputSettings, fake: bool, setup: crate::Setup) -> Desk 
         r.displays = vec![laptop(), projector()];
         r.desk = Some(laptop());
     }
-    let options = Options { ndi: ndi_e2e::runtime(), fake_ndi: fake.then(|| net.fake()), settings, wake: Arc::new(|| {}) };
+    let options = Options { ndi: ndi_e2e::runtime(), fake_ndi: fake.then(|| net.fake()), settings, videos: setup.videos.clone(), wake: Arc::new(|| {}) };
     let handle = OutputsHandle::start(options, Box::new(room.clone())).unwrap();
     let svc = handle.service().clone();
     let mut rt = crate::app(crate::Setup { outputs: Some(Box::new(move || Some(handle))), ..setup }, |_| None).headless_runtime((1512.0, 945.0), Env::new(true, 1.0));

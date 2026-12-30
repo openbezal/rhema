@@ -106,3 +106,70 @@ fn clear_leaves_what_the_operator_chose_on_every_output() {
         assert!(hall && stream, "{mode:?}: {hall} {stream}");
     }
 }
+
+/// A copy of Lower Thirds with `file` behind it, on output 1.
+fn with_video(d: &mut Desk, file: &std::path::Path) -> String {
+    let mut asset = String::new();
+    let own = d.own_theme("Sea", OutputId(1));
+    d.update(|s| {
+        let v = s.services.themes.add_video(file)().unwrap();
+        asset.clone_from(&v.asset);
+        let mut t = (*own).clone();
+        t.background = theme::Background::Video { asset: v.asset, fit: theme::ImageFit::Cover, brightness: 1.0, tint: None, fallback: rhema_program::Rgba::BLACK, source: None };
+        s.services.themes.save(&t).unwrap();
+        themes::publish(s, None);
+    });
+    asset
+}
+
+fn clip() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../rhema-output/tests/fixtures/bar.mp4")
+}
+
+#[test]
+fn a_video_plays_only_while_something_shows_it() {
+    let videos = rhema_output::Videos::default();
+    // A display that is off: only its tile on the desk shows the theme.
+    let mut settings = with(vec![ndi(1, "Hall", theme::MODERN_LIGHT)]);
+    settings.outputs[0].enabled = false;
+    let mut d = desk_from(settings, true, crate::Setup { videos: videos.clone(), ..Default::default() });
+    with_video(&mut d, &clip());
+    let playing = |d: &mut Desk| {
+        d.run_for(Duration::from_millis(400));
+        let before = videos.decoded();
+        d.run_for(Duration::from_millis(600));
+        videos.decoded() - before
+    };
+    // With the Themes screen over the desk nothing shows it, and nothing decodes.
+    d.update(themes::open_gallery);
+    assert_eq!(playing(&mut d), 0);
+    // The builder's canvas does.
+    let sea = d.rt.state.services.themes.all().iter().find(|t| t.name == "Sea").unwrap().id.clone();
+    d.update(|s| themes::edit(s, &sea));
+    d.until("the canvas plays", |_| videos.decoded() > 0);
+    assert!(playing(&mut d) > 3);
+    assert_eq!(videos.open_files(), 1);
+    d.update(themes::open_gallery);
+    d.update(|s| s.outputs.settings.outputs[0].enabled = false);
+    assert_eq!(playing(&mut d), 0);
+}
+
+#[test]
+fn a_lost_video_is_told_on_the_desk_in_plain_words() {
+    let mut d = desk_with(with(vec![ndi(1, "Hall", theme::MODERN_LIGHT)]), true);
+    d.on_air();
+    let asset = with_video(&mut d, &clip());
+    d.act(Action::PresentPassage(john(16)));
+    d.run_for(Duration::from_millis(300));
+    assert_eq!(d.rt.state.outputs.problem, None);
+    let file = d.rt.state.services.themes.video(&asset).unwrap();
+    // Everything stops using it, then the file goes.
+    let sea = d.rt.state.services.themes.all().iter().find(|t| t.name == "Sea").unwrap().id.clone();
+    d.act(Action::ThemeSet("Modern Light".into()));
+    d.run_for(Duration::from_millis(300));
+    std::fs::remove_file(file).unwrap();
+    d.update(|s| themes::use_on_main(s, &sea));
+    d.until("the message", |d| d.rt.state.outputs.problem.as_ref().is_some_and(|p| p.starts_with("Sea: ")));
+    d.act(Action::PresentPassage(john(17)));
+    d.all_show_live(&["Hall"]);
+}

@@ -34,12 +34,15 @@ pub fn picture(scene: &ProgramScene, w: f32, radius: f32) -> El {
     root.child(scene_el(scene).absolute(0.0, 0.0).origin(0.0, 0.0).scale(w / FRAME.0))
 }
 
-/// The background image `theme` needs, if it is here.
+/// [`image_of`], but moving when it is the video that plays on the builder's canvas.
+pub(super) fn moving_image_of(s: &AppState, theme: &Theme) -> Option<Pixels> {
+    let playing = theme.background.video().and_then(|v| s.services.themes.playing(v));
+    playing.or_else(|| image_of(s, theme))
+}
+
+/// The background image `theme` needs, or the first picture of its video, if it is here.
 pub fn image_of(s: &AppState, theme: &Theme) -> Option<Pixels> {
-    match &theme.background {
-        Background::Image { asset, .. } => s.services.themes.image(asset),
-        _ => None,
-    }
+    s.services.themes.image(theme.background.asset()?)
 }
 
 /// A picture that is only rebuilt when `version` (or its size) changes: laying out a verse

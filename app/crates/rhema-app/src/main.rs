@@ -83,12 +83,14 @@ pub struct Setup {
     pub bible: Option<Arc<dyn BibleView + Send + Sync>>,
     /// Starts the outputs; without it nothing is shown outside the desk.
     pub outputs: Option<StartOutputs>,
+    /// The videos behind themes, for the outputs and the theme builder.
+    pub videos: rhema_output::Videos,
 }
 
 type StartOutputs = Box<dyn FnOnce() -> Option<OutputsHandle>>;
 
 fn state(setup: Setup, services: Option<(AppHandle<AppState>, Option<Listen>)>) -> AppState {
-    let Setup { with_demo, data, bible, outputs } = setup;
+    let Setup { with_demo, data, bible, outputs, videos } = setup;
     let no_outputs = outputs.is_some();
     let outputs = outputs.and_then(|start| start());
     let no_outputs = no_outputs && outputs.is_none();
@@ -99,9 +101,9 @@ fn state(setup: Setup, services: Option<(AppHandle<AppState>, Option<Listen>)>) 
         None => load_bible(),
     };
     let themes: Box<dyn themes::ThemeLibrary> = match (&data, &services) {
-        (Some(d), Some(_)) => Box::new(Library::new(DiskStore(d.themes.clone()))),
+        (Some(d), Some(_)) => Box::new(Library::new(DiskStore(d.themes.clone()), videos)),
         // Demos and snapshots keep nothing.
-        _ => Box::new(Library::new(MemoryStore::default())),
+        _ => Box::new(Library::new(MemoryStore::default(), videos)),
     };
     let mut runner = effects::Runner {
         output: outputs.as_ref().map(OutputsHandle::sink),
@@ -205,6 +207,7 @@ fn with_outputs(setup: Setup, demo_outputs: bool, listen: impl FnOnce(AppHandle<
     type Listener = Box<dyn Fn()>;
     let on_displays: Rc<RefCell<Option<Listener>>> = Rc::default();
     let (app_slot, desk_slot, displays_slot) = (slot.clone(), desk.clone(), on_displays.clone());
+    let videos = setup.videos.clone();
     let start = move || {
         let wake: outputs::Wake = Arc::new({
             let app = app_slot.clone();
@@ -219,7 +222,7 @@ fn with_outputs(setup: Setup, demo_outputs: bool, listen: impl FnOnce(AppHandle<
         } else {
             (None, OutputSettings::default(), Box::new(RuneScreens::new(app_slot, desk_slot)))
         };
-        let options = outputs::Options { ndi: rhema_output::LoadOptions::default().with_exe_dirs(), fake_ndi, settings, wake };
+        let options = outputs::Options { ndi: rhema_output::LoadOptions::default().with_exe_dirs(), fake_ndi, settings, videos, wake };
         match OutputsHandle::start(options, host) {
             Ok(o) => {
                 *displays_slot.borrow_mut() = Some(Box::new(o.display_listener()));

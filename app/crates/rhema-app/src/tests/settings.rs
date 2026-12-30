@@ -14,10 +14,10 @@ use rhema_ui::settings::{self, Channel, KeyState, MicChoice, Section as Page};
 use rhema_ui::{AppState, dispatch, themes};
 use rune::{Key, Runtime};
 
-use super::home::{Home, act, code, quit, toast, until};
+use super::home::{Home, act, code, pass, quit, toast, until};
 use super::{click, press, settle, text_key, v};
 use crate::services::keys::{self, DEEPGRAM_KEY, REMOTE_TOKEN};
-use crate::services::themes::disk::IMAGES;
+use crate::services::themes::disk::{IMAGES, VIDEOS};
 
 const KEY: &str = "dg-SECRET-0123456789abcdef";
 
@@ -322,4 +322,101 @@ fn a_damaged_theme_is_reported_and_kept_as_it_is() {
         assert!(kept.contains(d.as_object().unwrap()), "unchanged");
     }
     assert_eq!(fs::read(&image).unwrap(), b"not an image", "never overwritten");
+}
+
+fn video() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../rhema-output/tests/fixtures/bar.mp4")
+}
+
+/// Choose a video in the builder, as the operator does, and save the theme.
+fn make_video_theme(rt: &mut Runtime<AppState>, file: &std::path::Path) -> Theme {
+    rt.update(|s, _| {
+        themes::create(s, false);
+        s.themes.builder.as_mut().unwrap().name.text = "Sea".into();
+        themes::choose_video(s, file);
+    });
+    until(rt, "the copy", |s| s.themes.builder.as_ref().unwrap().draft().background.asset().is_some());
+    rt.update(|s, _| assert!(themes::save(s)));
+    settle(rt);
+    own(&rt.state).pop().unwrap()
+}
+
+fn source(t: &Theme) -> Option<&str> {
+    match &t.background {
+        Background::Video { source, .. } => source.as_deref(),
+        _ => panic!("no video"),
+    }
+}
+
+#[test]
+fn a_video_theme_survives_a_restart_and_a_missing_file() {
+    let home = Home::new();
+    let mut rt = home.launch();
+    let t = make_video_theme(&mut rt, &video());
+    let asset = t.background.video().unwrap().to_owned();
+    assert_eq!(source(&t), None);
+    quit(rt);
+    let file = home.data().join(VIDEOS).join(format!("{asset}.mp4"));
+    assert_eq!(fs::read(&file).unwrap(), fs::read(video()).unwrap());
+
+    let mut rt = home.launch();
+    until(&mut rt, "the first picture", |s| s.services.themes.image(&asset).is_some());
+    assert_eq!(own(&rt.state), std::slice::from_ref(&t), "exactly as it was saved");
+    quit(rt);
+
+    fs::remove_file(&file).unwrap();
+    let mut rt = home.launch();
+    until(&mut rt, "word of the video", |s| toast(s).contains("video is missing"));
+    assert_eq!(own(&rt.state), std::slice::from_ref(&t));
+    // The builder says so too, in place.
+    rt.update(|s, _| {
+        themes::open_gallery(s);
+        themes::edit(s, &t.id);
+        s.themes.builder.as_mut().unwrap().part = themes::Part::Background;
+    });
+    until(&mut rt, "the message in the builder", |_| true);
+    for _ in 0..400 {
+        if rt.find("video-problem").is_some() {
+            break;
+        }
+        pass(&mut rt, 20);
+    }
+    assert!(rt.find("video-problem").is_some());
+    quit(rt);
+    // Put back, all is well again.
+    fs::copy(video(), &file).unwrap();
+    let mut rt = home.launch();
+    until(&mut rt, "the first picture", |s| s.services.themes.image(&asset).is_some());
+    quit(rt);
+}
+
+#[test]
+fn a_video_that_cannot_be_copied_is_played_where_it_is_and_copied_later() {
+    let home = Home::new();
+    fs::create_dir_all(home.data()).unwrap();
+    // Nothing can be written here.
+    fs::write(home.data().join(VIDEOS), b"in the way").unwrap();
+    let mine = home.path("mine.mp4");
+    fs::copy(video(), &mine).unwrap();
+    let mut rt = home.launch();
+    let t = make_video_theme(&mut rt, &mine);
+    assert_eq!(source(&t), mine.to_str());
+    assert!(rt.state.services.themes.video(t.background.video().unwrap()) == Some(mine.clone()));
+    quit(rt);
+
+    // Still no room: still there.
+    let mut rt = home.launch();
+    until(&mut rt, "the first picture", |s| s.services.themes.image(t.background.video().unwrap()).is_some());
+    assert_eq!(source(&own(&rt.state)[0]), mine.to_str());
+    quit(rt);
+
+    fs::remove_file(home.data().join(VIDEOS)).unwrap();
+    let mut rt = home.launch();
+    until(&mut rt, "the copy", |s| own(s).first().is_some_and(|t| source(t).is_none()));
+    quit(rt);
+    fs::remove_file(&mine).unwrap();
+    let mut rt = home.launch();
+    until(&mut rt, "the first picture", |s| s.services.themes.image(t.background.video().unwrap()).is_some());
+    assert_eq!(source(&own(&rt.state)[0]), None);
+    quit(rt);
 }

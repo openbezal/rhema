@@ -4,12 +4,13 @@ use rhema_program::theme::{Background, DualArrangement, ImageFit, LayoutKind, Ov
 use rhema_program::{FracRect, Theme};
 use rune::{El, Icon, ScrollSpec, Tx, col, icon, row, text};
 
-use super::super::widgets::{Size, Variant, button, grow, zone, zone_header};
+use super::super::widgets::{Size, Variant, button, disabled, grow, zone, zone_header};
 use super::fields::{Num, choice, color_row, commit, glyph, labelled, num, number, numbers, segments, toggle};
 use super::place::{self, Part, rect_of, set_rect};
 use super::sample::Sample;
 use super::state::{Builder, ColorField, Menu, TextPart, ThemesState, default_outline, default_plate, default_reference_plate, default_shadow, stops, stops_mut};
-use super::{ask_image, by_hand, canvas, edit_draft};
+use super::library::ChosenVideo;
+use super::{ask_image, ask_video, by_hand, canvas, edit_draft};
 use crate::theme::{NAVE, h, r, sp, ty};
 use crate::{AppState, icons};
 
@@ -57,6 +58,7 @@ pub(super) fn summary(t: &Theme, p: Part) -> String {
             Background::Solid { .. } => "Colour".into(),
             Background::Linear { .. } | Background::Radial { .. } => "Gradient".into(),
             Background::Image { .. } => "Image".into(),
+            Background::Video { .. } => "Video".into(),
         },
         Part::TextBox => if t.plate.is_some() { "On" } else { "Off" }.into(),
         Part::Reference => font(&t.reference.family, t.reference.size),
@@ -204,6 +206,7 @@ enum Fill {
     Color,
     Gradient,
     Image,
+    Video,
 }
 
 /// Switch the background's kind, carrying its colours over.
@@ -212,11 +215,14 @@ fn set_fill(t: &mut Theme, f: Fill) {
         c if c.0[3] == 0 => Rgba::rgb(0x101a3a),
         c => c,
     };
+    // An image and a video are shown alike, so going between them keeps how.
+    let (fit, brightness, tint, fallback) = t.background.media().map_or((ImageFit::Cover, 0.7, None, base), |m| (m.fit, m.brightness, m.tint, m.fallback));
     t.background = match f {
         Fill::None => Background::Transparent,
         Fill::Color => Background::Solid { color: base },
         Fill::Gradient => Background::Linear { angle_deg: 180.0, stops: vec![(0.0, base), (1.0, Rgba::rgb(0x060912))] },
-        Fill::Image => Background::Image { asset: String::new(), fit: ImageFit::Cover, brightness: 0.7, tint: None, fallback: base },
+        Fill::Image => Background::Image { asset: String::new(), fit, brightness, tint, fallback },
+        Fill::Video => Background::Video { asset: String::new(), fit, brightness, tint, fallback, source: None },
     };
 }
 
@@ -230,6 +236,16 @@ pub(super) fn set_image(t: &mut Theme, new: String) {
     }
 }
 
+/// Put this video behind the text, keeping how an earlier one was shown.
+pub(super) fn set_video(t: &mut Theme, new: ChosenVideo) {
+    if t.background.video().is_none() {
+        set_fill(t, Fill::Video);
+    }
+    if let Background::Video { asset, source, .. } = &mut t.background {
+        (*asset, *source) = (new.asset, new.source);
+    }
+}
+
 fn background(s: &ThemesState, b: &Builder) -> Vec<El> {
     let t = b.draft();
     let fill = match &t.background {
@@ -237,11 +253,12 @@ fn background(s: &ThemesState, b: &Builder) -> Vec<El> {
         Background::Solid { .. } => Fill::Color,
         Background::Linear { .. } | Background::Radial { .. } => Fill::Gradient,
         Background::Image { .. } => Fill::Image,
+        Background::Video { .. } => Fill::Video,
     };
     let mut out = vec![row().h(h::STATE_ITEM).items_center().child(segments(
         "background",
         Some(fill),
-        vec![choice(Fill::None, "none", "None"), choice(Fill::Color, "color", "Colour"), choice(Fill::Gradient, "gradient", "Gradient"), choice(Fill::Image, "image", "Image")],
+        vec![choice(Fill::None, "none", "None"), choice(Fill::Color, "color", "Colour"), choice(Fill::Gradient, "gradient", "Gradient"), choice(Fill::Image, "image", "Image"), choice(Fill::Video, "video", "Video")],
         |s, f| edit_draft(s, "", |t| {
             if !same_kind(&t.background, f) {
                 set_fill(t, f);
@@ -252,6 +269,27 @@ fn background(s: &ThemesState, b: &Builder) -> Vec<El> {
         Background::Transparent => out.push(note("Only the text is sent, so it can sit over a camera picture. The squares show where it is see-through.")),
         Background::Solid { .. } => out.push(color_row(s, b, "Colour", ColorField::Background)),
         Background::Linear { .. } | Background::Radial { .. } => gradient(s, b, &mut out),
+        Background::Video { asset, fit, brightness, tint, .. } => {
+            let copying = b.copying.is_some();
+            let name = if copying {
+                "Copying the video…"
+            } else if asset.is_empty() {
+                "Choose a video"
+            } else {
+                "Change the video"
+            };
+            let choose = button(Some(name), Some(&icons::VIDEO), Variant::Neutral, Size::Small)
+                .key("choose-video")
+                .grow(1.0)
+                .justify_center()
+                .on_press(|_: &mut AppState, tx: &mut Tx| ask_video(tx));
+            out.push(row().h(h::BUTTON + sp::S2).items_center().child(if copying { disabled(choose) } else { choose }));
+            match &s.video_problem {
+                Some(why) if !asset.is_empty() => out.push(note(&format!("{why} The colour behind it is shown instead.")).key("video-problem").role("alert").color(NAVE.danger)),
+                _ => out.push(note("Loops without sound. MP4, MOV or GIF.")),
+            }
+            shown_as(s, b, (*fit, *brightness, tint.is_some()), "Colour over the video", &mut out);
+        }
         Background::Image { asset, fit, brightness, tint, .. } => {
             let name = if asset.is_empty() { "Choose an image" } else { "Change the image" };
             out.push(
@@ -263,39 +301,44 @@ fn background(s: &ThemesState, b: &Builder) -> Vec<El> {
                         .on_press(|_: &mut AppState, tx: &mut Tx| ask_image(tx)),
                 ),
             );
-            out.push(labelled(
-                "Size",
-                segments(
-                    "image-fit",
-                    Some(*fit),
-                    vec![choice(ImageFit::Cover, "cover", "Fill"), choice(ImageFit::Contain, "contain", "Whole"), choice(ImageFit::Stretch, "stretch", "Stretch")],
-                    |s, v| edit_draft(s, "", |t| {
-                        if let Background::Image { fit, .. } = &mut t.background {
-                            *fit = v;
-                        }
-                    }),
-                ),
-            ));
-            out.push(number(
-                b,
-                num("brightness", "Brightness", brightness * 100.0, (0.0, 100.0, 1.0), "%", |t, v| {
-                    if let Background::Image { brightness, .. } = &mut t.background {
-                        *brightness = v / 100.0;
-                    }
-                }),
-            ));
-            out.push(toggle("tint", "Colour over the image", tint.is_some(), |t, on| {
-                if let Background::Image { tint, .. } = &mut t.background {
-                    *tint = on.then_some(Rgba([0x10, 0x1a, 0x3a, 0x80]));
-                }
-            }));
-            if tint.is_some() {
-                out.push(color_row(s, b, "Colour", ColorField::ImageTint));
-            }
-            out.push(color_row(s, b, "Behind it", ColorField::ImageFallback));
+            shown_as(s, b, (*fit, *brightness, tint.is_some()), "Colour over the image", &mut out);
         }
     }
     out
+}
+
+/// How an image or a video is shown: `fit`, brightness, and whether a colour lies over it.
+fn shown_as(s: &ThemesState, b: &Builder, (fit, brightness, tinted): (ImageFit, f32, bool), over: &'static str, out: &mut Vec<El>) {
+    out.push(labelled(
+        "Size",
+        segments(
+            "image-fit",
+            Some(fit),
+            vec![choice(ImageFit::Cover, "cover", "Fill"), choice(ImageFit::Contain, "contain", "Whole"), choice(ImageFit::Stretch, "stretch", "Stretch")],
+            |s, v| edit_draft(s, "", |t| {
+                if let Some(m) = t.background.media_mut() {
+                    *m.fit = v;
+                }
+            }),
+        ),
+    ));
+    out.push(number(
+        b,
+        num("brightness", "Brightness", brightness * 100.0, (0.0, 100.0, 1.0), "%", |t, v| {
+            if let Some(m) = t.background.media_mut() {
+                *m.brightness = v / 100.0;
+            }
+        }),
+    ));
+    out.push(toggle("tint", over, tinted, |t, on| {
+        if let Some(m) = t.background.media_mut() {
+            *m.tint = on.then_some(Rgba([0x10, 0x1a, 0x3a, 0x80]));
+        }
+    }));
+    if tinted {
+        out.push(color_row(s, b, "Colour", ColorField::ImageTint));
+    }
+    out.push(color_row(s, b, "Behind it", ColorField::ImageFallback));
 }
 
 fn same_kind(b: &Background, f: Fill) -> bool {
@@ -305,6 +348,7 @@ fn same_kind(b: &Background, f: Fill) -> bool {
             | (Background::Solid { .. }, Fill::Color)
             | (Background::Linear { .. } | Background::Radial { .. }, Fill::Gradient)
             | (Background::Image { .. }, Fill::Image)
+            | (Background::Video { .. }, Fill::Video)
     )
 }
 

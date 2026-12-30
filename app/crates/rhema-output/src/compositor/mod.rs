@@ -8,19 +8,21 @@
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 
 use parking_lot::Mutex;
 use rhema_core::{ClearMode, Live, LiveContent, OutputId, PresentRev, ProgramState};
 use rhema_ndi::AlphaMode;
-use rhema_program::theme::{self, Background};
-use rhema_program::{BackgroundImage, KeyedBlack, LookSpec, Pagination, ProgramScene, RuneMeasurer, Stage, Theme};
+use rhema_program::theme;
+use rhema_program::{KeyedBlack, LookSpec, Pagination, ProgramScene, RuneMeasurer, Stage, Theme};
 use rune::Gpu;
 
 use crate::frame::{Frame, FrameRev, LookId};
+use crate::video::{Videos, Viewer};
 
+mod films;
 mod health;
 mod mailbox;
 mod picture;
@@ -83,11 +85,21 @@ pub(crate) struct Shared {
     /// drawn both come from here, whoever needs it first, so they cannot disagree.
     splits: Mutex<HashMap<SplitKey, Option<Arc<Pagination>>>>,
     on_change: Option<OnChange>,
+    /// The videos behind the outputs' themes.
+    films: Viewer,
 }
 
 impl Shared {
-    pub fn new(on_change: Option<OnChange>) -> Arc<Shared> {
-        Arc::new(Shared {
+    pub fn new(on_change: Option<OnChange>, videos: &Videos) -> Arc<Shared> {
+        Arc::new_cyclic(|me: &Weak<Shared>| Shared {
+            films: videos.viewer({
+                let me = me.clone();
+                move || {
+                    if let Some(s) = me.upgrade() {
+                        s.mail.tick();
+                    }
+                }
+            }),
             mail: Mailbox::new(builtin_themes()),
             stats: CompositorStats::default(),
             safe: Arc::new(Theme::safe()),
@@ -98,8 +110,9 @@ impl Shared {
     }
 
     pub fn health(&self) -> Health {
+        let video = films::problem(self);
         let g = self.info.lock();
-        Health { problem: g.0, recoveries: self.stats.recoveries.load(Relaxed), cut_off: g.1.clone() }
+        Health { problem: g.0, recoveries: self.stats.recoveries.load(Relaxed), cut_off: g.1.clone(), video }
     }
     /// How `theme` splits what is Live at this size (OUT-07). Measured once per verse, on the
     /// thread that asks first.
@@ -152,6 +165,12 @@ impl Shared {
 
     /// Draw everything again, starting a new thread if drawing had been given up.
     pub fn restart(&self) {
+        let want = self.mail.latest();
+        for t in want.looks().iter().filter_map(|k| want.themes.get(&k.theme)) {
+            if let Some(v) = t.background.video() {
+                self.films.retry(v);
+            }
+        }
         let stopped = self.has_given_up();
         self.set_problem(None);
         self.mail.with(|g| {
@@ -169,7 +188,7 @@ impl Shared {
 
     /// Finish straight-alpha pixels into a frame for `key`.
     #[allow(clippy::too_many_arguments)]
-    fn frame(&self, want: &Desired, key: &LookKey, look: LookId, rev: u64, (page, pages): (u16, u16), mut px: Vec<u8>, started: Instant) -> Arc<Frame> {
+    fn frame(&self, want: &Desired, key: &LookKey, look: LookId, rev: u64, (page, pages): (u16, u16), mut px: Vec<u8>, started: Instant, only_video: bool) -> Arc<Frame> {
         picture::fade(&mut px, want.fade);
         rhema_ndi::alpha::from_straight_in_place(&mut px, key.alpha);
         let render_us = started.elapsed().as_micros() as u32;
@@ -183,6 +202,7 @@ impl Shared {
             present_rev,
             page,
             pages,
+            only_video,
             trace: want.trace,
             width: key.width,
             height: key.height,
@@ -257,6 +277,10 @@ struct Compositor {
     gpu: Option<Arc<Gpu>>,
     /// An output was given its first picture in this turn.
     first_picture: bool,
+    /// Health and parts as the desk was last told.
+    told: (Health, Parts),
+    films: films::Films,
+    only_video: bool,
 }
 
 /// After a restart nothing is on air: outputs open in Clear (OUT-65).
@@ -276,21 +300,22 @@ enum DrawError {
 
 impl Compositor {
     fn new(shared: Arc<Shared>, epoch: u64) -> Self {
-        Compositor { shared, epoch, looks: HashMap::new(), next_look: 1, gpu: None, first_picture: false }
+        Compositor { shared, epoch, looks: HashMap::new(), next_look: 1, gpu: None, first_picture: false, told: Default::default(), films: films::Films::default(), only_video: false }
     }
 
     fn run(mut self) {
-        let mut seen = 0;
+        let mut seen = (0, 0);
         let mut retry = None;
         while let Some(job) = self.shared.mail.take(self.epoch, seen, retry) {
-            seen = job.seq;
-            let before = (self.shared.health(), self.shared.parts());
+            seen = (job.seq, job.tick);
+            self.only_video = job.only_video;
             let mut turn = catch_unwind(AssertUnwindSafe(|| self.turn(&job)));
             if turn.is_err() {
                 // Something outside a draw crashed. Start clean, once.
                 self.drop_gpu();
                 self.shared.splits.lock().clear();
-                let again = Job { want: job.want.clone(), seq: job.seq, force: true };
+                let again = Job { want: job.want.clone(), seq: job.seq, force: true, tick: job.tick, only_video: false };
+                self.only_video = false;
                 turn = catch_unwind(AssertUnwindSafe(|| self.turn(&again)));
             }
             if !self.shared.mail.is_current(self.epoch) {
@@ -301,13 +326,17 @@ impl Compositor {
             // wanted. Looks that did draw are not drawn again.
             retry = (problem == Some(Problem::HoldingLastPicture)).then_some(RETRY);
             self.shared.set_problem(problem);
-            let _ = catch_unwind(AssertUnwindSafe(|| self.check_text(&job)));
+            if !job.only_video {
+                let _ = catch_unwind(AssertUnwindSafe(|| self.check_text(&job)));
+            }
             // Told first, so that whoever finds nothing left to draw has also been told.
             let first = std::mem::take(&mut self.first_picture);
-            if first || job.force || before != (self.shared.health(), self.shared.parts()) {
+            let now = (self.shared.health(), self.shared.parts());
+            if first || job.force || self.told != now {
+                self.told = now;
                 self.shared.changed();
             }
-            self.shared.mail.finish(self.epoch, seen);
+            self.shared.mail.finish(self.epoch, seen.0);
         }
     }
 
@@ -321,6 +350,7 @@ impl Compositor {
     fn turn(&mut self, job: &Job) -> Option<Problem> {
         let want = &job.want;
         self.looks.retain(|k, _| want.bindings.iter().any(|b| b.look == *k));
+        self.films.update(&self.shared, want);
         let mut problem = None;
         let mut todo: Vec<(LookKey, ProgramScene)> = Vec::new();
         let text_free = want.is_text_free();
@@ -333,9 +363,7 @@ impl Compositor {
             let theme = self.shared.theme(want, &key.theme);
             let parts = if text_free { None } else { self.shared.split(&want.state, &theme, key.width, key.height) };
             let mut scene = ProgramScene::derive(&want.state, &theme, &key.spec(), parts.as_deref(), step);
-            if let Background::Image { asset, .. } = &theme.background {
-                scene.image = want.images.get(asset).map(|px| BackgroundImage { asset: asset.clone(), pixels: px.clone() });
-            }
+            scene.image = self.films.background(&self.shared, want, &scene);
             let next_look = &mut self.next_look;
             let ls = self.looks.entry(key.clone()).or_insert_with(|| {
                 let id = LookId(*next_look);
@@ -358,7 +386,8 @@ impl Compositor {
             }
         }
         for (key, scene) in todo {
-            if self.shared.mail.clear_is_waiting(job.seq) {
+            // The words come first: a video can wait for its next picture.
+            if self.shared.mail.clear_is_waiting(job.seq) || (job.only_video && !self.shared.mail.is_latest(job.seq)) {
                 return problem; // this picture is already out of date; the next turn starts at once
             }
             match self.draw(want, &key, scene) {
@@ -366,7 +395,9 @@ impl Compositor {
                 Err(()) => return None,
             }
         }
-        self.count_parts(want);
+        if !job.only_video {
+            self.count_parts(want);
+        }
         problem
     }
 
@@ -472,7 +503,7 @@ impl Compositor {
     fn show(&mut self, want: &Desired, key: &LookKey, scene: ProgramScene, rev: u64, px: Vec<u8>, started: Instant, problem: Option<Problem>) {
         let Some(id) = self.looks.get(key).map(|l| l.id) else { return };
         let pages = scene.text.as_ref().map_or((0, 1), |t| (t.page as u16, t.pages as u16));
-        let frame = self.shared.frame(want, key, id, rev, pages, px, started);
+        let frame = self.shared.frame(want, key, id, rev, pages, px, started, self.only_video);
         self.publish(want, key, &frame);
         if let Some(ls) = self.looks.get_mut(key) {
             ls.last = Some(Shown { scene, fade: want.fade, frame, problem });

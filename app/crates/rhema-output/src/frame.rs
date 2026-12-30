@@ -24,6 +24,8 @@ pub struct Frame {
     /// 0-based page and total pages of the Live content shown.
     pub page: u16,
     pub pages: u16,
+    /// Only the video behind the words has moved since the last one.
+    pub only_video: bool,
     /// Trace id of the input that caused this frame (OUT-18, OUT-90).
     pub trace: u64,
     pub width: u32,

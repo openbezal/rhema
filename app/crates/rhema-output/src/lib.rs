@@ -14,6 +14,7 @@ pub mod probe;
 pub mod service;
 pub mod sink;
 pub mod slot;
+pub mod video;
 
 pub use compositor::{Fault, Health, Limits, LookKey, OnChange, PartLook, Parts, Problem, initial_state};
 pub use rhema_core::OutputId;
@@ -22,6 +23,7 @@ pub use frame::{Frame, FrameRev, LookId, metadata_attr};
 pub use paced::VideoOut;
 pub use rhema_ndi::{AlphaMode, FrameRate};
 pub use rhema_program::KeyedBlack;
-pub use service::{CompositorSnapshot, OutputConfig, OutputError, OutputGen, OutputKind, OutputService, OutputStatus, PacedFactory, ServiceOptions};
+pub use service::{CompositorSnapshot, OutputConfig, OutputError, OutputGen, OutputKind, OutputService, OutputStatus, PacedFactory, ServiceOptions, ThemeAssets};
 pub use sink::{Sink, SinkSnapshot, SinkState};
 pub use slot::Offer;
+pub use video::{VideoProblem, Videos};

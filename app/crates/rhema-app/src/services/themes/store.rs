@@ -2,13 +2,16 @@
 //! keeps them only while the app runs.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use rhema_program::Theme;
 use rune::{ImageLimits, Pixels};
 use sha2::{Digest, Sha256};
 
-const MAX_BYTES: usize = 50 * 1024 * 1024;
+use super::films::Film;
+
+pub const MAX_BYTES: usize = 50 * 1024 * 1024;
 const MAX_SIDE: u32 = 8192;
 /// Images are kept decoded at the largest output size.
 const DECODE: (u32, u32) = (3840, 2160);
@@ -40,20 +43,62 @@ impl Asset {
     }
 }
 
+/// The images and videos of themes. Shared with threads that read and copy files, so each call
+/// is short and none waits for the disk.
+pub trait Assets: Send + Sync {
+    fn image(&self, id: &str) -> Option<Asset>;
+    fn add_image(&self, asset: Asset);
+    fn film(&self, id: &str) -> Option<Film>;
+    fn add_film(&self, id: &str, film: Film);
+    /// Where videos are kept.
+    fn folder(&self) -> PathBuf;
+}
+
 /// Loading and saving. A failed write must leave what was there.
 pub trait ThemeStore {
     /// The operator's own themes, in the order they were made.
     fn load(&self) -> Vec<Theme>;
     fn save(&mut self, themes: &[Arc<Theme>]) -> Result<(), String>;
-    fn asset(&self, id: &str) -> Option<Asset>;
-    fn add_asset(&mut self, asset: Asset) -> Result<(), String>;
+    fn assets(&self) -> Arc<dyn Assets>;
 }
 
 /// Themes for as long as the app runs.
 #[derive(Default)]
 pub struct MemoryStore {
     themes: Vec<Theme>,
-    assets: HashMap<String, Asset>,
+    assets: Arc<MemoryAssets>,
+}
+
+struct MemoryAssets(Mutex<(HashMap<String, Asset>, HashMap<String, Film>)>, PathBuf);
+
+impl Default for MemoryAssets {
+    fn default() -> Self {
+        MemoryAssets(Mutex::default(), std::env::temp_dir().join(format!("rhema-videos-{}", uuid::Uuid::new_v4())))
+    }
+}
+/// Videos are too large for memory even here; their files go when the themes do.
+impl Drop for MemoryAssets {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.1);
+    }
+}
+
+impl Assets for MemoryAssets {
+    fn image(&self, id: &str) -> Option<Asset> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).0.get(id).cloned()
+    }
+    fn add_image(&self, asset: Asset) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).0.insert(asset.id.clone(), asset);
+    }
+    fn film(&self, id: &str) -> Option<Film> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).1.get(id).cloned()
+    }
+    fn add_film(&self, id: &str, film: Film) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).1.insert(id.to_owned(), film);
+    }
+    fn folder(&self) -> PathBuf {
+        self.1.clone()
+    }
 }
 
 impl ThemeStore for MemoryStore {
@@ -64,11 +109,7 @@ impl ThemeStore for MemoryStore {
         self.themes = themes.iter().map(|t| (**t).clone()).collect();
         Ok(())
     }
-    fn asset(&self, id: &str) -> Option<Asset> {
-        self.assets.get(id).cloned()
-    }
-    fn add_asset(&mut self, asset: Asset) -> Result<(), String> {
-        self.assets.insert(asset.id.clone(), asset);
-        Ok(())
+    fn assets(&self) -> Arc<dyn Assets> {
+        self.assets.clone()
     }
 }

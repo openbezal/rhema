@@ -2,7 +2,7 @@
 
 use rhema_core::OutputKind;
 use rhema_program::Theme;
-use rhema_program::theme::{Background, DualArrangement, FracRect, FreeBoxes, Insets, LayoutKind, Plate, RefPosition, Rgba, TextAlign, TextShadow, VAlign};
+use rhema_program::theme::{ImageFit, Background, DualArrangement, FracRect, FreeBoxes, Insets, LayoutKind, Plate, RefPosition, Rgba, TextAlign, TextShadow, VAlign};
 use rhema_ui::AppState;
 use rhema_ui::themes::{self, Part, Sample};
 
@@ -115,5 +115,39 @@ pub fn builder(s: &mut AppState) {
         b.part = Part::Verse;
         b.sample = Sample::Short;
         b.edit("", |t| t.primary.size = 88.0);
+    }
+}
+
+/// Sunday Morning over the video named by `RHEMA_DEMO_VIDEO`. Without one, no file is chosen yet.
+fn with_video(s: &mut AppState) -> Option<Theme> {
+    crate::demo::seed(s);
+    let mut t = (*themes::find(s, &id_of(s, "Sunday Morning"))?).clone();
+    let file = std::env::var_os("RHEMA_DEMO_VIDEO");
+    let video = file.and_then(|f| s.services.themes.add_video(std::path::Path::new(&f))().ok());
+    let (asset, source) = video.map(|v| (v.asset, v.source)).unwrap_or_default();
+    t.background = Background::Video { asset, fit: ImageFit::Cover, brightness: 0.7, tint: None, fallback: Rgba::rgb(0x101a3a), source };
+    let kept = s.services.themes.save(&t).ok()?;
+    themes::publish(s, None);
+    Some((*kept).clone())
+}
+
+/// The demo desk with a video behind the main output.
+pub fn desk_video(s: &mut AppState) {
+    with_video(s);
+}
+
+pub fn gallery_video(s: &mut AppState) {
+    with_video(s);
+    themes::open_gallery(s);
+}
+
+/// A theme's video in the builder.
+pub fn builder_video(s: &mut AppState) {
+    let Some(t) = with_video(s) else { return };
+    themes::open_gallery(s);
+    themes::edit(s, &t.id);
+    if let Some(b) = &mut s.themes.builder {
+        b.part = Part::Background;
+        b.sample = Sample::Short;
     }
 }

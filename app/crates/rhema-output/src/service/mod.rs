@@ -9,6 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -23,6 +24,7 @@ use crate::ndi_out::NdiOut;
 use crate::paced::{self, OutFactory, VideoOut};
 use crate::pixels_sink::{PixelsSink, TapSink};
 use crate::sink::{Sink, SinkSnapshot, SinkState};
+use crate::video::Videos;
 
 mod config;
 pub use config::{CompositorSnapshot, OutputConfig, OutputError, OutputGen, OutputKind, OutputStatus, PacedFactory};
@@ -65,6 +67,16 @@ pub struct ServiceOptions {
     pub limits: Limits,
     /// Called from the service's threads when pages or health change. Must not block.
     pub on_change: Option<OnChange>,
+    /// Shared between services, so that what they show is at the same moment.
+    pub videos: Videos,
+}
+
+/// The files themes draw with, by asset id.
+#[derive(Clone, Default)]
+pub struct ThemeAssets {
+    /// Images, and the first picture of each video.
+    pub images: Vec<(String, rune::Pixels)>,
+    pub videos: Vec<(String, PathBuf)>,
 }
 
 /// The output service. Dropping it stops everything.
@@ -91,7 +103,7 @@ fn epoch_ms() -> u64 {
 impl OutputService {
     /// Start the compositor thread and its watchdog.
     pub fn start(opts: ServiceOptions) -> Result<OutputService, OutputError> {
-        let shared = Shared::new(opts.on_change);
+        let shared = Shared::new(opts.on_change, &opts.videos);
         let spawned = |e: std::io::Error| OutputError::Spawn(e.to_string());
         compositor::spawn(&shared, 0).map_err(spawned)?;
         let watchdog = compositor::spawn_watchdog(&shared, opts.limits).map_err(spawned)?;
@@ -173,13 +185,13 @@ impl OutputService {
     /// Replace the theme set (saved themes only — drafts never reach outputs, OUT-80). Built-in
     /// and safe themes are always available.
     pub fn set_themes(&self, themes: impl IntoIterator<Item = Theme>) {
-        self.change_themes(themes, Vec::new(), None);
+        self.change_themes(themes, ThemeAssets::default(), None);
     }
 
-    /// Replace the theme set, add the background images it needs, and give outputs using the
+    /// Replace the theme set, add the files they draw with, and give outputs using the
     /// first theme of `moved` the second one. All of it is one change, so an output is drawn
     /// once at most and never with a theme that is half gone.
-    pub fn change_themes(&self, themes: impl IntoIterator<Item = Theme>, images: Vec<(String, rune::Pixels)>, moved: Option<(&str, &str)>) {
+    pub fn change_themes(&self, themes: impl IntoIterator<Item = Theme>, assets: ThemeAssets, moved: Option<(&str, &str)>) {
         let mut all = builtin_themes();
         for t in themes {
             all.retain(|b| b.id != t.id);
@@ -196,8 +208,14 @@ impl OutputService {
         self.shared.mail.change(|w| {
             w.themes = Arc::new(all);
             w.bindings = bindings;
-            Arc::make_mut(&mut w.images).extend(images);
+            Arc::make_mut(&mut w.images).extend(assets.images);
+            Arc::make_mut(&mut w.videos).extend(assets.videos);
         });
+    }
+
+    /// Whether the operator can see the monitors. While not, no video is decoded only for them.
+    pub fn set_watched(&self, yes: bool) {
+        self.shared.mail.change(|w| w.watched = yes);
     }
 
     /// Register a decoded background image by asset id.

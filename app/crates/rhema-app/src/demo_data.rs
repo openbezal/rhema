@@ -21,6 +21,9 @@ pub const SCENES: &[Scene] = &[
     ("blocked", demo::blocked),
     ("themes", demo_themes::gallery),
     ("theme-builder", demo_themes::builder),
+    ("theme-video", demo_themes::builder_video),
+    ("themes-video", demo_themes::gallery_video),
+    ("desk-video", demo_themes::desk_video),
     ("outputs", |s| {
         demo::seed(s);
         rhema_ui::present(s, Passage { book: 43, chapter: 3, start: 16, end: 16 });

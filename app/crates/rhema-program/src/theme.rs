@@ -5,6 +5,10 @@ use serde::{Deserialize, Serialize};
 
 /// Current theme document version.
 pub const SCHEMA_VERSION: u32 = 1;
+/// The newest one this version can read. Only a theme that needs it is written with it, so that
+/// an older Rhema can still use all the others.
+pub const NEWEST_SCHEMA: u32 = VIDEO_SCHEMA;
+const VIDEO_SCHEMA: u32 = 2;
 
 /// An sRGB colour with straight alpha.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -39,7 +43,7 @@ pub enum ImageFit {
     Stretch,
 }
 
-/// Frame background (OUT-14). Video and motion backgrounds are not in this build.
+/// Frame background (OUT-14).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Background {
@@ -52,6 +56,35 @@ pub enum Background {
     /// An image from the asset store (by SHA-256 asset id), dimmed by `brightness` (`1.0` = as
     /// is) and optionally tinted. Falls back to `fallback` until the asset resolves (OUT-16).
     Image { asset: String, fit: ImageFit, brightness: f32, tint: Option<Rgba>, fallback: Rgba },
+    /// A video or animated GIF, looping without sound; the rest is as for `Image`. `source` is
+    /// the operator's own file, kept only while Rhema has no copy of it (the disk was full).
+    Video {
+        asset: String,
+        fit: ImageFit,
+        brightness: f32,
+        tint: Option<Rgba>,
+        fallback: Rgba,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
+    },
+}
+
+/// What an image and a video background have in common.
+#[derive(Clone, Copy, Debug)]
+pub struct Media<'a> {
+    pub asset: &'a str,
+    pub fit: ImageFit,
+    pub brightness: f32,
+    pub tint: Option<Rgba>,
+    pub fallback: Rgba,
+}
+
+/// [`Media`], to change.
+pub struct MediaMut<'a> {
+    pub fit: &'a mut ImageFit,
+    pub brightness: &'a mut f32,
+    pub tint: &'a mut Option<Rgba>,
+    pub fallback: &'a mut Rgba,
 }
 
 impl Background {
@@ -61,8 +94,34 @@ impl Background {
             Background::Transparent => Rgba::TRANSPARENT,
             Background::Solid { color } => *color,
             Background::Linear { stops, .. } | Background::Radial { stops } => stops.first().map_or(Rgba::BLACK, |s| s.1),
-            Background::Image { fallback, .. } => *fallback,
+            Background::Image { fallback, .. } | Background::Video { fallback, .. } => *fallback,
         }
+    }
+
+    /// The image or video, if that is what this is.
+    pub fn media(&self) -> Option<Media<'_>> {
+        match self {
+            Background::Image { asset, fit, brightness, tint, fallback } | Background::Video { asset, fit, brightness, tint, fallback, .. } => {
+                Some(Media { asset, fit: *fit, brightness: *brightness, tint: *tint, fallback: *fallback })
+            }
+            _ => None,
+        }
+    }
+    pub fn media_mut(&mut self) -> Option<MediaMut<'_>> {
+        match self {
+            Background::Image { fit, brightness, tint, fallback, .. } | Background::Video { fit, brightness, tint, fallback, .. } => {
+                Some(MediaMut { fit, brightness, tint, fallback })
+            }
+            _ => None,
+        }
+    }
+    /// The asset id of the file this draws, once one is chosen.
+    pub fn asset(&self) -> Option<&str> {
+        self.media().map(|m| m.asset).filter(|a| !a.is_empty())
+    }
+    /// The asset id of the video, once one is chosen.
+    pub fn video(&self) -> Option<&str> {
+        matches!(self, Background::Video { .. }).then(|| self.asset()).flatten()
     }
 }
 
@@ -338,6 +397,11 @@ pub const LOWER_THIRDS: &str = "builtin.lower-thirds";
 pub const SAFE: &str = "builtin.safe";
 
 impl Theme {
+    /// The version to write this theme with: the oldest that can show it.
+    pub fn schema(&self) -> u32 {
+        if matches!(self.background, Background::Video { .. }) { VIDEO_SCHEMA } else { SCHEMA_VERSION }
+    }
+
     fn base(id: &str, name: &str, background: Background, primary: TextSpec, reference: TextSpec) -> Theme {
         Theme {
             schema_version: SCHEMA_VERSION,

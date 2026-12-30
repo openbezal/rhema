@@ -3,6 +3,7 @@
 //! is woken by Rune and uploads once. No UI-state round trip.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use parking_lot::Mutex;
@@ -11,6 +12,9 @@ use crate::frame::Frame;
 use crate::sink::{ST_LIVE, ST_STOPPED, Sink, SinkCore, SinkSnapshot, SinkState};
 use crate::slot::Offer;
 
+/// How often an operator monitor follows a video. The words are never held back.
+pub const MONITOR_GAP: Duration = Duration::from_millis(100);
+
 pub struct PixelsSink {
     pixels: rune::Pixels,
     /// For a projector: whether its window is on a display now. `None` = an operator monitor.
@@ -18,6 +22,8 @@ pub struct PixelsSink {
     /// Held while publishing, so two threads (the compositor and its watchdog) can never leave
     /// the older of two pictures in `pixels`, and nothing is published after `stop`.
     publish: Mutex<()>,
+    /// For a monitor: when its picture last changed.
+    shown: Mutex<Option<Instant>>,
     core: SinkCore,
 }
 
@@ -25,12 +31,19 @@ impl PixelsSink {
     pub fn new(pixels: rune::Pixels, on_display: Option<Arc<AtomicBool>>) -> Self {
         let core = SinkCore::new();
         core.state.store(ST_LIVE, Relaxed);
-        PixelsSink { pixels, on_display, publish: Mutex::new(()), core }
+        PixelsSink { pixels, on_display, publish: Mutex::new(()), shown: Mutex::new(None), core }
     }
 }
 
 impl Sink for PixelsSink {
     fn submit(&self, frame: Arc<Frame>) -> Offer {
+        if self.on_display.is_none() {
+            let mut shown = self.shown.lock();
+            if frame.only_video && shown.is_some_and(|t| t.elapsed() < MONITOR_GAP.mul_f32(0.8)) {
+                return Offer::Coalesced;
+            }
+            *shown = Some(Instant::now());
+        }
         let outcome = self.core.slot.offer(frame);
         if matches!(outcome, Offer::Accepted | Offer::Coalesced) {
             let _turn = self.publish.lock();
@@ -39,7 +52,7 @@ impl Sink for PixelsSink {
             }
             // The slot has the newest frame offered by anyone.
             if let Some(f) = self.core.slot.take() {
-                let t = std::time::Instant::now();
+                let t = Instant::now();
                 self.pixels.set_shared(f.width, f.height, f.pixels.clone());
                 self.core.last_send_us.store(t.elapsed().as_micros() as u64, Relaxed);
                 self.core.sent.fetch_add(1, Relaxed);
@@ -55,6 +68,10 @@ impl Sink for PixelsSink {
     }
     fn snapshot(&self) -> SinkSnapshot {
         self.core.snapshot()
+    }
+    /// Only a projector whose window is on a display has an audience.
+    fn full_rate(&self) -> bool {
+        self.on_display.is_some() && self.state() == SinkState::Live
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self

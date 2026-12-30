@@ -87,8 +87,8 @@ impl Sample {
         // A see-through theme is for a keyed output, where Clear shows nothing at all.
         let look = if matches!(theme.background, Background::Transparent) { LookSpec::keyed(w, h) } else { LookSpec::opaque(w, h) };
         let mut scene = ProgramScene::derive(&state, theme, &look, pages.as_ref(), page);
-        if let (Background::Image { asset, .. }, Some(pixels)) = (&theme.background, image) {
-            scene.image = Some(BackgroundImage { asset: asset.clone(), pixels });
+        if let (Some(asset), Some(pixels)) = (theme.background.asset(), image) {
+            scene.image = Some(BackgroundImage { asset: asset.to_owned(), pixels, step: 0 });
         }
         (scene, pages.map_or(1, |p| p.pages()))
     }

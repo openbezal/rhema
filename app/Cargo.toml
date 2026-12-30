@@ -11,6 +11,8 @@ publish = false
 [workspace.dependencies]
 # One Rune git URL and one rev for every rune* dependency (ARCH §2).
 rune = { git = "https://github.com/anomalyco/rune.git", rev = "df5f7f73" }
+# Its GIF reader (MIT, part of the same repository).
+rune-codecs = { git = "https://github.com/anomalyco/rune.git", rev = "df5f7f73" }
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
