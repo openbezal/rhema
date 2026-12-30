@@ -8,7 +8,6 @@ publish.workspace = true
 
 [dependencies]
 rhema-core = { workspace = true }
-rhema-program = { workspace = true }
 rune = { workspace = true }
 
 [lints]
