@@ -8,6 +8,10 @@ publish.workspace = true
 
 [dependencies]
 rhema-core = { workspace = true }
+thiserror = { workspace = true }
+cpal = "0.18.2"
+flume = { version = "0.12.0", default-features = false }
+tracing = "0.1.45"
 
 # FFI crate: unsafe is denied by default and allowed only with #[allow(unsafe_code)] at the call site.
 [lints.rust]
