@@ -159,12 +159,14 @@ fn is_time(toks: &[Tok], c_idx: usize, after: usize) -> bool {
 }
 
 fn concat(a: u16, b: u16) -> Option<u16> {
-    match b {
-        1..=9 => Some(a * 10 + b),
-        10..=99 => Some(a * 100 + b),
-        _ => None,
-    }
-    .filter(|v| *v <= 999)
+    // Widened: "Acts 999 99" must not overflow u16.
+    let (a, b) = (u32::from(a), u32::from(b));
+    let v = match b {
+        1..=9 => a * 10 + b,
+        10..=99 => a * 100 + b,
+        _ => return None,
+    };
+    u16::try_from(v).ok().filter(|v| *v <= 999)
 }
 
 struct Builder<'a> {
