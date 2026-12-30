@@ -14,13 +14,18 @@ use crate::canon;
 pub struct TranslationCode(Arc<str>);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("invalid translation code {0:?}: use 2–8 letters or digits")]
+#[error("invalid translation code {0:?}: use 1–32 letters, digits, dots, dashes or underscores, starting with a letter or digit")]
 pub struct BadCode(pub String);
 
 impl TranslationCode {
     pub fn new(code: &str) -> Result<Self, BadCode> {
         let up = code.trim().to_ascii_uppercase();
-        let ok = (2..=8).contains(&up.len()) && up.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
+        // DATA-31: `^[A-Z0-9][A-Z0-9._-]{0,31}$`, compared after trim and uppercase.
+        let alnum = |b: u8| b.is_ascii_uppercase() || b.is_ascii_digit();
+        let bytes = up.as_bytes();
+        let ok = (1..=32).contains(&bytes.len())
+            && alnum(bytes[0])
+            && bytes.iter().all(|&b| alnum(b) || matches!(b, b'.' | b'_' | b'-'));
         if ok { Ok(Self(up.into())) } else { Err(BadCode(code.to_owned())) }
     }
     pub fn as_str(&self) -> &str {
@@ -133,9 +138,14 @@ mod tests {
     #[test]
     fn codes_are_validated_and_uppercased() {
         assert_eq!(TranslationCode::new(" nkjv ").unwrap().as_str(), "NKJV");
-        assert!(TranslationCode::new("K").is_err());
+        assert_eq!(TranslationCode::new("PorBLivre").unwrap().as_str(), "PORBLIVRE");
+        assert_eq!(TranslationCode::new("eng-web_1.0").unwrap().as_str(), "ENG-WEB_1.0");
+        assert!(TranslationCode::new("K").is_ok());
+        assert!(TranslationCode::new("").is_err());
         assert!(TranslationCode::new("NK JV").is_err());
-        assert!(TranslationCode::new("ABCDEFGHI").is_err());
+        assert!(TranslationCode::new("-KJV").is_err());
+        assert!(TranslationCode::new(&"A".repeat(32)).is_ok());
+        assert!(TranslationCode::new(&"A".repeat(33)).is_err());
     }
 
     #[test]
@@ -152,7 +162,7 @@ mod tests {
         let j = serde_json::to_string(&v).unwrap();
         assert_eq!(j, r#"{"translation":"ESV","book":43,"chapter":3,"verse":16}"#);
         assert_eq!(serde_json::from_str::<VerseRef>(&j).unwrap(), v);
-        assert!(serde_json::from_str::<VerseRef>(r#"{"translation":"x","book":43,"chapter":3,"verse":16}"#).is_err());
+        assert!(serde_json::from_str::<VerseRef>(r#"{"translation":"x y","book":43,"chapter":3,"verse":16}"#).is_err());
     }
 
     #[test]
