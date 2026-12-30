@@ -58,7 +58,8 @@ pub enum MentionKind {
     },
     /// An address with no book: "chapter C [verse V]", "verse V", "C:V", "C verse V", "C V".
     Bookless(Addr),
-    /// A lone number opening the utterance ("3", "22. Acts three").
+    /// A lone number opening the utterance ("3", "22. Acts three"). `held` is always true: it
+    /// fires on the final only.
     BareNum { n: u16, held: bool },
 }
 
@@ -485,10 +486,10 @@ pub fn analyse(toks: &[Tok], ex: &dyn Exists) -> Analysis {
                 {
                     items.push(Item::Mention {
                         pos: 0,
-                        kind: MentionKind::BareNum {
-                            n: v,
-                            held: b.held(0),
-                        },
+                        // Always held on a partial: every utterance that opens with a number
+                        // ("3 things stand out") first arrives as that number alone, and must
+                        // not complete a parked reference before the rest is heard.
+                        kind: MentionKind::BareNum { n: v, held: true },
                     });
                     consumed[0] = true;
                     i += 1;

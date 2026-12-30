@@ -49,3 +49,21 @@ fn bare_name_and_lone_number_cannot_displace_established_context() {
     s.at(1_000).say("3");
     assert_eq!(refs(&s.at(2_000).say("22")), vec!["ACT 3:22"]);
 }
+
+#[test]
+fn a_partial_that_is_only_a_number_does_not_fire() {
+    // "3 things stand out" first arrives as the partial "3"; it must not complete a parked
+    // Genesis 3 and go on air before the rest of the sentence is heard.
+    let mut s = Session::kjv();
+    s.set_auto(true);
+    s.at(1_000).say("Let's look at Genesis 3.");
+    assert!(refs(&s.at(3_000).partial("3")).is_empty());
+    assert!(refs(&s.at(3_500).say("3 things stand out")).is_empty());
+    assert_eq!(live(&s), None);
+
+    // The final still completes the parked reference.
+    let mut s = Session::kjv();
+    s.at(1_000).say("Genesis 3");
+    assert!(refs(&s.at(2_000).partial("15")).is_empty());
+    assert_eq!(refs(&s.at(2_500).say("15")), vec!["GEN 3:15"]);
+}
