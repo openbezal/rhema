@@ -245,18 +245,12 @@ mod tests {
         assert_eq!(cpal::I24::new(0).unwrap().to_sample::<f32>(), 0.0);
         assert_eq!(0.25f32.to_sample::<f32>(), 0.25);
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::carries_on;
-    use cpal::ErrorKind;
 
     #[test]
     fn only_a_missed_moment_of_sound_leaves_the_stream_open() {
-        assert!(carries_on(ErrorKind::Xrun) && carries_on(ErrorKind::RealtimeDenied));
-        for gone in [ErrorKind::DeviceNotAvailable, ErrorKind::StreamInvalidated, ErrorKind::DeviceBusy, ErrorKind::BackendError, ErrorKind::Other] {
-            assert!(!carries_on(gone), "{gone:?}");
+        assert!(super::carries_on(cpal::ErrorKind::Xrun) && super::carries_on(cpal::ErrorKind::RealtimeDenied));
+        for gone in [cpal::ErrorKind::DeviceNotAvailable, cpal::ErrorKind::StreamInvalidated, cpal::ErrorKind::DeviceBusy, cpal::ErrorKind::BackendError, cpal::ErrorKind::Other] {
+            assert!(!super::carries_on(gone), "{gone:?}");
         }
     }
 }
