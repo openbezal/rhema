@@ -71,7 +71,7 @@ pub struct ParaphraseLimits {
 
 impl Default for ParaphraseLimits {
     fn default() -> Self {
-        Self { capacity: 25, retain_ms: 60_000 }
+        Self { capacity: 25, retain_ms: 5_000 }
     }
 }
 

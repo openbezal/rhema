@@ -644,8 +644,23 @@ fn a_card_arriving_just_before_the_number_key_does_not_change_what_goes_on_air()
 }
 
 #[test]
+fn a_paraphrase_timing_out_just_before_its_number_is_pressed_still_goes_on_air() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    paras(&mut c, &b, 0, &[j(3, 16), j(3, 17)]);
+    // The second is heard again, so only the first times out, and the second takes its place.
+    paras(&mut c, &b, 3_000, &[j(3, 17)]);
+    c.apply_at(Input::Tick, Millis(5_000), &b);
+    assert_eq!(c.feeds.paraphrases.iter().map(|p| p.passage).collect::<Vec<_>>(), [j(3, 17)]);
+    act_at(&mut c, &b, 5_300, Action::PresentParaphrase(1));
+    assert_eq!(c.live_passage(), Some(j(3, 16)), "what 1 meant when the key was pressed");
+    act_at(&mut c, &b, 5_800, Action::PresentParaphrase(1));
+    assert_eq!(c.live_passage(), Some(j(3, 17)));
+}
+
+#[test]
 fn number_keys_follow_the_operators_own_changes_at_once() {
     let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    c.feeds.limits.retain_ms = 60_000;
     paras(&mut c, &b, 0, &[j(3, 16), j(3, 17)]);
     let first = c.feeds.paraphrases[0].id;
     act_at(&mut c, &b, 5_000, Action::DetectionsDismiss(first));
@@ -663,9 +678,9 @@ fn number_keys_follow_the_operators_own_changes_at_once() {
 fn time_alone_expires_paraphrases() {
     let (b, mut c) = (Fake::new(), Core::new(kjv()));
     paras(&mut c, &b, 0, &[j(3, 16)]);
-    c.apply_at(Input::Tick, Millis(59_999), &b);
+    c.apply_at(Input::Tick, Millis(4_999), &b);
     assert_eq!(c.feeds.paraphrases.len(), 1);
-    c.apply_at(Input::Tick, Millis(60_000), &b);
+    c.apply_at(Input::Tick, Millis(5_000), &b);
     assert!(c.feeds.paraphrases.is_empty());
 }
 

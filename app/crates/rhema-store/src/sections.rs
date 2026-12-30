@@ -118,7 +118,7 @@ fn d_capacity() -> u32 {
     25
 }
 fn d_retention() -> u32 {
-    60_000
+    5_000
 }
 fn d_auto() -> String {
     "auto".into()
