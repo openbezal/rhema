@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 rhema-core = { workspace = true }
+rhema-ndi = { workspace = true }
+rhema-output = { workspace = true }
 
 [lints]
 workspace = true
