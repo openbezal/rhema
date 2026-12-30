@@ -261,3 +261,105 @@ fn session_ids_are_uuid_v7() {
     assert_eq!(s.id.len(), 36);
     assert_eq!(s.id.as_bytes()[14], b'7');
 }
+
+#[test]
+fn a_malformed_payload_does_not_take_the_transcript_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(JOURNAL_FILE);
+    let mut j = Journal::open(&path).unwrap();
+    j.start_session(&session("s1")).unwrap();
+    j.append_segment("s1", &seg(0, "the only copy of this sermon"))
+        .unwrap();
+    let at = "2026-12-27T09:05:00.000Z";
+    j.append_event("s1", EventKind::QueueSnapshot, at, &json!([queue_item(16)]))
+        .unwrap();
+    // A writer bug, or a build with a different payload shape: one entry is not a queue item,
+    // a later snapshot is not a list at all, and a Live entry has no action.
+    j.append_event(
+        "s1",
+        EventKind::QueueSnapshot,
+        at,
+        &json!([queue_item(16), {"not": "a queue item"}, queue_item(17)]),
+    )
+    .unwrap();
+    j.append_event("s1", EventKind::QueueSnapshot, at, &json!({"oops": true}))
+        .unwrap();
+    j.append_event("s1", EventKind::DetectionsSnapshot, at, &json!("nope"))
+        .unwrap();
+    j.append_event("s1", EventKind::LivePresent, at, &json!({"at": at}))
+        .unwrap();
+    j.append_event(
+        "s1",
+        EventKind::LiveClear,
+        at,
+        &json!({"at": at, "action": "clear", "clear_mode": "black"}),
+    )
+    .unwrap();
+    std::mem::forget(j);
+
+    let j = Journal::open(&path).unwrap();
+    let rec = j
+        .recovery()
+        .expect("recovery must not fail on a bad payload")
+        .expect("recovery offered");
+    assert_eq!((rec.transcript_lines, rec.queue_items), (1, 2));
+    let c = j.load("s1").unwrap();
+    assert_eq!(c.transcript.len(), 1);
+    assert_eq!(
+        c.queue.len(),
+        2,
+        "the newest readable snapshot, minus the bad entry"
+    );
+    assert!(c.detections.is_empty());
+    assert_eq!(c.live_log.len(), 1);
+    assert_eq!(c.unreadable, 4, "what was skipped is counted, not hidden");
+    // New session's review and export still work.
+    let review = j.review("s1", "1.0.0").unwrap();
+    assert_eq!(review.transcript_lines, 1);
+    review.document.to_json().unwrap();
+}
+
+#[test]
+fn a_session_left_open_is_never_hidden_behind_a_newer_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(JOURNAL_FILE);
+    let mut j = Journal::open(&path).unwrap();
+
+    // An empty session left open by a crash, stamped by a clock that was ahead.
+    let mut ahead = session("ahead-empty");
+    ahead.started_at = "2030-01-01T00:00:00.000Z".into();
+    j.start_session(&ahead).unwrap();
+    // The service itself, started after the clock was corrected.
+    j.start_session(&session("service")).unwrap();
+    j.append_segment("service", &seg(0, "hello")).unwrap();
+    std::mem::forget(j);
+
+    let mut j = Journal::open(&path).unwrap();
+    let rec = j.recovery().unwrap().expect("the service is recoverable");
+    assert_eq!(rec.session.id, "service");
+    assert_eq!(j.open_session().unwrap().unwrap().id, "service");
+
+    // Starting another session without going through New session must not orphan it either:
+    // it moves to Past sessions instead of staying open and invisible.
+    let mut next = session("next");
+    next.started_at = "2026-12-27T12:00:00.000Z".into();
+    j.start_session(&next).unwrap();
+    assert_eq!(j.open_session().unwrap().unwrap().id, "next");
+    let past: Vec<String> = j
+        .past_sessions()
+        .unwrap()
+        .into_iter()
+        .map(|s| s.id)
+        .collect();
+    assert!(past.contains(&"service".to_owned()), "{past:?}");
+    assert_eq!(j.load("service").unwrap().transcript.len(), 1);
+    let open: i64 = rusqlite::Connection::open(&path)
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM sessions WHERE ended_at IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(open, 1);
+}

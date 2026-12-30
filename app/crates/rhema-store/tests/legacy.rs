@@ -300,3 +300,19 @@ fn missing_and_broken_files() {
     let sel = plan.bible.unwrap().translation_selection.unwrap();
     assert_eq!(sel.primary, "ESV");
 }
+
+#[test]
+fn debug_output_of_the_old_files_never_shows_a_key() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(
+        d.path().join("settings.json"),
+        r#"{"deepgramApiKey":"dg-PLANTED-KEY","openaiApiKey":"sk-PLANTED-KEY","claudeApiKey":"ant-PLANTED-KEY","gain":1.0}"#,
+    )
+    .unwrap();
+    let files = legacy::find(d.path()).unwrap();
+    let shown = format!("{files:?} {:?}", files.settings);
+    assert!(!shown.contains("PLANTED-KEY"), "{shown}");
+    let plan = make_plan(d.path(), &[]);
+    let shown = format!("{plan:?}");
+    assert!(!shown.contains("PLANTED-KEY"), "{shown}");
+}

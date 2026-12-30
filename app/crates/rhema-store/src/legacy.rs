@@ -48,11 +48,26 @@ impl fmt::Debug for Secret {
 }
 
 /// One old file: parsed, unreadable, or absent.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum LegacyFile {
     Absent,
     Unreadable(String),
     Parsed(Map<String, Value>),
+}
+
+/// The old settings hold API keys in plain text, so `Debug` shows field names only (REL-54).
+impl fmt::Debug for LegacyFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LegacyFile::Absent => f.write_str("Absent"),
+            LegacyFile::Unreadable(why) => f.debug_tuple("Unreadable").field(why).finish(),
+            LegacyFile::Parsed(m) => {
+                write!(f, "Parsed(fields: ")?;
+                f.debug_list().entries(m.keys()).finish()?;
+                f.write_str(")")
+            }
+        }
+    }
 }
 
 impl LegacyFile {
