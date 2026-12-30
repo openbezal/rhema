@@ -18,6 +18,7 @@ mod parts;
 mod saved;
 mod steps;
 mod themes;
+mod tiles;
 mod screen_windows;
 
 const LONG: Duration = Duration::from_secs(20);

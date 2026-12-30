@@ -23,7 +23,7 @@ fn esther(v: u16) -> Passage {
 
 /// What an output shows: a verse and a part of it, or nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Seen {
+pub(super) enum Seen {
     Part(u16, u16),
     /// No words.
     Empty,
@@ -32,7 +32,7 @@ enum Seen {
 }
 use Seen::{Empty, Part};
 
-struct Reference {
+pub(super) struct Reference {
     /// By verse, then part: the words, and the picture.
     parts: BTreeMap<u16, Vec<(String, Vec<u8>)>>,
 }
@@ -89,18 +89,18 @@ impl Reference {
 }
 
 /// The desk and what each of its outputs can show.
-struct Room {
-    d: Desk,
-    outputs: Vec<(OutputSpec, Reference)>,
+pub(super) struct Room {
+    pub d: Desk,
+    pub outputs: Vec<(OutputSpec, Reference)>,
     remote: Option<(String, std::net::SocketAddr)>,
     _home: Option<Home>,
 }
 
 /// The operator's place: a verse, and a step through it.
-type Place = (u16, u16);
+pub(super) type Place = (u16, u16);
 
 #[derive(Clone, Copy, Debug)]
-enum How {
+pub(super) enum How {
     Buttons,
     Arrows,
     Http,
@@ -108,7 +108,7 @@ enum How {
 }
 
 impl Room {
-    fn new(outputs: Vec<OutputSpec>) -> Room {
+    pub fn new(outputs: Vec<OutputSpec>) -> Room {
         Self::build(outputs, None)
     }
 
@@ -140,14 +140,14 @@ impl Room {
     }
 
     /// The outputs that are on, by the desk's settings.
-    fn on(&self) -> Vec<&(OutputSpec, Reference)> {
+    pub fn on(&self) -> Vec<&(OutputSpec, Reference)> {
         self.outputs.iter().filter(|(o, _)| self.d.rt.state.outputs.settings.get(o.id).is_some_and(|x| x.enabled)).collect()
     }
     fn steps(&self, v: u16) -> u16 {
         self.on().iter().map(|(_, r)| r.count(v)).max().unwrap()
     }
     /// The rule: through the steps of a verse, then to the next one's first step.
-    fn after(&self, (v, step): Place, forward: bool) -> Place {
+    pub fn after(&self, (v, step): Place, forward: bool) -> Place {
         if forward {
             if step + 1 < self.steps(v) { (v, step + 1) } else { (v + 1, 0) }
         } else if step > 0 {
@@ -157,7 +157,7 @@ impl Room {
         }
     }
     /// What each running output must show there: its own part, staying on its last.
-    fn wanted(&self, (v, step): Place) -> Vec<Seen> {
+    pub fn wanted(&self, (v, step): Place) -> Vec<Seen> {
         self.on().iter().map(|(_, r)| Part(v, step.min(r.count(v) - 1))).collect()
     }
     /// What each running output's newest real picture shows.
@@ -173,6 +173,17 @@ impl Room {
             }
         }
     }
+    /// What each running output's tile on the Outputs screen shows.
+    pub fn tiles(&self) -> Vec<Seen> {
+        let tile = |o: &OutputSpec| self.d.rt.state.outputs.pictures.get(&o.id);
+        self.on().iter().map(|(o, r)| tile(o).and_then(|p| p.with_rgba(|_, _, px| r.read(px))).unwrap_or(Seen::Unknown)).collect()
+    }
+    /// The settings of `id` changed: it must look different now.
+    pub fn draw_references(&mut self, id: u32) {
+        for (o, r) in self.outputs.iter_mut().filter(|(o, _)| o.id.0 == id) {
+            *r = reference(o);
+        }
+    }
     fn expect(&mut self, what: &str, want: &[Seen]) {
         let end = Instant::now() + Duration::from_secs(10);
         while self.seen() != want {
@@ -183,18 +194,18 @@ impl Room {
     }
     /// Once everything asked for is drawn, every output shows its part of `at`, and still does a
     /// moment later. (A burst may pass through its own last place on the way.)
-    fn expect_at(&mut self, what: &str, at: Place) {
+    pub fn expect_at(&mut self, what: &str, at: Place) {
         self.d.until("all is drawn", |d| d.rt.state.outputs.control.as_ref().unwrap().is_settled());
         let want = self.wanted(at);
         self.expect(what, &want);
         self.d.run_for(Duration::from_millis(80));
         assert_eq!(self.seen(), want, "{what}: it stays");
     }
-    fn present(&mut self, v: u16) {
+    pub fn present(&mut self, v: u16) {
         self.d.act(Action::PresentPassage(esther(v)));
     }
     /// Press without waiting for anything.
-    fn press(&mut self, how: How, forward: bool) {
+    pub fn press(&mut self, how: How, forward: bool) {
         match how {
             How::Buttons => self.d.rt.click(if forward { "live-next" } else { "live-prev" }),
             How::Arrows => {
@@ -259,7 +270,7 @@ fn full() -> OutputSpec {
 fn lower() -> OutputSpec {
     OutputSpec { see_through: true, ..ndi(3, "Lower Thirds", theme::LOWER_THIRDS) }
 }
-fn all_three() -> Vec<OutputSpec> {
+pub(super) fn all_three() -> Vec<OutputSpec> {
     vec![hall(), full(), lower()]
 }
 

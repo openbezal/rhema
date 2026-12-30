@@ -128,10 +128,13 @@ fn card(s: &AppState, o: &OutputSpec, w: f32) -> El {
     let pad = sp::S2;
     let pic_w = w - 2.0 * pad;
     let pic_h = (pic_w * 9.0 / 16.0).round();
-    let px = s.outputs.pictures.get(&id).filter(|_| o.enabled);
+    let starting = report.state == OutputState::Opening;
+    let px = s.outputs.pictures.get(&id).filter(|_| o.enabled && !starting);
     let mut pic = picture(px, pic_w, pic_h);
     if !o.enabled {
         pic = pic.items_center().justify_center().child(text("Off").font(ty::BASE_MEDIUM).color(t.mute));
+    } else if starting {
+        pic = pic.items_center().justify_center().child(text("Starting…").key(format!("output-starting-{}", id.0)).font(ty::BASE_MEDIUM).color(t.mute));
     }
     let colour = status_colour(&report.state);
     let words = if matches!(report.state, OutputState::Error(_) | OutputState::WaitingForDisplay) { colour } else { t.soft };

@@ -274,6 +274,16 @@ fn data_config(with_demo: bool) -> Option<persist::Config> {
     })
 }
 
+/// Rune takes a snapshot at once unless `--settle` is given, and the outputs draw on threads of
+/// their own: the pictures would be missing, or of the state before the scene.
+fn settled(mut args: Vec<String>) -> Vec<String> {
+    let snap = args.iter().any(|a| a == "--snap" || a.starts_with("--snap="));
+    if snap && !args.iter().any(|a| a == "--settle") {
+        args.push("--settle".into());
+    }
+    args
+}
+
 fn main() {
     rhema_program::avoid_shader_cache_crash();
     let with_demo = std::env::args().any(|a| a == "--demo");
@@ -295,7 +305,7 @@ fn main() {
     };
     let deps = Deps { key, ..Deps::real() };
     let setup = Setup { with_demo, data, ..Setup::default() };
-    with_outputs(setup, with_demo || scene, |desk| (!scene).then(|| Listen::new(desk, deps))).run();
+    with_outputs(setup, with_demo || scene, |desk| (!scene).then(|| Listen::new(desk, deps))).args(settled(std::env::args().skip(1).collect())).run();
 }
 
 #[cfg(test)]

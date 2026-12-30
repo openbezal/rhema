@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use rhema_core::{OutputId, OutputKind, OutputSettings, OutputSpec, PresentRev, ProgramState};
-use rhema_output::{AlphaMode, FrameRate, KeyedBlack, LoadOptions, OutputConfig, OutputKind as Transport, OutputService, PacedFactory, PartLook, ServiceOptions};
+use rhema_output::{SinkState, AlphaMode, FrameRate, KeyedBlack, LoadOptions, OutputConfig, OutputKind as Transport, OutputService, PacedFactory, PartLook, ServiceOptions};
 use rhema_ui::outputs::{DisplayChoice, OutputEvent, OutputsControl, Parts};
 use rhema_ui::themes::ThemesChanged;
 use rune::Pixels;
@@ -380,7 +380,11 @@ impl OutputsControl for OutputsHandle {
     fn is_settled(&self) -> bool {
         let lanes = self.lanes.values().all(Lane::is_idle) && self.desk.is_idle();
         let drawn = self.live.wait_idle(Duration::ZERO) && self.preview.wait_idle(Duration::ZERO);
-        lanes && !self.screens.is_busy() && drawn && self.waiting.is_empty() && self.status.is_heard()
+        let sending = self.live.status().iter().all(|s| {
+            let ndi = self.settings.get(s.id).is_some_and(|o| o.enabled && o.kind == OutputKind::Ndi);
+            !ndi || s.state != SinkState::Live || (s.stats.sent > 0 && self.status.knows_receivers(s.id, s.stats.connections))
+        });
+        lanes && sending && !self.screens.is_busy() && drawn && self.waiting.is_empty() && self.status.is_heard()
     }
 }
 

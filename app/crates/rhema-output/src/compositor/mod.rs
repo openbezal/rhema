@@ -255,6 +255,8 @@ struct Compositor {
     looks: HashMap<LookKey, LookState>,
     next_look: u32,
     gpu: Option<Arc<Gpu>>,
+    /// An output was given its first picture in this turn.
+    first_picture: bool,
 }
 
 /// After a restart nothing is on air: outputs open in Clear (OUT-65).
@@ -274,7 +276,7 @@ enum DrawError {
 
 impl Compositor {
     fn new(shared: Arc<Shared>, epoch: u64) -> Self {
-        Compositor { shared, epoch, looks: HashMap::new(), next_look: 1, gpu: None }
+        Compositor { shared, epoch, looks: HashMap::new(), next_look: 1, gpu: None, first_picture: false }
     }
 
     fn run(mut self) {
@@ -301,7 +303,8 @@ impl Compositor {
             self.shared.set_problem(problem);
             let _ = catch_unwind(AssertUnwindSafe(|| self.check_text(&job)));
             // Told first, so that whoever finds nothing left to draw has also been told.
-            if job.force || before != (self.shared.health(), self.shared.parts()) {
+            let first = std::mem::take(&mut self.first_picture);
+            if first || job.force || before != (self.shared.health(), self.shared.parts()) {
                 self.shared.changed();
             }
             self.shared.mail.finish(self.epoch, seen);
@@ -476,9 +479,10 @@ impl Compositor {
         }
     }
 
-    fn publish(&self, want: &Desired, key: &LookKey, frame: &Arc<Frame>) {
+    fn publish(&mut self, want: &Desired, key: &LookKey, frame: &Arc<Frame>) {
         if self.shared.mail.is_current(self.epoch) {
             for b in want.bindings.iter().filter(|b| b.look == *key) {
+                self.first_picture |= b.sink.snapshot().last_rev.is_none();
                 b.sink.submit(frame.clone());
             }
         }

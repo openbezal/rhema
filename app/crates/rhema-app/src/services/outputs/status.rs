@@ -51,7 +51,11 @@ pub struct Status {
     pub preview: Mutex<Option<Pixels>>,
     displays_changed: Arc<AtomicBool>,
     unheard: Arc<AtomicUsize>,
+    receivers: Receivers,
 }
+
+/// The receivers the desk was last told of.
+type Receivers = Arc<Mutex<BTreeMap<OutputId, Option<u32>>>>;
 
 struct Watcher {
     live: Arc<OutputService>,
@@ -62,6 +66,7 @@ struct Watcher {
     news: Sender<OutputEvent>,
     /// News the desk has not taken yet.
     unheard: Arc<AtomicUsize>,
+    receivers: Receivers,
     wake: Wake,
 }
 
@@ -94,7 +99,9 @@ pub fn plain(e: &str) -> String {
     words.into()
 }
 
-fn state(id: OutputId, kind: OutputKind, sink: Option<&OutputStatus>, w: &Watcher) -> OutputState {
+/// `drawn`: the output and its tile on the desk have a picture. Until then it is starting, even
+/// when its sender is open: a black tile must never pass for a working output.
+fn state(id: OutputId, kind: OutputKind, sink: Option<&OutputStatus>, drawn: bool, w: &Watcher) -> OutputState {
     if let Some(e) = w.errors.lock().get(&id) {
         return OutputState::Error(plain(e));
     }
@@ -103,7 +110,7 @@ fn state(id: OutputId, kind: OutputKind, sink: Option<&OutputStatus>, w: &Watche
         (Some(SinkState::Error(e)), _) => OutputState::Error(plain(e)),
         (_, Some(ScreenState::Failed(why))) => OutputState::Error(why),
         (_, Some(ScreenState::Waiting)) => OutputState::WaitingForDisplay,
-        (Some(SinkState::Live), _) => OutputState::Live,
+        (Some(SinkState::Live), _) if drawn => OutputState::Live,
         _ => OutputState::Opening,
     }
 }
@@ -117,9 +124,11 @@ impl Watcher {
             .iter()
             .filter(|o| o.enabled)
             .map(|o| {
-                let sink = sinks.iter().find(|s| s.id == o.id);
+                let of = |id| sinks.iter().find(|s| s.id == id);
+                let (sink, tile) = (of(o.id), of(super::desk_id(o.id)));
+                let drawn = [sink, tile].iter().all(|s| s.is_some_and(|s| s.stats.last_rev.is_some()));
                 let receivers = if o.kind == OutputKind::Ndi { sink.and_then(|s| s.stats.connections) } else { None };
-                (o.id, OutputReport { state: state(o.id, o.kind, sink, self), receivers, cut_off: health.cut_off.contains(&o.id) })
+                (o.id, OutputReport { state: state(o.id, o.kind, sink, drawn, self), receivers, cut_off: health.cut_off.contains(&o.id) })
             })
             .collect();
         Told {
@@ -187,6 +196,7 @@ impl Watcher {
             let now = self.look();
             if now != told {
                 self.tell(&told, &now);
+                *self.receivers.lock() = now.reports.iter().map(|(id, r)| (*id, r.receivers)).collect();
                 told = now;
             }
             bell.0.0.lock().looking = false;
@@ -197,11 +207,11 @@ impl Watcher {
 impl Status {
     pub fn start(bell: Bell, live: Arc<OutputService>, preview: Arc<OutputService>, errors: Errors, screens: ScreenStates, news: Sender<OutputEvent>, wake: Wake) -> std::io::Result<Status> {
         let settings = Arc::new(Mutex::new(OutputSettings { outputs: vec![], monitor: None }));
-        let unheard = Arc::new(AtomicUsize::new(0));
-        let watcher = Watcher { live, preview, errors, screens, settings: settings.clone(), news, unheard: unheard.clone(), wake };
+        let (unheard, receivers) = (Arc::new(AtomicUsize::new(0)), Receivers::default());
+        let watcher = Watcher { live, preview, errors, screens, settings: settings.clone(), news, unheard: unheard.clone(), receivers: receivers.clone(), wake };
         let mine = bell.clone();
         let thread = std::thread::Builder::new().name("rhema-out-status".into()).spawn(move || watcher.run(&mine))?;
-        Ok(Status { bell, thread: Some(thread), settings, preview: Mutex::new(None), displays_changed: Arc::default(), unheard })
+        Ok(Status { bell, thread: Some(thread), settings, preview: Mutex::new(None), displays_changed: Arc::default(), unheard, receivers })
     }
 
     pub fn outputs(&self, settings: &OutputSettings) {
@@ -223,6 +233,11 @@ impl Status {
     pub fn is_heard(&self) -> bool {
         let b = self.bell.0.0.lock();
         !b.now && !b.looking && self.unheard.load(Relaxed) == 0
+    }
+
+    /// Whether the desk was told how many receivers `id` has now. They are only looked at now and then.
+    pub fn knows_receivers(&self, id: OutputId, now: Option<u32>) -> bool {
+        self.receivers.lock().get(&id).is_none_or(|told| *told == now)
     }
 
     /// Wake the desk after `d`.
