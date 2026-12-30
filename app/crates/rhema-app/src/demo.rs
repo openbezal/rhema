@@ -8,7 +8,16 @@ use rhema_core::{Action, Input, OperatorVia, Passage, PassageRef, TranslationCod
 use rhema_ui::feeds::{Listen, Mark, Section, TranscriptLine};
 use rhema_ui::{AppState, BibleView, dispatch, queue_passage};
 
-use crate::kjv;
+/// KJV (1769, public domain): Genesis 1, Psalm 23, Isaiah 40, John 3, Romans 8, Ephesians 2,
+/// Hebrews 11 and 1 John 4. One verse per line: book, chapter, verse, text, tab-separated.
+const SAMPLE: &str = include_str!("../data/kjv-sample.tsv");
+
+fn sample_verses() -> impl Iterator<Item = (u8, u16, u16, &'static str)> {
+    SAMPLE.lines().filter_map(|line| {
+        let mut f = line.splitn(4, '\t');
+        Some((f.next()?.parse().ok()?, f.next()?.parse().ok()?, f.next()?.parse().ok()?, f.next()?))
+    })
+}
 
 pub struct DemoBible {
     code: TranslationCode,
@@ -20,7 +29,7 @@ impl DemoBible {
     pub fn kjv() -> Self {
         let mut verses = HashMap::new();
         let mut max = BTreeMap::new();
-        for &(b, c, v, t) in kjv::VERSES {
+        for (b, c, v, t) in sample_verses() {
             verses.insert((b, c, v), Arc::from(t));
             let m = max.entry((b, c)).or_insert(0);
             *m = (*m).max(v);

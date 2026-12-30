@@ -10,7 +10,6 @@
 mod bible;
 mod demo;
 mod effects;
-mod kjv;
 
 use std::sync::Arc;
 

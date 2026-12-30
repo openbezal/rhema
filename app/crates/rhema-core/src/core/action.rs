@@ -1,0 +1,142 @@
+//! Operator and remote commands, and what `Core::apply` takes in and gives back (CTL §1).
+
+use std::sync::Arc;
+
+use super::*;
+use crate::feeds::{CardIn, RunId, Segment};
+
+/// Operator and remote commands (CTL §1). Ids are listed in [`Action::id`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    LiveToggle,
+    LiveSet(bool),
+    Black,
+    Clear,
+    ClearModeSet(ClearMode),
+    /// Stage a passage in Preview (a click on a card).
+    PreviewSet(Passage),
+    PreviewNext,
+    PreviewPrev,
+    PresentPreview,
+    /// Present a specific passage (double-click, number key, remote).
+    PresentPassage(Passage),
+    VerseNext,
+    VersePrev,
+    ChapterNext,
+    ChapterPrev,
+    QueueAdd,
+    QueueNext,
+    QueuePrev,
+    QueueRemove(u64),
+    QueueClear,
+    AutoSet(bool),
+    AutoToggle,
+    FollowSet(bool),
+    FollowToggle,
+    TranslationSet(TranslationCode),
+    SecondarySet(Option<TranslationCode>),
+    /// Master program opacity in thousandths, clamped to 0–1000.
+    OutputFade(u16),
+    /// Present the n-th Direct reference / Paraphrase, 1-based as numbered on screen.
+    PresentDetection(u8),
+    PresentParaphrase(u8),
+    PresentItem(ItemRef),
+    /// Queue a specific passage (a card's Queue button). Never presents.
+    QueueAddPassage(Passage, QueueOrigin),
+    DetectionsClear,
+    DetectionsUndoClear,
+    DetectionsDismiss(u64),
+    SuggestionsApply,
+    /// The Paraphrases list is being looked at (UI-60); unfreezing applies pending updates.
+    ParaphrasesFreeze(bool),
+    ListenToggle,
+    /// Main output theme by name, matched case-insensitively.
+    ThemeSet(String),
+    /// Automatic-present confidence threshold in thousandths, clamped to 500–1000.
+    DetectThreshold(u16),
+    ReadingStop,
+    SessionNew,
+}
+
+impl Action {
+    /// Stable snake_case id used in logs, keymap, palette and remote (CTL §1).
+    pub fn id(&self) -> &'static str {
+        use Action::*;
+        match self {
+            LiveToggle => "live.toggle", LiveSet(_) => "live.set", Black => "output.black",
+            Clear => "output.clear", ClearModeSet(_) => "output.clear_mode",
+            PreviewSet(_) => "present.item", PreviewNext => "preview.next", PreviewPrev => "preview.prev",
+            PresentPreview => "present.preview", PresentPassage(_) => "present.item",
+            VerseNext => "verse.next", VersePrev => "verse.prev",
+            ChapterNext => "chapter.next", ChapterPrev => "chapter.prev",
+            QueueAdd => "queue.add", QueueNext => "queue.next", QueuePrev => "queue.prev",
+            QueueRemove(_) => "queue.remove", QueueClear => "queue.clear",
+            AutoSet(_) => "auto.set", AutoToggle => "auto.toggle",
+            FollowSet(_) => "follow.set", FollowToggle => "follow.toggle",
+            TranslationSet(_) => "translation.set", SecondarySet(_) => "translation.secondary",
+            OutputFade(_) => "output.fade", PresentDetection(_) => "present.detection",
+            PresentParaphrase(_) => "present.paraphrase", PresentItem(_) => "present.item",
+            QueueAddPassage(..) => "queue.add", DetectionsClear => "detections.clear",
+            DetectionsUndoClear => "detections.undo_clear", DetectionsDismiss(_) => "detections.dismiss",
+            SuggestionsApply => "suggestions.apply", ParaphrasesFreeze(_) => "suggestions.freeze",
+            ListenToggle => "listen.toggle", ThemeSet(_) => "theme.set",
+            DetectThreshold(_) => "detect.threshold", ReadingStop => "reading.stop", SessionNew => "session.new",
+        }
+    }
+}
+
+/// Everything that can change `Core`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Input {
+    Action { action: Action, source: Source },
+    /// A detection or reading advance, produced under `session` while Live was at `seen`.
+    Detected { passage: Passage, kind: AutoKind, session: SessionRev, seen: Seen },
+    /// The operator confirmed a `NeedsConfirm` question.
+    Confirmed(Action),
+    /// Facts about outputs the reducer needs for preconditions (pushed by the output service).
+    OutputsAvailable(bool),
+    /// A direct reference card (shown even when Auto is off).
+    DirectCard { card: CardIn, session: SessionRev },
+    /// A card first shown on a partial that the final did not confirm.
+    DirectWithdrawn { passage: Passage, session: SessionRev },
+    /// One paraphrase search batch, by relevance.
+    Paraphrases { batch: Vec<CardIn>, session: SessionRev },
+    Transcript { segment: Segment, is_final: bool, session: SessionRev, run: RunId },
+    /// Transcription confirmed live under `run` / ended.
+    RunStarted(RunId),
+    RunEnded(RunId),
+    /// Why Listen cannot start (no input device, no key), or `None` when it can.
+    ListenBlocked(Option<String>),
+    /// Installed theme names, for `theme.set`.
+    ThemesAvailable(Vec<Arc<str>>),
+    ReadingActive(bool),
+}
+
+/// What `apply` decided.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Applied,
+    NoOp(&'static str),
+    Rejected(String),
+    NeedsConfirm(&'static str),
+}
+
+/// Work for the effect runner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// Compose and send a new program frame from this Live state.
+    Render(Arc<ProgramState>),
+    /// Master program opacity in thousandths.
+    Fade(u16),
+    MainTheme(Arc<str>),
+    DetectThreshold(u16),
+    /// Start (true) or stop transcription.
+    Listen(bool),
+    ReadingStop,
+    /// Tell the detector and journal a new session began; drop older context.
+    SessionReset(SessionRev),
+    /// Persist a new final transcript segment (ARCH-25).
+    Journal { segment: Segment, session: SessionRev },
+    /// A message for the operator about an action that was applied with a caveat.
+    Notice(String),
+}
