@@ -1,0 +1,23 @@
+[package]
+name = "bible-build"
+description = "Builds the bundled Bible database (06-data §1.1)."
+version = "1.0.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rhema-core = { workspace = true }
+rhema-bible = { workspace = true }
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+sha2 = "0.10.9"
+unicode-normalization = "0.1.24"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
