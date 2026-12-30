@@ -67,3 +67,21 @@ fn a_partial_that_is_only_a_number_does_not_fire() {
     assert!(refs(&s.at(2_000).partial("15")).is_empty());
     assert_eq!(refs(&s.at(2_500).say("15")), vec!["GEN 3:15"]);
 }
+
+#[test]
+fn a_rejected_bookless_verse_does_not_extend_context() {
+    // DET-42: context resolves continuations for 90 s. A verse that does not exist is not a
+    // confirmed address and must not restart that clock.
+    let mut s = in_first_kings();
+    assert!(refs(&s.at(80_000).say("verse 99")).is_empty());
+    assert!(refs(&s.at(160_000).say("verse 6")).is_empty());
+
+    let mut s = in_first_kings();
+    assert!(refs(&s.at(80_000).say("chapter 99 verse 1")).is_empty());
+    assert!(refs(&s.at(160_000).say("18:6")).is_empty());
+
+    // An explicitly named book still becomes correction context (RC-41).
+    let mut s = Session::kjv();
+    assert!(refs(&s.say("Revelation 20:22")).is_empty());
+    assert_eq!(refs(&s.at(5_000).say("22:20")), vec!["REV 22:20"]);
+}

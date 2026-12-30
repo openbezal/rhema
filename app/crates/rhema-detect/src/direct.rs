@@ -290,6 +290,22 @@ impl Run<'_> {
         });
     }
 
+    /// Record a rejected address as correction context (DET-45/46). A book-less address resolved
+    /// from Established context keeps that context's age: a reference that does not exist is not
+    /// a confirmed address and must not restart the 90 s window (DET-42).
+    fn reject(&mut self, book: u8, chapter: Option<u16>, origin: Origin) {
+        let kept = self
+            .ctx
+            .established
+            .filter(|e| e.book == book && matches!(origin, Origin::Contextual | Origin::Correction))
+            .map(|e| e.at);
+        self.ctx.established = Some(Established {
+            book,
+            chapter,
+            at: kept.unwrap_or(self.now),
+        });
+    }
+
     /// Validate and build a hit. `None` (with context updated per DET-45/46) when it does not exist.
     fn validate(
         &mut self,
@@ -297,13 +313,14 @@ impl Run<'_> {
         chapter: u16,
         verse: u16,
         end: Option<u16>,
+        origin: Origin,
     ) -> Option<Passage> {
         if !self.ex.chapter(book, chapter) {
-            self.establish(book, None);
+            self.reject(book, None, origin);
             return None;
         }
         if !self.ex.verse(book, chapter, verse) {
-            self.establish(book, Some(chapter));
+            self.reject(book, Some(chapter), origin);
             return None;
         }
         let r = PassageRef {
@@ -330,7 +347,7 @@ impl Run<'_> {
         confidence: f32,
         origin: Origin,
     ) -> bool {
-        match self.validate(book, chapter, verse, r.end) {
+        match self.validate(book, chapter, verse, r.end, origin) {
             Some(passage) => {
                 self.hits.push(Hit {
                     passage,
@@ -486,7 +503,7 @@ impl Run<'_> {
         match r.verse {
             None => {
                 if !self.ex.chapter(book, chapter) {
-                    self.establish(book, None);
+                    self.reject(book, None, origin);
                     return;
                 }
                 self.ctx.parked = Some(Parked {
