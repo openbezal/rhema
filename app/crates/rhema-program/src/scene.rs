@@ -116,6 +116,69 @@ impl Pagination {
 
     /// Page the verses of `content` for `theme` at `width × height`. `None` for Cleared.
     pub fn compute(content: &LiveContent, theme: &Theme, width: u32, height: u32, m: &dyn Measurer) -> Option<Pagination> {
+        Self::compute_min(content, theme, width, height, m, 1)
+    }
+
+    /// Page for the main output (`theme` at `width × height`) so that every output in `others`
+    /// (theme, width, height) can show the same pages too (OUT-07).
+    ///
+    /// Pages are split against the main output first. If another output cannot hold one of
+    /// those pages even at its floor size — a lower third beside a full-screen main output is
+    /// the usual case — its region would clip the text: a verse cut off on air with nothing to
+    /// tell the operator. The main output is then paged again with more pages (still its own
+    /// wording, casing and reference) until every output fits.
+    pub fn compute_shared(content: &LiveContent, theme: &Theme, width: u32, height: u32, others: &[(&Theme, u32, u32)], m: &dyn Measurer) -> Option<Pagination> {
+        let pages = Self::compute(content, theme, width, height, m)?;
+        if theme.overflow == OverflowPolicy::Shrink {
+            return Some(pages); // the operator asked for one page, whatever it takes
+        }
+        let fits_all = |p: &Pagination| others.iter().all(|(t, w, h)| p.fits_look(t, *w, *h, m));
+        if fits_all(&pages) {
+            return Some(pages);
+        }
+        // Start from what the tightest output would need on its own.
+        let mut need = pages.pages() + 1;
+        for (t, w, h) in others {
+            if !pages.fits_look(t, *w, *h, m)
+                && let Some(alone) = Self::compute(content, t, *w, *h, m)
+            {
+                need = need.max(alone.pages());
+            }
+        }
+        let mut best = pages;
+        for min_pages in need..need + 4 {
+            let Some(p) = Self::compute_min(content, theme, width, height, m, min_pages) else { break };
+            let done = fits_all(&p) || p.pages() <= best.pages();
+            best = p;
+            if done {
+                break;
+            }
+        }
+        Some(best)
+    }
+
+    /// Whether every page fits the regions of `theme` at `width × height` once shrunk to that
+    /// theme's floor size, i.e. whether that output can show these pages without clipping.
+    /// A lone word wider than its region cannot be helped by paging and does not count.
+    pub fn fits_look(&self, theme: &Theme, width: u32, height: u32, m: &dyn Measurer) -> bool {
+        let geo = Geometry::new(theme, width, height);
+        let (_, ref_h) = layout::fit_reference(m, &self.reference, theme, &geo);
+        let regions = layout::regions(theme, &geo, ref_h, self.secondary.is_some());
+        let fits = |pages: &[PageText], spec: &crate::theme::TextSpec, region: layout::Rect| {
+            let base = Resolved::from_spec(spec, geo.scale, theme.verse_numbers.scale);
+            let floor = (theme.floor_px * geo.scale).min(base.size);
+            pages.iter().all(|page| {
+                page.text.split_ascii_whitespace().nth(1).is_none() || fit::fits(m, &page.text, &page.marks, &base.at(floor), region.w, region.h)
+            })
+        };
+        fits(&self.primary, &theme.primary, regions.primary)
+            && match (&self.secondary, regions.secondary) {
+                (Some(pages), Some(region)) => fits(pages, &theme.secondary_spec(), region),
+                _ => true,
+            }
+    }
+
+    fn compute_min(content: &LiveContent, theme: &Theme, width: u32, height: u32, m: &dyn Measurer, min_pages: usize) -> Option<Pagination> {
         let LiveContent::Scripture { passage, primary, secondary, verses } = content else {
             return None;
         };
@@ -151,7 +214,7 @@ impl Pagination {
         if theme.overflow == OverflowPolicy::Shrink {
             return Some(Pagination { reference, primary: vec![ptext], secondary: stext.map(|s| vec![s]) });
         }
-        let mut pages = fit::paginate(m, &ptext, &pspec.at(min), regions.primary.w, regions.primary.h);
+        let mut pages = fit::paginate_min(m, &ptext, &pspec.at(min), regions.primary.w, regions.primary.h, min_pages);
         let mut secondary_ranges = stext.as_ref().map(|s| fit::split_like(&ptext, &pages, s));
         // The page count normally follows the primary (OUT-10). If that leaves a secondary page
         // that cannot fit its own region even at the floor size (uneven share, or a much longer
@@ -166,7 +229,7 @@ impl Pagination {
             });
             if clipped {
                 let smin = layout::min_size(theme, &geo, sspec.size);
-                let by_secondary = fit::paginate(m, s, &sspec.at(smin), region.w, region.h);
+                let by_secondary = fit::paginate_min(m, s, &sspec.at(smin), region.w, region.h, min_pages);
                 let primary_split = fit::split_like(s, &by_secondary, &ptext);
                 if by_secondary.len() > pages.len() && primary_split.len() == by_secondary.len() {
                     pages = primary_split;
@@ -263,6 +326,51 @@ mod tests {
             secondary: Some(TranslationCode::new("YOR").unwrap()),
             verses,
         }
+    }
+
+    fn single(verses: u16, text: &str) -> LiveContent {
+        let verses: Vec<LiveVerse> = (1..=verses).map(|v| LiveVerse { verse: PassageRef::new(43, 3, v).unwrap(), primary: text.into(), secondary: None }).collect();
+        LiveContent::Scripture {
+            passage: Passage::range(verses[0].verse, verses.last().unwrap().verse.verse).unwrap(),
+            primary: TranslationCode::new("KJV").unwrap(),
+            secondary: None,
+            verses,
+        }
+    }
+
+    /// OUT-07: every output shows the same pages. Pages used to be split for the main output
+    /// only, so a full-screen main output with a lower-third NDI output beside it (the usual
+    /// rig) put eight ordinary verses on one page and the lower third cut off the last lines.
+    #[test]
+    fn shared_pages_fit_every_output_not_just_the_main_one() {
+        let m = MonoMeasurer;
+        const JOHN_3_16: &str = "For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life.";
+        let (main, lower) = (Theme::classic_dark(), Theme::lower_thirds());
+        let content = single(8, JOHN_3_16);
+        let alone = Pagination::compute(&content, &main, 1920, 1080, &m).unwrap();
+        assert!(!alone.fits_look(&lower, 1920, 1080, &m), "precondition: the main output's own pages overflow the lower third");
+
+        let shared = Pagination::compute_shared(&content, &main, 1920, 1080, &[(&lower, 1920, 1080)], &m).unwrap();
+        assert!(shared.pages() > alone.pages());
+        assert_eq!(shared.reference, alone.reference, "still the main output's reference line");
+        let words: usize = shared.primary.iter().map(|pg| pg.text.split_ascii_whitespace().count()).sum();
+        assert_eq!(words, 8 * JOHN_3_16.split_ascii_whitespace().count(), "every word exactly once");
+        let state = ProgramState { live: Live { rev: PresentRev(1), content: content.clone(), by_operator: true }, on_air: true, black: false };
+        for (theme, look) in [(main.clone(), LookSpec::opaque(1920, 1080)), (lower.clone(), LookSpec::keyed(1920, 1080))] {
+            let theme = Arc::new(theme);
+            for page in 0..shared.pages() {
+                let l = layout::layout(&ProgramScene::derive(&state, &theme, &look, Some(&shared), page), &m);
+                assert!(l.primary.unwrap().fits, "{}: page {page} of {} is clipped", theme.id, shared.pages());
+            }
+        }
+        // Nothing changes when every output already has room, or when there is only one output.
+        let short = single(1, JOHN_3_16);
+        assert_eq!(Pagination::compute_shared(&short, &main, 1920, 1080, &[(&lower, 1920, 1080)], &m), Pagination::compute(&short, &main, 1920, 1080, &m));
+        assert_eq!(Pagination::compute_shared(&content, &main, 1920, 1080, &[], &m), Some(alone));
+        // "Fit long verses to one page" on the main theme is the operator's choice and stays.
+        let mut one_page = main.clone();
+        one_page.overflow = OverflowPolicy::Shrink;
+        assert_eq!(Pagination::compute_shared(&content, &one_page, 1920, 1080, &[(&lower, 1920, 1080)], &m).unwrap().pages(), 1);
     }
 
     /// OUT-10: each language fits its own region. The page count used to come from the primary

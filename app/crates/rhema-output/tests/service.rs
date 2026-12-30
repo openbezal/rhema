@@ -319,18 +319,16 @@ fn concurrent_operations_on_one_output_are_serialised() {
         };
         OutputConfig { kind, ..OutputConfig::tap(64, 36, AlphaMode::None) }
     };
-    let end = Instant::now() + Duration::from_millis(1500);
+    // (A bounded number of rounds: these threads are busy, and other tests here measure timing.)
     let workers: Vec<_> = (0..3)
         .map(|t| {
             let (svc, cfg) = (svc.clone(), cfg());
             std::thread::spawn(move || {
                 let mut last = None;
-                let mut n = 0u32;
-                while Instant::now() < end {
+                for n in 1..=40u32 {
                     let generation = svc.configure(OutputId(1), cfg.clone()).unwrap();
                     assert!(last.is_none_or(|l| generation > l), "generations only grow");
                     last = Some(generation);
-                    n += 1;
                     if t == 0 && n.is_multiple_of(7) {
                         svc.stop(OutputId(1));
                     }
@@ -356,14 +354,13 @@ fn an_ndi_name_is_reserved_while_its_output_is_still_starting() {
     // one name (and NDI would rename one of them "Name (2)").
     let opts = ServiceOptions { ndi: rhema_ndi::LoadOptions { explicit: Some("/nonexistent/libndi.dylib".into()), ..Default::default() } };
     let svc = Arc::new(OutputService::start(opts).unwrap());
-    let end = Instant::now() + Duration::from_millis(1200);
     let clashes = Arc::new(AtomicU64::new(0));
     let workers: Vec<_> = [1u32, 2]
         .into_iter()
         .map(|id| {
             let (svc, clashes) = (svc.clone(), clashes.clone());
             std::thread::spawn(move || {
-                while Instant::now() < end {
+                for _ in 0..300 {
                     if svc.configure(OutputId(id), OutputConfig::ndi("Rhema Clash Test", FrameRate::Fps30, 64, 36)).is_ok() {
                         // This output holds the name now; the other must not be registered with it.
                         if svc.status().len() > 1 {
@@ -380,4 +377,35 @@ fn an_ndi_name_is_reserved_while_its_output_is_still_starting() {
     }
     assert_eq!(clashes.load(Relaxed), 0, "two outputs held the same NDI name at once");
     Arc::try_unwrap(svc).ok().expect("workers are done").shutdown();
+}
+
+#[test]
+fn a_lower_third_beside_a_full_screen_main_output_is_never_clipped() {
+    // OUT-07: the page split is shared by every output. It used to be made for the main output
+    // alone: eight ordinary verses were one page on a full-screen projector, and the lower-third
+    // NDI output showing that same page cut off its last lines.
+    let svc = service();
+    svc.configure(OutputId(1), OutputConfig { main: true, theme: theme::CLASSIC_DARK.into(), ..OutputConfig::tap(640, 360, AlphaMode::None) }).unwrap();
+    let text = "For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life.";
+    let first = PassageRef::new(43, 3, 1).unwrap();
+    let verses: Vec<LiveVerse> = (1..=8).map(|v| LiveVerse { verse: PassageRef::new(43, 3, v).unwrap(), primary: text.into(), secondary: None }).collect();
+    let content = LiveContent::Scripture { passage: Passage::range(first, 8).unwrap(), primary: TranslationCode::new("KJV").unwrap(), secondary: None, verses };
+    svc.submit(Arc::new(ProgramState { live: Live { rev: PresentRev(1), content, by_operator: true }, on_air: true, black: false }));
+    assert_eq!(frame_for(&svc, OutputId(1), 1).pages, 1, "alone, the projector shows it on one page");
+    // Add the lower third: the picture on air is re-paged at once, identically on both outputs.
+    svc.configure(OutputId(2), OutputConfig { theme: theme::LOWER_THIRDS.into(), ..OutputConfig::tap(640, 360, AlphaMode::Straight) }).unwrap();
+    let lower = frame_for(&svc, OutputId(2), 1);
+    let main = wait_for(Duration::from_secs(20), || svc.latest_frame(OutputId(1)).filter(|f| f.pages > 1));
+    assert!(lower.pages >= 2, "the lower third cannot hold eight verses on one page");
+    assert_eq!(main.pages, lower.pages, "every output shows the same page split");
+    // Nothing spills out of the lower third's band on any page: above the band the keyed frame
+    // stays transparent, and so does the margin below it.
+    for page in 0..lower.pages {
+        svc.set_page(PresentRev(1), page as usize);
+        let f = if page == 0 { lower.clone() } else { wait_for(Duration::from_secs(10), || svc.latest_frame(OutputId(2)).filter(|f| f.page == page)) };
+        assert_eq!(f.pages, lower.pages);
+        assert_eq!(f.pixel(320, 359), Some([0, 0, 0, 0]), "page {page}");
+        assert_eq!(f.pixel(320, 100), Some([0, 0, 0, 0]), "page {page}");
+    }
+    svc.shutdown();
 }

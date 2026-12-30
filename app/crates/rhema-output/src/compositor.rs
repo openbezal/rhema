@@ -67,7 +67,9 @@ struct LookState {
     last_frame: Option<Arc<Frame>>,
 }
 
-type PageKey = (PresentRev, String, u64, u32, u32);
+/// What a page split depends on: the content, and the theme and size of every bound Look (the
+/// main output's first).
+type PageKey = (PresentRev, Vec<(String, u64, u32, u32)>);
 
 pub(crate) struct Compositor {
     state: Arc<ProgramState>,
@@ -164,17 +166,30 @@ impl Compositor {
         self.themes.get(id).cloned().unwrap_or_else(|| self.safe.clone())
     }
 
-    /// Page breaks against the main output's theme and size (OUT-07), cached per content rev.
+    /// Page breaks against the main output's theme and size, with enough pages that every
+    /// other output can show them too (OUT-07); cached per content rev and set of Looks.
     fn pagination(&mut self) -> Option<Pagination> {
         let main = self.bindings.iter().find(|b| b.main).or(self.bindings.first())?.look.clone();
         let theme = self.theme(&main.theme);
-        let key: PageKey = (self.state.live.rev, theme.id.clone(), theme.rev, main.width, main.height);
+        let mut others: Vec<(Arc<Theme>, u32, u32)> = Vec::new();
+        for b in &self.bindings {
+            let t = self.theme(&b.look.theme);
+            let same_as_main = t.id == theme.id && (b.look.width, b.look.height) == (main.width, main.height);
+            if !same_as_main && !others.iter().any(|(o, w, h)| o.id == t.id && (*w, *h) == (b.look.width, b.look.height)) {
+                others.push((t, b.look.width, b.look.height));
+            }
+        }
+        let look_key = |t: &Theme, w: u32, h: u32| (t.id.clone(), t.rev, w, h);
+        let mut looks = vec![look_key(&theme, main.width, main.height)];
+        looks.extend(others.iter().map(|(t, w, h)| look_key(t, *w, *h)));
+        let key: PageKey = (self.state.live.rev, looks);
         if let Some((k, p)) = &self.pagination
             && *k == key
         {
             return p.clone();
         }
-        let p = Pagination::compute(&self.state.live.content, &theme, main.width, main.height, &RuneMeasurer);
+        let other_looks: Vec<(&Theme, u32, u32)> = others.iter().map(|(t, w, h)| (&**t, *w, *h)).collect();
+        let p = Pagination::compute_shared(&self.state.live.content, &theme, main.width, main.height, &other_looks, &RuneMeasurer);
         self.pagination = Some((key, p.clone()));
         p
     }

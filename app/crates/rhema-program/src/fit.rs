@@ -133,19 +133,27 @@ fn boundary_after(word: &str) -> Boundary {
 /// size). Breaks prefer sentence, then clause, then word boundaries; never mid-word; never a
 /// one-word last page. Returns byte ranges into `text.text`.
 pub fn paginate(m: &dyn Measurer, text: &PageText, style: &Resolved, w: f32, h: f32) -> Vec<Range<usize>> {
+    paginate_min(m, text, style, w, h, 1)
+}
+
+/// Like [`paginate`], but with at least `min_pages` pages (as far as there are words), for
+/// when another output showing the same pages has less room than this one.
+pub fn paginate_min(m: &dyn Measurer, text: &PageText, style: &Resolved, w: f32, h: f32, min_pages: usize) -> Vec<Range<usize>> {
     let ws = words(&text.text);
     let n = ws.len();
     let whole = 0..text.text.len();
     if n == 0 {
         return vec![whole];
     }
+    let min_pages = min_pages.clamp(1, n);
     let span = |i: usize, j: usize| ws[i].start..ws[j - 1].end;
     let page_fits = |i: usize, j: usize| {
         let r = span(i, j);
         let sub = text.slice(r);
         fits(m, &sub.text, &sub.marks, style, w, h)
     };
-    if page_fits(0, n) {
+    let all_fits = page_fits(0, n);
+    if all_fits && min_pages == 1 {
         return vec![whole];
     }
     let chars: Vec<usize> = ws.iter().map(|r| text.text.get(r.clone()).map_or(0, |s| s.chars().count())).collect();
@@ -155,6 +163,10 @@ pub fn paginate(m: &dyn Measurer, text: &PageText, style: &Resolved, w: f32, h: 
     }
     let bounds: Vec<Boundary> = ws.iter().map(|r| boundary_after(text.text.get(r.clone()).unwrap_or_default())).collect();
     let ranges = |pages: &[(usize, usize)]| pages.iter().map(|&(i, j)| span(i, j)).collect::<Vec<_>>();
+    if all_fits {
+        // Everything fits one page; it is split only because `min_pages` asks for more.
+        return ranges(&split_pages(n, &vec![n; n], &prefix, &bounds, min_pages));
+    }
 
     // Fast path: this runs on the compositor thread, where a Clear or Black waits behind it, so
     // the text is shaped once (word by word) and page capacities come from a wrap model instead
@@ -163,7 +175,7 @@ pub fn paginate(m: &dyn Measurer, text: &PageText, style: &Resolved, w: f32, h: 
     if let Some(model) = WrapModel::new(m, text, &ws, style, w, h) {
         for spare in 0..2 {
             let Some(max_end) = model.max_end(spare) else { break };
-            let pages = split_pages(n, &max_end, &prefix, &bounds);
+            let pages = split_pages(n, &max_end, &prefix, &bounds, min_pages);
             // A single word gets its own page even if it overflows: nothing to verify.
             if pages.iter().all(|&(i, j)| j - i == 1 || page_fits(i, j)) {
                 return ranges(&pages);
@@ -186,19 +198,20 @@ pub fn paginate(m: &dyn Measurer, text: &PageText, style: &Resolved, w: f32, h: 
         }
         *slot = lo;
     }
-    ranges(&split_pages(n, &max_end, &prefix, &bounds))
+    ranges(&split_pages(n, &max_end, &prefix, &bounds, min_pages))
 }
 
 /// Pages as `(first word, end word)` given how far a page starting at each word may reach:
-/// the fewest pages, balanced, breaking at the best boundaries.
-fn split_pages(n: usize, max_end: &[usize], prefix: &[usize], bounds: &[Boundary]) -> Vec<(usize, usize)> {
+/// the fewest pages (but at least `min_pages`), balanced, breaking at the best boundaries.
+fn split_pages(n: usize, max_end: &[usize], prefix: &[usize], bounds: &[Boundary], min_pages: usize) -> Vec<(usize, usize)> {
     let mut greedy = 0usize;
     let mut i = 0usize;
     while i < n {
         i = max_end[i];
         greedy += 1;
     }
-    for pages in greedy..=(greedy + 2).min(n) {
+    let fewest = greedy.max(min_pages).min(n);
+    for pages in fewest..=(fewest + 2).min(n) {
         if let Some(breaks) = balanced(n, pages, max_end, prefix, bounds) {
             let mut out = Vec::with_capacity(pages);
             let mut start = 0usize;
