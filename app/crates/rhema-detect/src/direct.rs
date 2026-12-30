@@ -290,6 +290,22 @@ impl Run<'_> {
         });
     }
 
+    /// Record a rejected address as correction context (DET-45/46). A book-less address resolved
+    /// from Established context keeps that context's age: a reference that does not exist is not
+    /// a confirmed address and must not restart the 90 s window (DET-42).
+    fn reject(&mut self, book: u8, chapter: Option<u16>, origin: Origin) {
+        let kept = self
+            .ctx
+            .established
+            .filter(|e| e.book == book && matches!(origin, Origin::Contextual | Origin::Correction))
+            .map(|e| e.at);
+        self.ctx.established = Some(Established {
+            book,
+            chapter,
+            at: kept.unwrap_or(self.now),
+        });
+    }
+
     /// Validate and build a hit. `None` (with context updated per DET-45/46) when it does not exist.
     fn validate(
         &mut self,
@@ -297,13 +313,14 @@ impl Run<'_> {
         chapter: u16,
         verse: u16,
         end: Option<u16>,
+        origin: Origin,
     ) -> Option<Passage> {
         if !self.ex.chapter(book, chapter) {
-            self.establish(book, None);
+            self.reject(book, None, origin);
             return None;
         }
         if !self.ex.verse(book, chapter, verse) {
-            self.establish(book, Some(chapter));
+            self.reject(book, Some(chapter), origin);
             return None;
         }
         let r = PassageRef {
@@ -330,7 +347,7 @@ impl Run<'_> {
         confidence: f32,
         origin: Origin,
     ) -> bool {
-        match self.validate(book, chapter, verse, r.end) {
+        match self.validate(book, chapter, verse, r.end, origin) {
             Some(passage) => {
                 self.hits.push(Hit {
                     passage,
@@ -413,6 +430,11 @@ impl Run<'_> {
             self.touched_park = true;
             self.emit(p.book, p.chapter, n, r, 0.92, Origin::Parked);
         } else if let Some(c) = self.cand_fresh() {
+            // DET-41: a bare name never replaces Established context. "Obadiah was the governor"
+            // then "6." under 1 Kings 18 resolves nothing (#175), like "chapter C" below.
+            if self.est_fresh().is_some_and(|e| e.book != c.book) {
+                return;
+            }
             self.touched_cand = true;
             if canon::book(c.book).is_some_and(|b| b.chapters == 1) {
                 self.emit(c.book, 1, n, r, 0.90, Origin::Parked);
@@ -481,7 +503,7 @@ impl Run<'_> {
         match r.verse {
             None => {
                 if !self.ex.chapter(book, chapter) {
-                    self.establish(book, None);
+                    self.reject(book, None, origin);
                     return;
                 }
                 self.ctx.parked = Some(Parked {

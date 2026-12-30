@@ -148,6 +148,12 @@ fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
     Err(last.unwrap_or_else(|| std::io::Error::other("rename failed")))
 }
 
+/// Flushes `path` to disk. The handle is opened for writing: Windows refuses `FlushFileBuffers`
+/// on a read-only handle with "Access is denied".
+pub(crate) fn fsync_file(path: &Path) -> std::io::Result<()> {
+    std::fs::OpenOptions::new().write(true).open(path)?.sync_all()
+}
+
 /// Builds the DB at `out` atomically. On any failure `out` is untouched and the temp file is gone.
 pub fn write_db(out: &Path, translations: &[ValidTranslation], xrefs: &[XrefRow], manifest: &Manifest) -> Result<(), BuildError> {
     let dir = match out.parent() {
@@ -164,7 +170,7 @@ pub fn write_db(out: &Path, translations: &[ValidTranslation], xrefs: &[XrefRow]
     // Every statement above is finalised (dropped); close explicitly so errors surface and
     // Windows can rename the file (DATA-54).
     conn.close().map_err(|(_, e)| e)?;
-    std::fs::File::open(&tmp)?.sync_all()?;
+    fsync_file(&tmp)?;
     rename_with_retry(&tmp, out)?;
     guard.0 = None;
     #[cfg(unix)]

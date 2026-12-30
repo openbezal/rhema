@@ -174,6 +174,18 @@ fn rejects_damaged_or_unsupported_databases() {
 }
 
 #[test]
+fn a_database_missing_tables_is_damaged_not_a_query_error() {
+    // DATA-16: every validation failure disables Bible features with the reinstall message. A
+    // file that has `rhema_metadata` but lost another table used to surface as a plain SQL error.
+    for table in ["translations", "verses", "chapter_max_verse"] {
+        let e = open_tampered(|c| c.execute_batch(&format!("PRAGMA foreign_keys = OFF; DROP TABLE {table}")).unwrap());
+        assert!(e.is_damaged(), "{table}: {e}");
+    }
+    let e = open_tampered(|c| c.execute("UPDATE translations SET verse_count = 'many' WHERE code = 'KJV'", []).map(|_| ()).unwrap());
+    assert!(e.is_damaged(), "{e}");
+}
+
+#[test]
 fn lookups_keep_identity_and_never_substitute() {
     let dir = tempfile::tempdir().unwrap();
     let db = BibleDb::open(fixture_in(dir.path())).unwrap();

@@ -298,8 +298,8 @@ impl Detector {
         if let (Some(job), Some(search)) = (out.paraphrase, search) {
             for card in paraphrase::run(&job, search, &*self.bible) {
                 events.push(Emitted {
-                    session: self.session,
-                    run: self.run,
+                    session: job.session,
+                    run: job.run,
                     utterance: Some(job.utterance),
                     from_partial: false,
                     event: DetectionEvent::Paraphrase(card),
@@ -387,6 +387,8 @@ impl Detector {
             for p in &prior_partial {
                 if !resolved.hits.iter().any(|h| h.passage == *p) {
                     events.push(DetectionEvent::Withdrawn { passage: *p });
+                    // The card is gone: citing the verse again must show it, not be deduped.
+                    self.recent.retain(|(q, _)| q != p);
                 }
             }
         }
@@ -522,6 +524,8 @@ impl Detector {
             && !resolved.hits.iter().any(|h| h.confidence >= 0.90)
             && !t.text.trim().is_empty())
         .then(|| ParaphraseJob {
+            session: self.session,
+            run: self.run,
             utterance: t.utterance,
             text: t.text.clone(),
             primary: primary.clone(),

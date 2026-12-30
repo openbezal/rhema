@@ -297,6 +297,23 @@ fn fold_numbers(pre: &[Pre]) -> Vec<Tok> {
                 i += 5;
                 continue;
             }
+            // "one oh five" without hyphens, as speech-to-text writes it.
+            if used == 1
+                && (1..=9).contains(&v)
+                && pre_word(pre.get(i + 1)) == Some("oh")
+                && let Some(u) = pre_word(pre.get(i + 2))
+                    .and_then(unit_word)
+                    .filter(|u| (1..=9).contains(u))
+            {
+                out.push(Tok::Num {
+                    v: v * 100 + u,
+                    spoken: true,
+                    ext: false,
+                    single: false,
+                });
+                i += 3;
+                continue;
+            }
             // "N hundred [and] M"
             if used == 1 && (1..=9).contains(&v) && pre_word(pre.get(i + 1)) == Some("hundred") {
                 let (total, used2, ext2) = hundred_tail(pre, i + 2, v * 100);

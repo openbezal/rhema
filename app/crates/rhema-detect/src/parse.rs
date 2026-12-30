@@ -58,7 +58,8 @@ pub enum MentionKind {
     },
     /// An address with no book: "chapter C [verse V]", "verse V", "C:V", "C verse V", "C V".
     Bookless(Addr),
-    /// A lone number opening the utterance ("3", "22. Acts three").
+    /// A lone number opening the utterance ("3", "22. Acts three"). `held` is always true: it
+    /// fires on the final only.
     BareNum { n: u16, held: bool },
 }
 
@@ -159,12 +160,14 @@ fn is_time(toks: &[Tok], c_idx: usize, after: usize) -> bool {
 }
 
 fn concat(a: u16, b: u16) -> Option<u16> {
-    match b {
-        1..=9 => Some(a * 10 + b),
-        10..=99 => Some(a * 100 + b),
-        _ => None,
-    }
-    .filter(|v| *v <= 999)
+    // Widened: "Acts 999 99" must not overflow u16.
+    let (a, b) = (u32::from(a), u32::from(b));
+    let v = match b {
+        1..=9 => a * 10 + b,
+        10..=99 => a * 100 + b,
+        _ => return None,
+    };
+    u16::try_from(v).ok().filter(|v| *v <= 999)
 }
 
 struct Builder<'a> {
@@ -483,10 +486,10 @@ pub fn analyse(toks: &[Tok], ex: &dyn Exists) -> Analysis {
                 {
                     items.push(Item::Mention {
                         pos: 0,
-                        kind: MentionKind::BareNum {
-                            n: v,
-                            held: b.held(0),
-                        },
+                        // Always held on a partial: every utterance that opens with a number
+                        // ("3 things stand out") first arrives as that number alone, and must
+                        // not complete a parked reference before the rest is heard.
+                        kind: MentionKind::BareNum { n: v, held: true },
                     });
                     consumed[0] = true;
                     i += 1;

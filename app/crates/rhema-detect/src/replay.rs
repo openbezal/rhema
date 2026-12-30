@@ -118,8 +118,9 @@ pub struct Max {
 }
 
 /// One `expect.jsonl` line. Exactly one selector (`after`, `by_ms`, `at_end`, `window_ms`) plus
-/// any checks.
+/// any checks. Unknown keys are an error: a misspelt check would otherwise check nothing.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Expect {
     /// "utt:N": events produced while processing utterance N (its partials and final).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -250,11 +251,50 @@ impl Case {
         } else {
             Vec::new()
         };
-        Ok(Self {
+        let case = Self {
             meta,
             events,
             expect,
-        })
+        };
+        case.validate()?;
+        Ok(case)
+    }
+
+    /// Translation codes are valid and every operator event is one the runner acts on.
+    pub fn validate(&self) -> Result<(), ReplayError> {
+        let bad = |msg: String| ReplayError::Invalid(format!("{}: {msg}", self.meta.name));
+        for code in std::iter::once(&self.meta.primary_translation).chain(&self.meta.installed) {
+            if TranslationCode::new(code).is_err() {
+                return Err(bad(format!("invalid translation code {code:?}")));
+            }
+        }
+        for e in &self.events {
+            let Event::Operator {
+                t_ms,
+                action,
+                reference,
+                ..
+            } = e
+            else {
+                continue;
+            };
+            match action.as_str() {
+                "present" => {
+                    if reference.as_deref().and_then(parse_ref).is_none() {
+                        return Err(bad(format!(
+                            "operator present at {t_ms} ms has no valid ref ({reference:?})"
+                        )));
+                    }
+                }
+                "clear" | "new_session" | "auto" | "follow" => {}
+                other => {
+                    return Err(bad(format!(
+                        "unknown operator action {other:?} at {t_ms} ms"
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -694,8 +734,17 @@ fn percentile(sorted: &[u64], p: f64) -> u64 {
     sorted[i.min(sorted.len() - 1)]
 }
 
-/// Run a case and check its expectations.
+/// Run a case and check its expectations. A case that is not valid fails; it never panics and
+/// its bad events are never skipped.
 pub fn run_case(case: &Case) -> Report {
+    if let Err(e) = case.validate() {
+        return Report {
+            name: case.meta.name.clone(),
+            failures: vec![e.to_string()],
+            checks: 0,
+            metrics: Metrics::default(),
+        };
+    }
     let installed: Vec<&str> = if case.meta.installed.is_empty() {
         vec![case.meta.primary_translation.as_str()]
     } else {
@@ -787,6 +836,15 @@ fn check(case: &Case, s: &Session) -> Report {
         }
         for pat in &x.must_not {
             checks += 1;
+            // A pattern that names no book or reference can never match: fail, do not pass.
+            let valid = match pat {
+                Pattern::Ref(r) => parse_ref(r).is_some(),
+                Pattern::Book { book, .. } => canon::book_by_usfm(book).is_some(),
+            };
+            if !valid {
+                fail(format!("bad must_not pattern {pat:?}"));
+                continue;
+            }
             if let Some(bad) = cards.iter().find(|c| pattern_matches(pat, c)) {
                 fail(format!("unexpected direct {}", fmt_ref(bad)));
             }
@@ -875,7 +933,9 @@ fn check(case: &Case, s: &Session) -> Report {
                 fail(format!("Live is {got_s}, wanted {want}"));
             }
         }
-        if let (Some(max), Some([a, b])) = (x.live_changes, x.window_ms) {
+        if let Some(max) = x.live_changes {
+            // With no window, the whole replay.
+            let [a, b] = x.window_ms.unwrap_or([0, u64::MAX]);
             checks += 1;
             let n = s
                 .live_changes
@@ -1086,5 +1146,84 @@ mod tests {
             serde_json::from_str(r#"{ "window_ms": [0, 54000], "live_changes": { "max": 1 } }"#)
                 .unwrap();
         assert_eq!(x.live_changes, Some(Max { max: 1 }));
+    }
+
+    fn case(events: &[&str], expect: &[&str]) -> Case {
+        Case {
+            meta: Meta {
+                format: FORMAT.to_owned(),
+                name: "t".to_owned(),
+                language: en(),
+                primary_translation: "KJV".to_owned(),
+                installed: vec!["KJV".to_owned()],
+                settings: MetaSettings {
+                    auto: true,
+                    ..MetaSettings::default()
+                },
+                source: String::new(),
+                duration_ms: 0,
+            },
+            events: events
+                .iter()
+                .map(|e| serde_json::from_str(e).unwrap())
+                .collect(),
+            expect: expect
+                .iter()
+                .map(|e| serde_json::from_str(e).unwrap())
+                .collect(),
+        }
+    }
+
+    const JOHN: &str = r#"{ "t_ms": 1000, "kind": "final", "utt": 1, "text": "John 3:16" }"#;
+
+    #[test]
+    fn a_guard_that_cannot_match_fails_instead_of_passing() {
+        // A typo in a must_not pattern used to make the guard pass forever.
+        for guard in [r#"{ "book": "OBD" }"#, r#""JHN 3.16""#, r#""JOHN 3:16""#] {
+            let line = format!(r#"{{ "after": "utt:1", "must_not": [{guard}] }}"#);
+            let r = run_case(&case(&[JOHN], &[&line]));
+            assert!(!r.passed(), "{guard} passed");
+        }
+        let r = run_case(&case(&[JOHN], &[r#"{ "must_not": [{ "book": "JHN" }] }"#]));
+        assert!(!r.passed());
+        let r = run_case(&case(&[JOHN], &[r#"{ "must_not": [{ "book": "OBA" }] }"#]));
+        assert!(r.passed(), "{:?}", r.failures);
+    }
+
+    #[test]
+    fn misspelt_expectation_keys_are_rejected() {
+        assert!(
+            serde_json::from_str::<Expect>(r#"{ "after": "utt:1", "must_no": ["JHN 3:16"] }"#)
+                .is_err()
+        );
+        assert!(
+            serde_json::from_str::<Expect>(r#"{ "at_end": true, "live_change": { "max": 0 } }"#)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn live_changes_without_a_window_covers_the_whole_replay() {
+        let r = run_case(&case(&[JOHN], &[r#"{ "live_changes": { "max": 0 } }"#]));
+        assert!(!r.passed(), "Live changed once; max 0 must fail");
+        let r = run_case(&case(&[JOHN], &[r#"{ "live_changes": { "max": 1 } }"#]));
+        assert!(r.passed(), "{:?}", r.failures);
+    }
+
+    #[test]
+    fn invalid_cases_fail_without_panicking() {
+        let mut c = case(&[JOHN], &[]);
+        c.meta.primary_translation = "PorBLivre".to_owned();
+        assert!(!run_case(&c).passed());
+        let c = case(
+            &[r#"{ "t_ms": 1, "kind": "operator", "action": "presnt", "ref": "JHN 3:16" }"#],
+            &[],
+        );
+        assert!(!run_case(&c).passed());
+        let c = case(
+            &[r#"{ "t_ms": 1, "kind": "operator", "action": "present", "ref": "John 3:16" }"#],
+            &[],
+        );
+        assert!(!run_case(&c).passed());
     }
 }

@@ -86,7 +86,12 @@ impl BibleDb {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, BibleError> {
         let path = path.as_ref();
         let conn = connect(path)?;
-        let (catalog, manifest) = validate(&conn)?;
+        // A query that fails while validating (a missing table or column, a page that does not
+        // read) is a damaged file, not a transient query error.
+        let (catalog, manifest) = validate(&conn).map_err(|e| match e {
+            BibleError::Sql(e) => damaged(e.to_string()),
+            other => other,
+        })?;
         Ok(Self { conn, path: path.to_owned(), catalog: Arc::new(catalog), manifest: Arc::new(manifest) })
     }
 
