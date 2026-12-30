@@ -101,9 +101,9 @@ const STOP: &[&str] = &[
     "a", "an", "the", "and", "or", "of", "to", "in", "on", "at", "for", "with", "is", "are", "was",
     "were", "be", "been", "am", "i", "you", "he", "she", "it", "we", "they", "me", "him", "her",
     "us", "them", "my", "your", "his", "its", "our", "their", "this", "that", "these", "those",
-    "so", "as", "by", "from", "up", "out", "about", "into", "over", "then", "than", "there",
-    "here", "just", "do", "does", "did", "have", "has", "had", "um", "uh", "okay", "yeah", "going",
-    "gonna", "very", "really", "now", "today", "morning", "get", "got", "let", "let's",
+    "so", "as", "by", "from", "about", "into", "over", "than", "just", "do", "does", "did", "have",
+    "has", "had", "um", "uh", "okay", "yeah", "going", "gonna", "very", "really", "today",
+    "morning", "get", "got", "let", "let's",
 ];
 
 fn is_stop(w: &str) -> bool {
@@ -493,6 +493,16 @@ mod tests {
         let and = q.iter().find(|q| q.tier == FtsTier::And).unwrap();
         assert!(and.terms.contains(&"all".to_owned()));
         assert!(!and.terms.contains(&"of".to_owned()));
+    }
+
+    #[test]
+    fn scripture_adverbs_are_never_stop_words() {
+        // DET-61 / DATA-23: then, now, up, out, there, here stay in the query.
+        let q = tier_queries("then he went up out of there and now he is here");
+        let and = q.iter().find(|q| q.tier == FtsTier::And).unwrap();
+        for w in ["then", "now", "up", "out", "there", "here"] {
+            assert!(and.terms.contains(&w.to_owned()), "{w} was dropped");
+        }
     }
 
     #[test]
