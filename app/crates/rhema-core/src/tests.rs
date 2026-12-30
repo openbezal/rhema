@@ -134,9 +134,9 @@ fn queue_dedups_and_steps_from_live() {
     assert_eq!(act(&mut c, &b, Action::QueueNext).0, Outcome::NoOp("end of queue"));
 }
 
-fn detect_now(c: &mut Core, b: &Fake, p: Passage) -> Outcome { let seen = c.live.rev; detect(c, b, p, seen) }
+fn detect_now(c: &mut Core, b: &Fake, p: Passage) -> Outcome { let seen = c.seen(); detect(c, b, p, seen) }
 
-fn detect(c: &mut Core, b: &Fake, p: Passage, seen: PresentRev) -> Outcome {
+fn detect(c: &mut Core, b: &Fake, p: Passage, seen: Seen) -> Outcome {
     c.apply(Input::Detected { passage: p, kind: AutoKind::Detection, session: c.session, seen }, b).0
 }
 
@@ -167,12 +167,12 @@ fn automatic_never_overrides_a_later_operator_decision() {
     let (b, mut c) = (Fake::new(), Core::new(kjv()));
     c.auto = true;
     act(&mut c, &b, Action::PresentPassage(j(3, 1)));
-    let seen = c.live.rev;
+    let seen = c.seen();
     act(&mut c, &b, Action::Clear); // operator clears after the detection was produced
     assert_eq!(detect(&mut c, &b, j(3, 16), seen), Outcome::NoOp("operator acted since"));
     assert_eq!(c.live_passage(), None);
     // a fresh detection produced after the clear may present
-    let seen = c.live.rev;
+    let seen = c.seen();
     assert_eq!(detect(&mut c, &b, j(3, 16), seen), Outcome::Applied);
     assert_eq!(c.live_passage(), Some(j(3, 16)));
 }
@@ -181,7 +181,7 @@ fn automatic_never_overrides_a_later_operator_decision() {
 fn stale_session_and_unverified_detections_are_dropped() {
     let (b, mut c) = (Fake::new(), Core::new(kjv()));
     c.auto = true;
-    let seen = c.live.rev;
+    let seen = c.seen();
     let r = c.apply(Input::Detected { passage: j(3, 16), kind: AutoKind::Detection, session: SessionRev(9), seen }, &b).0;
     assert_eq!(r, Outcome::NoOp("stale session"));
     assert_eq!(detect_now(&mut c, &b, j(4, 60)), Outcome::NoOp("no verified text"));
@@ -370,4 +370,140 @@ fn paraphrase_cards_keep_their_place_when_new_batches_arrive() {
     let after: Vec<_> = c.feeds.paraphrases.iter().map(|p| (p.id, p.passage)).collect();
     assert_eq!(after[0].1, j(4, 1));
     assert_eq!(&after[1..], &before[..]);
+}
+
+// ---- review findings ----
+
+const VOICE: Source = Source::Automatic(AutoKind::Voice);
+fn auto_act(c: &mut Core, b: &Fake, a: Action) -> Outcome { c.apply(Input::Action { action: a, source: VOICE }, b).0 }
+
+#[test]
+fn automatic_actions_need_auto_or_follow_and_never_touch_operator_controls() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    act(&mut c, &b, Action::PresentPassage(j(3, 16)));
+    for a in [Action::VerseNext, Action::PresentPassage(j(4, 1)), Action::PreviewSet(j(4, 1))] {
+        assert_eq!(auto_act(&mut c, &b, a), Outcome::NoOp("automatic input is off for this"));
+    }
+    for a in [Action::Clear, Action::Black, Action::LiveToggle, Action::AutoSet(true), Action::QueueClear, Action::SessionNew] {
+        assert_eq!(auto_act(&mut c, &b, a), Outcome::NoOp("automatic input is off for this"));
+    }
+    assert_eq!(c.live_passage(), Some(j(3, 16)));
+    act(&mut c, &b, Action::AutoSet(true));
+    assert_eq!(auto_act(&mut c, &b, Action::VerseNext), Outcome::Applied);
+    assert_eq!(c.live_passage(), Some(j(3, 17)));
+}
+
+#[test]
+fn follow_does_not_move_a_preview_the_operator_chose_later() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    act(&mut c, &b, Action::FollowSet(true));
+    let seen = c.seen();
+    act(&mut c, &b, Action::PreviewSet(j(4, 7)));
+    detect(&mut c, &b, j(3, 16), seen);
+    assert_eq!(c.preview, Some(j(4, 7)));
+    detect_now(&mut c, &b, j(3, 16));
+    assert_eq!(c.preview, Some(j(3, 16)));
+}
+
+#[test]
+fn rearming_auto_waits_for_a_new_candidate() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    act(&mut c, &b, Action::AutoSet(true));
+    let seen = c.seen();
+    act(&mut c, &b, Action::AutoSet(false));
+    act(&mut c, &b, Action::AutoSet(true));
+    assert_eq!(detect(&mut c, &b, j(3, 16), seen), Outcome::NoOp("Auto changed since"));
+    assert_eq!(c.live_passage(), None);
+}
+
+#[test]
+fn removing_the_active_row_keeps_the_place_in_the_queue() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    for v in [1, 2, 3] { act(&mut c, &b, Action::QueueAddPassage(j(3, v), QueueOrigin::Manual)); }
+    act(&mut c, &b, Action::QueueNext);
+    act(&mut c, &b, Action::QueueNext);
+    let active = c.queue_active.unwrap();
+    act(&mut c, &b, Action::QueueRemove(active));
+    act(&mut c, &b, Action::QueueNext);
+    assert_eq!(c.live_passage(), Some(j(3, 3)), "3:2 removed, next is 3:3 not 3:1");
+    // Removing the first active row: next is the new first row.
+    let mut c = Core::new(kjv());
+    for v in [1, 2] { act(&mut c, &b, Action::QueueAddPassage(j(3, v), QueueOrigin::Manual)); }
+    act(&mut c, &b, Action::QueueNext);
+    let first = c.queue_active.unwrap();
+    act(&mut c, &b, Action::QueueRemove(first));
+    act(&mut c, &b, Action::QueueNext);
+    assert_eq!(c.live_passage(), Some(j(3, 2)));
+}
+
+#[test]
+fn going_off_air_before_any_present_still_seeds_from_preview() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    c.apply(Input::OutputsAvailable(true), &b);
+    act(&mut c, &b, Action::LiveSet(true));
+    act(&mut c, &b, Action::LiveSet(false));
+    act(&mut c, &b, Action::PreviewSet(j(3, 16)));
+    act(&mut c, &b, Action::LiveSet(true));
+    assert_eq!(c.live_passage(), Some(j(3, 16)));
+}
+
+#[test]
+fn hiding_the_screen_blocks_a_stale_detection() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    c.apply(Input::OutputsAvailable(true), &b);
+    act(&mut c, &b, Action::AutoSet(true));
+    detect_now(&mut c, &b, j(3, 1));
+    act(&mut c, &b, Action::LiveSet(true));
+    let seen = c.seen();
+    act(&mut c, &b, Action::LiveSet(false));
+    assert_eq!(detect(&mut c, &b, j(3, 16), seen), Outcome::NoOp("operator acted since"));
+}
+
+#[test]
+fn confirming_go_live_never_turns_the_screen_off() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    assert!(matches!(act(&mut c, &b, Action::LiveToggle).0, Outcome::NeedsConfirm(_)));
+    c.apply(Input::OutputsAvailable(true), &b);
+    act(&mut c, &b, Action::LiveSet(true));
+    c.apply(Input::Confirmed(Action::LiveToggle), &b);
+    assert!(c.on_air);
+}
+
+#[test]
+fn translation_change_without_the_verse_keeps_text_bumps_rev_and_tells_the_operator() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    act(&mut c, &b, Action::PresentPassage(j(3, 17)));
+    let rev = c.live.rev;
+    let (_, fx) = act(&mut c, &b, Action::TranslationSet(TranslationCode::new("YOR").unwrap()));
+    assert!(fx.iter().any(|e| matches!(e, Effect::Notice(_))));
+    assert!(c.live.rev > rev);
+    match &c.live.content { LiveContent::Scripture { primary, .. } => assert_eq!(primary.as_str(), "KJV"), _ => panic!() }
+}
+
+#[test]
+fn ranges_skip_omitted_verses_and_stepping_follows_the_primary() {
+    let (b, mut c) = (Fake::new(), Core::new(TranslationCode::new("YOR").unwrap()));
+    // YOR lacks 3:17.
+    let range = Passage::range(PassageRef::new(43, 3, 16).unwrap(), 18).unwrap();
+    assert_eq!(act(&mut c, &b, Action::PresentPassage(range)).0, Outcome::Applied);
+    match &c.live.content { LiveContent::Scripture { verses, .. } => assert_eq!(verses.len(), 2), _ => panic!() }
+    act(&mut c, &b, Action::PresentPassage(j(3, 16)));
+    act(&mut c, &b, Action::VerseNext);
+    assert_eq!(c.live_passage(), Some(j(3, 18)));
+    act(&mut c, &b, Action::VersePrev);
+    assert_eq!(c.live_passage(), Some(j(3, 16)));
+    // Ends must exist; malformed passages never resolve or panic.
+    let bad_end = Passage::range(PassageRef::new(43, 3, 16).unwrap(), 17).unwrap();
+    assert!(matches!(act(&mut c, &b, Action::PresentPassage(bad_end)).0, Outcome::Rejected(_)));
+    let upside_down = Passage { book: 43, chapter: 3, start: 9, end: 2 };
+    assert!(matches!(act(&mut c, &b, Action::PresentPassage(upside_down)).0, Outcome::Rejected(_)));
+    let zero = Passage { book: 43, chapter: 0, start: 1, end: 1 };
+    assert!(matches!(act(&mut c, &b, Action::PresentPassage(zero)).0, Outcome::Rejected(_)));
+}
+
+#[test]
+fn operator_present_also_stages_preview() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    c.apply(Input::Action { action: Action::PresentPassage(j(3, 16)), source: Source::Operator(OperatorVia::Remote) }, &b);
+    assert_eq!(c.preview, Some(j(3, 16)));
 }

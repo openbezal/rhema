@@ -1070,7 +1070,7 @@ fn rc_140() {
     );
     assert!(matches!(p[0].1, Reason::ExactVerse | Reason::Phrase { .. }));
     assert!(
-        ev.iter().all(|e| e.core_input(s.core.live.rev).is_none()),
+        ev.iter().all(|e| e.core_input(s.core.seen()).is_none()),
         "never auto"
     );
     assert!(s.core.live_passage().is_none());

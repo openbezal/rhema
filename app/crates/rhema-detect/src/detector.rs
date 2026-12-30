@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use rhema_core::{
-    AutoKind, Input as CoreInput, Passage, PassageRef, PresentRev, SessionRev, TranslationCode,
+    AutoKind, Input as CoreInput, Passage, PassageRef, Seen, SessionRev, TranslationCode,
     VerseLookup,
 };
 
@@ -98,7 +98,7 @@ pub enum Input {
 pub struct DirectCard {
     pub passage: Passage,
     pub translation: TranslationCode,
-    /// One entry per verse of `passage`, never empty (DET-52).
+    /// Text of each verse of `passage` in order, never empty; verses the translation omits inside a range are skipped (DET-52).
     pub text: Vec<Arc<str>>,
     pub confidence: f32,
     pub origin: Origin,
@@ -140,7 +140,7 @@ pub struct Emitted {
 impl Emitted {
     /// The `rhema-core` input for an auto-actable event (the batch's Auto target or a reading
     /// advance), produced while Live was at `seen`. Paraphrases never auto-act (DET-66).
-    pub fn core_input(&self, seen: PresentRev) -> Option<CoreInput> {
+    pub fn core_input(&self, seen: Seen) -> Option<CoreInput> {
         let (passage, kind) = match &self.event {
             DetectionEvent::Direct(c) if c.auto_target => (c.passage, AutoKind::Detection),
             DetectionEvent::Reading(ReadingEvent::Advance { passage, .. }) => {
@@ -317,14 +317,11 @@ impl Detector {
 
     fn card(&self, h: &direct::Hit) -> Option<DirectCard> {
         let primary = &self.settings.primary;
-        let text = h
-            .passage
-            .verses()
-            .map(|v| self.bible.text(primary, v))
-            .collect::<Option<Vec<_>>>()?;
-        if text.iter().any(|t| t.is_empty()) {
-            return None;
-        }
+        // Same rule as Core: first and last verse must exist; omitted verses inside a range are skipped.
+        let text: Vec<_> = rhema_core::verified_texts(&*self.bible, primary, &h.passage)?
+            .into_iter()
+            .map(|(_, t)| t)
+            .collect();
         Some(DirectCard {
             passage: h.passage,
             translation: primary.clone(),

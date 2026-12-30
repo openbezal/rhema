@@ -29,6 +29,18 @@ pub struct PresentRev(pub u64);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SessionRev(pub u64);
 
+/// What an automatic input had seen when it was produced: the app stamps it when it hands a
+/// transcript to the detector, the detector echoes it back, and `apply` refuses to let the
+/// input override anything the operator changed since (ARCH §4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Seen {
+    pub live: PresentRev,
+    /// Bumped by every operator change to Preview.
+    pub preview: u64,
+    /// Bumped by every Auto on/off change, so re-arming waits for a new candidate.
+    pub auto: u64,
+}
+
 /// Who asked. Automatic input is gated by Auto/Follow; operator input is not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -192,7 +204,7 @@ impl Action {
 pub enum Input {
     Action { action: Action, source: Source },
     /// A detection or reading advance, produced under `session` while Live was at `seen`.
-    Detected { passage: Passage, kind: AutoKind, session: SessionRev, seen: PresentRev },
+    Detected { passage: Passage, kind: AutoKind, session: SessionRev, seen: Seen },
     /// The operator confirmed a `NeedsConfirm` question.
     Confirmed(Action),
     /// Facts about outputs the reducer needs for preconditions (pushed by the output service).
@@ -239,6 +251,8 @@ pub enum Effect {
     SessionReset(SessionRev),
     /// Persist a new final transcript segment (ARCH-25).
     Journal { segment: Segment, session: SessionRev },
+    /// A message for the operator about an action that was applied with a caveat.
+    Notice(String),
 }
 
 /// The program snapshot handed to the compositor.
@@ -260,6 +274,8 @@ pub struct Core {
     pub clear_mode: ClearMode,
     pub queue: Vec<QueueItem>,
     pub queue_active: Option<u64>,
+    /// The active row was the first and got removed: the next step starts at row 0 regardless of Live.
+    queue_start: bool,
     pub auto: bool,
     /// Starts off every launch (ARCH §4).
     pub follow: bool,
@@ -280,6 +296,11 @@ pub struct Core {
     pub reading: bool,
     /// Time of the last `apply_at`.
     pub now: Millis,
+    /// See [`Seen`].
+    pub preview_rev: u64,
+    pub auto_epoch: u64,
+    /// Live holds an explicit operator Clear (not the empty start state).
+    pub explicit_clear: bool,
     next_id: u64,
     effects: Vec<Effect>,
 }
@@ -299,6 +320,7 @@ impl Core {
             clear_mode: ClearMode::default(),
             queue: Vec::new(),
             queue_active: None,
+            queue_start: false,
             auto: false,
             follow: false,
             session: SessionRev(0),
@@ -313,6 +335,9 @@ impl Core {
             listen_blocked: None,
             reading: false,
             now: Millis(0),
+            preview_rev: 0,
+            auto_epoch: 0,
+            explicit_clear: false,
             next_id: 1,
             effects: Vec::new(),
         }
@@ -324,6 +349,11 @@ impl Core {
             LiveContent::Scripture { passage, .. } => Some(*passage),
             LiveContent::Cleared(_) => None,
         }
+    }
+
+    /// Stamp for automatic work started now.
+    pub fn seen(&self) -> Seen {
+        Seen { live: self.live.rev, preview: self.preview_rev, auto: self.auto_epoch }
     }
 
     pub fn program(&self) -> Arc<ProgramState> {
@@ -342,7 +372,15 @@ impl Core {
         let before = (self.live.clone(), self.on_air, self.black);
         let outcome = match input {
             Input::Action { action, source } => self.action(action, source, bible, false),
-            Input::Confirmed(action) => self.action(action, Source::Operator(OperatorVia::Ui), bible, true),
+            Input::Confirmed(action) => {
+                // The question was "go live?": confirming never turns on-air off.
+                let action = if action == Action::LiveToggle { Action::LiveSet(true) } else { action };
+                if action == Action::LiveSet(true) && self.on_air {
+                    Outcome::NoOp("already set")
+                } else {
+                    self.action(action, Source::Operator(OperatorVia::Ui), bible, true)
+                }
+            }
             Input::Detected { passage, kind, session, seen } => self.detected(passage, kind, session, seen, bible),
             Input::OutputsAvailable(v) => {
                 self.outputs_available = v;
@@ -431,6 +469,18 @@ impl Core {
     fn action(&mut self, action: Action, source: Source, bible: &dyn VerseLookup, confirmed: bool) -> Outcome {
         use Action::*;
         let op = source.is_operator();
+        if !op {
+            // CTL-05: automatic sources may only present (with Auto on) or browse (with Follow on).
+            let presents = matches!(action, PresentPassage(_) | VerseNext | VersePrev | ChapterNext | ChapterPrev);
+            let browses = matches!(action, PreviewSet(_) | PreviewNext | PreviewPrev);
+            let allowed = (presents && self.auto) || (browses && self.follow) || matches!(action, TranslationSet(_));
+            if !allowed {
+                return Outcome::NoOp("automatic input is off for this");
+            }
+            if presents && self.live.by_operator && self.explicit_clear {
+                return Outcome::NoOp("operator cleared the screen");
+            }
+        }
         match action {
             LiveToggle => self.set_on_air(!self.on_air, bible, confirmed),
             LiveSet(v) if v == self.on_air => Outcome::NoOp("already set"),
@@ -444,19 +494,29 @@ impl Core {
                     return Outcome::NoOp("already cleared");
                 }
                 self.commit(LiveContent::Cleared(self.clear_mode), op);
+                self.explicit_clear = true;
                 Outcome::Applied
             }
             ClearModeSet(m) => {
                 self.clear_mode = m;
                 Outcome::Applied
             }
-            PreviewSet(p) => self.set_preview(p, bible),
+            PreviewSet(p) => {
+                let out = self.set_preview(p, bible);
+                if op && out == Outcome::Applied {
+                    self.preview_rev += 1;
+                }
+                out
+            }
             PreviewNext | PreviewPrev => {
                 let Some(p) = self.preview else { return Outcome::NoOp("nothing in Preview") };
                 let step = if action == PreviewNext { self.step_after(p.last(), bible) } else { self.step_before(p.first(), bible) };
                 match step {
                     Some(r) => {
                         self.preview = Some(Passage::verse(r));
+                        if op {
+                            self.preview_rev += 1;
+                        }
                         Outcome::Applied
                     }
                     None => Outcome::NoOp(if action == PreviewNext { "End of book" } else { "Start of book" }),
@@ -493,7 +553,11 @@ impl Core {
                 let Some(i) = self.queue.iter().position(|q| q.id == id) else { return Outcome::NoOp("no such row") };
                 self.queue.remove(i);
                 if self.queue_active == Some(id) {
-                    self.queue_active = None;
+                    // Stay in place: the next step goes to the row after the removed one.
+                    self.queue_active = i.checked_sub(1).and_then(|j| self.queue.get(j)).map(|q| q.id);
+                    if self.queue_active.is_none() {
+                        self.queue_start = true;
+                    }
                 }
                 Outcome::Applied
             }
@@ -501,14 +565,19 @@ impl Core {
             QueueClear => {
                 self.queue.clear();
                 self.queue_active = None;
+                self.queue_start = false;
                 Outcome::Applied
             }
             AutoSet(v) => {
-                self.auto = v;
+                if self.auto != v {
+                    self.auto = v;
+                    self.auto_epoch += 1;
+                }
                 Outcome::Applied
             }
             AutoToggle => {
                 self.auto = !self.auto;
+                self.auto_epoch += 1;
                 Outcome::Applied
             }
             FollowSet(v) => {
@@ -527,13 +596,7 @@ impl Core {
                     self.secondary = None;
                 }
                 self.primary = code;
-                // Re-resolve Live in the new translation without moving Preview.
-                if let Some(p) = self.live_passage() {
-                    let by_op = self.live.by_operator;
-                    if let Some(content) = self.resolve(p, bible) {
-                        self.commit(content, by_op);
-                    }
-                }
+                self.rerender_live(bible);
                 Outcome::Applied
             }
             SecondarySet(code) => {
@@ -546,12 +609,7 @@ impl Core {
                     }
                 }
                 self.secondary = code;
-                if let Some(p) = self.live_passage() {
-                    let by_op = self.live.by_operator;
-                    if let Some(content) = self.resolve(p, bible) {
-                        self.commit(content, by_op);
-                    }
-                }
+                self.rerender_live(bible);
                 Outcome::Applied
             }
             OutputFade(v) => {
@@ -662,7 +720,7 @@ impl Core {
     }
 
     /// Follow × Auto (ARCH §4) plus operator-intent precedence.
-    fn detected(&mut self, passage: Passage, _kind: AutoKind, session: SessionRev, seen: PresentRev, bible: &dyn VerseLookup) -> Outcome {
+    fn detected(&mut self, passage: Passage, _kind: AutoKind, session: SessionRev, seen: Seen, bible: &dyn VerseLookup) -> Outcome {
         if session != self.session {
             return Outcome::NoOp("stale session");
         }
@@ -670,13 +728,18 @@ impl Core {
             return Outcome::NoOp("no verified text");
         }
         let mut did = false;
-        if self.follow {
+        // Never move a Preview the operator chose after this detection was produced.
+        if self.follow && self.preview_rev <= seen.preview {
             self.preview = Some(passage);
             did = true;
         }
         if self.auto {
+            // Auto re-armed after this was produced: wait for a new candidate.
+            if seen.auto != self.auto_epoch {
+                return if did { Outcome::Applied } else { Outcome::NoOp("Auto changed since") };
+            }
             // Never override an operator decision made after this detection was produced.
-            if self.live.by_operator && self.live.rev > seen {
+            if self.live.by_operator && self.live.rev > seen.live {
                 return if did { Outcome::Applied } else { Outcome::NoOp("operator acted since") };
             }
             if self.live_passage() != Some(passage) {
@@ -687,6 +750,25 @@ impl Core {
         if did { Outcome::Applied } else { Outcome::NoOp("Follow and Auto are off") }
     }
 
+    /// Re-resolve Live after a translation change (bumps the rev either way). If the Live verse
+    /// is missing in the new primary, the screen keeps the old text and the operator is told.
+    fn rerender_live(&mut self, bible: &dyn VerseLookup) {
+        let by_op = self.live.by_operator;
+        match self.live_passage() {
+            Some(p) => match self.resolve(p, bible) {
+                Some(content) => self.commit(content, by_op),
+                None => {
+                    self.live.rev = PresentRev(self.live.rev.0 + 1);
+                    self.effects.push(Effect::Notice(format!(
+                        "{p} is not in {}: the screen keeps the previous translation",
+                        self.primary
+                    )));
+                }
+            },
+            None => self.live.rev = PresentRev(self.live.rev.0 + 1),
+        }
+    }
+
     fn set_on_air(&mut self, on: bool, bible: &dyn VerseLookup, confirmed: bool) -> Outcome {
         if on && !self.outputs_available && !confirmed {
             return Outcome::NeedsConfirm(CONFIRM_GO_LIVE);
@@ -694,14 +776,15 @@ impl Core {
         self.on_air = on;
         if on {
             // Going on with no explicit Clear and no Live content seeds Live from Preview.
-            let explicit_clear = matches!(self.live.content, LiveContent::Cleared(_)) && self.live.rev > PresentRev(0);
-            if self.live_passage().is_none() && !explicit_clear
+            if self.live_passage().is_none() && !self.explicit_clear
                 && let Some(p) = self.preview
                     && let Some(c) = self.resolve(p, bible) {
                         self.commit(c, true);
                     }
         } else {
+            // Hiding the screen is an operator decision a stale detection must not undo.
             self.live.rev = PresentRev(self.live.rev.0 + 1);
+            self.live.by_operator = true;
         }
         Outcome::Applied
     }
@@ -718,6 +801,12 @@ impl Core {
         match self.resolve(p, bible) {
             Some(content) => {
                 self.commit(content, by_operator);
+                self.explicit_clear = false;
+                if by_operator {
+                    // UI-13: what the operator puts on screen is also staged in Preview.
+                    self.preview = Some(p);
+                    self.preview_rev += 1;
+                }
                 Outcome::Applied
             }
             None => Outcome::Rejected(format!("{p} is not in {}", self.primary)),
@@ -731,37 +820,40 @@ impl Core {
     /// Verified text for every verse in the primary; secondary is optional per verse and never
     /// blocks a valid primary (DATA-17).
     fn resolve(&self, p: Passage, bible: &dyn VerseLookup) -> Option<LiveContent> {
-        let verses = p
-            .verses()
-            .map(|v| {
-                let primary = bible.text(&self.primary, v)?;
-                let secondary = self.secondary.as_ref().and_then(|c| bible.text(c, v));
-                Some(LiveVerse { verse: v, primary, secondary })
+        let texts = verified_texts(bible, &self.primary, &p)?;
+        let verses = texts
+            .into_iter()
+            .map(|(v, primary)| {
+                let secondary = self.secondary.as_ref().and_then(|c| bible.text(c, v)).filter(|t| !t.is_empty());
+                LiveVerse { verse: v, primary, secondary }
             })
-            .collect::<Option<Vec<_>>>()?;
+            .collect();
         Some(LiveContent::Scripture { passage: p, primary: self.primary.clone(), secondary: self.secondary.clone(), verses })
     }
 
     /// The verse after `r`, crossing chapters, stopping at the end of the book.
+    /// Skips verses the primary omits; a chapter ends at its last verse in the primary.
     fn step_after(&self, r: PassageRef, bible: &dyn VerseLookup) -> Option<PassageRef> {
-        let max = bible.max_verse(r.book, r.chapter)?;
-        if r.verse < max {
-            return PassageRef::new(r.book, r.chapter, r.verse + 1);
+        let has = |v: PassageRef| bible.text(&self.primary, v).is_some_and(|t| !t.is_empty());
+        let max = bible.max_verse(r.book, r.chapter).unwrap_or(0);
+        if let Some(v) = (r.verse.saturating_add(1)..=max).filter_map(|v| PassageRef::new(r.book, r.chapter, v)).find(|&v| has(v)) {
+            return Some(v);
         }
         let chapters = canon::book(r.book)?.chapters;
-        (r.chapter < chapters).then(|| PassageRef::new(r.book, r.chapter + 1, 1)).flatten()
+        let ch = r.chapter.checked_add(1).filter(|&c| c <= chapters)?;
+        let max = bible.max_verse(r.book, ch)?;
+        (1..=max).filter_map(|v| PassageRef::new(r.book, ch, v)).find(|&v| has(v))
     }
 
     /// The verse before `r`, crossing chapters, stopping at the start of the book.
     fn step_before(&self, r: PassageRef, bible: &dyn VerseLookup) -> Option<PassageRef> {
-        if r.verse > 1 {
-            return PassageRef::new(r.book, r.chapter, r.verse - 1);
+        let has = |v: PassageRef| bible.text(&self.primary, v).is_some_and(|t| !t.is_empty());
+        if let Some(v) = (1..r.verse).rev().filter_map(|v| PassageRef::new(r.book, r.chapter, v)).find(|&v| has(v)) {
+            return Some(v);
         }
-        if r.chapter == 1 {
-            return None;
-        }
-        let max = bible.max_verse(r.book, r.chapter - 1)?;
-        PassageRef::new(r.book, r.chapter - 1, max)
+        let ch = r.chapter.checked_sub(1).filter(|&c| c >= 1)?;
+        let max = bible.max_verse(r.book, ch)?;
+        (1..=max).rev().filter_map(|v| PassageRef::new(r.book, ch, v)).find(|&v| has(v))
     }
 
     fn queue_add(&mut self, p: Passage, origin: QueueOrigin) -> Outcome {
@@ -780,19 +872,37 @@ impl Core {
             return Outcome::NoOp("queue is empty");
         }
         let live = self.live_passage();
-        let current = self
-            .queue_active
-            .and_then(|id| self.queue.iter().position(|q| q.id == id))
-            .or_else(|| live.and_then(|l| self.queue.iter().position(|q| q.passage.same_as(&l))));
+        let current = if std::mem::take(&mut self.queue_start) {
+            None
+        } else {
+            self.queue_active
+                .and_then(|id| self.queue.iter().position(|q| q.id == id))
+                .or_else(|| live.and_then(|l| self.queue.iter().position(|q| q.passage.same_as(&l))))
+        };
         let next = match (current, forward) {
             (None, true) => Some(0),
             (None, false) => None,
             (Some(i), true) => (i + 1 < self.queue.len()).then_some(i + 1),
             (Some(i), false) => i.checked_sub(1),
         };
-        let Some(i) = next else { return Outcome::NoOp(if forward { "end of queue" } else { "start of queue" }) };
-        let item = self.queue[i].clone();
+        let Some(item) = next.and_then(|i| self.queue.get(i)).cloned() else {
+            return Outcome::NoOp(if forward { "end of queue" } else { "start of queue" });
+        };
         self.queue_active = Some(item.id);
         self.present(item.passage, op, bible)
     }
+}
+
+/// Verified primary text for a passage (DATA-17). A single verse must exist. A range must have
+/// its first and last verse; verses the translation omits inside it (empty placeholders such as
+/// ESV Matthew 17:21) are skipped. A malformed passage resolves to nothing.
+pub fn verified_texts(bible: &dyn VerseLookup, code: &TranslationCode, p: &Passage) -> Option<Vec<(PassageRef, Arc<str>)>> {
+    if p.start == 0 || p.end < p.start || PassageRef::new(p.book, p.chapter, p.end).is_none() {
+        return None;
+    }
+    let text = |v: PassageRef| bible.text(code, v).filter(|t| !t.is_empty());
+    text(p.first())?;
+    text(p.last())?;
+    let out: Vec<_> = p.verses().filter_map(|v| text(v).map(|t| (v, t))).collect();
+    (!out.is_empty()).then_some(out)
 }

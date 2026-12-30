@@ -95,11 +95,12 @@ impl Passage {
     pub fn last(&self) -> PassageRef {
         PassageRef { book: self.book, chapter: self.chapter, verse: self.end }
     }
+    /// Verse count; 0 for a malformed passage (`end < start`), which never resolves.
     pub fn len(&self) -> u16 {
-        self.end - self.start + 1
+        if self.end < self.start { 0 } else { self.end - self.start + 1 }
     }
     pub fn is_empty(&self) -> bool {
-        false
+        self.len() == 0
     }
     pub fn verses(&self) -> impl Iterator<Item = PassageRef> + '_ {
         (self.start..=self.end).map(|v| PassageRef { book: self.book, chapter: self.chapter, verse: v })

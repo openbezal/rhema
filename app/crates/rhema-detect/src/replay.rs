@@ -448,7 +448,7 @@ impl Session {
         }
         let now = self.clock.now_ms();
         for e in &events {
-            if let Some(input) = e.core_input(self.core.live.rev) {
+            if let Some(input) = e.core_input(self.core.seen()) {
                 self.apply_core(input);
             }
             self.log.push(Logged {

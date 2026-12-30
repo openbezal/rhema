@@ -174,7 +174,7 @@ fn det_66_paraphrases_never_auto_act() {
         ev.iter()
             .any(|e| matches!(e.event, DetectionEvent::Paraphrase(_)))
     );
-    assert!(ev.iter().all(|e| e.core_input(s.core.live.rev).is_none()));
+    assert!(ev.iter().all(|e| e.core_input(s.core.seen()).is_none()));
     assert!(s.core.preview.is_none() && s.core.live_passage().is_none());
 }
 
