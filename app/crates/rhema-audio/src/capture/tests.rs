@@ -18,6 +18,8 @@ enum Behaviour {
     Mute,
     /// Open fails: busy.
     Busy,
+    /// Opens, then the OS error callback fires at once.
+    ErrorAfterOpen,
 }
 
 #[derive(Default)]
@@ -112,7 +114,7 @@ impl Fake {
                                 .collect(),
                         ),
                         Behaviour::Zeros => sink.send(vec![0.0; 480]),
-                        Behaviour::Mute | Behaviour::Busy => {}
+                        Behaviour::Mute | Behaviour::Busy | Behaviour::ErrorAfterOpen => {}
                     }
                 }
                 phase += 480;
@@ -148,6 +150,9 @@ impl Backend for Fake {
             return Err(OpenError::Busy);
         }
         s.opens.push(key.stable_id.clone());
+        if b == Behaviour::ErrorAfterOpen {
+            sink.error("stream invalidated".into());
+        }
         s.sinks.insert(key.stable_id.clone(), (sink, b));
         Ok(OpenedStream {
             format: StreamFormat {
@@ -521,4 +526,48 @@ fn test_mic_auto_stops_unless_adopted() {
     });
     assert_eq!(stopped, None);
     assert!(handle.is_running());
+}
+
+/// STT-05: a selected device that still opens but delivers nothing is replaced after the retry
+/// window when a working fallback exists.
+#[test]
+fn silent_device_that_still_opens_falls_back() {
+    let fake = Fake::with(&[
+        ("a", "Shure MV7", false, Behaviour::Mute),
+        ("b", "MacBook Pro Microphone", true, Behaviour::Deliver),
+    ]);
+    let _feed = Feeder::new(&fake);
+    let capturer = Capturer::new(fake);
+    let handle = capturer
+        .start(cfg(Some(info("a", "Shure MV7", false).key)))
+        .unwrap();
+    let switched = wait_for(&handle.events(), Duration::from_secs(2), |e| {
+        matches!(e, CaptureEvent::Notice(AudioNotice::Switched { .. }))
+    });
+    assert_eq!(
+        switched,
+        Some(CaptureEvent::Notice(AudioNotice::Switched {
+            from: "Shure MV7".into(),
+            to: "MacBook Pro Microphone".into(),
+            reason: SwitchReason::Lost
+        }))
+    );
+    handle
+        .frames()
+        .recv_timeout(Duration::from_secs(1))
+        .unwrap();
+}
+
+/// A device whose stream errors right after opening is rebuilt with backoff, not every tick.
+#[test]
+fn erroring_stream_is_not_rebuilt_every_tick() {
+    let fake = Fake::with(&[("e", "Flaky", true, Behaviour::ErrorAfterOpen)]);
+    let capturer = Capturer::new(fake.clone());
+    let mut c = cfg(None);
+    c.auto_switch = false;
+    let handle = capturer.start(c).unwrap();
+    std::thread::sleep(Duration::from_millis(600));
+    let opens = fake.open_count("e");
+    assert!(opens <= 5, "{opens} opens in 600 ms");
+    drop(handle);
 }

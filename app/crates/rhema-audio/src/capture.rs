@@ -372,18 +372,26 @@ impl CaptureHandle {
         )
     }
 
+    /// Never blocks the caller (UI thread or tokio worker): a full queue drops the command
+    /// with a log line.
+    fn command(&self, msg: Msg) {
+        if self.msg_tx.try_send(msg).is_err() {
+            tracing::error!(target: "audio", "capture command dropped: queue full");
+        }
+    }
+
     pub fn set_gain_db(&self, db: f32) {
-        let _ = self.msg_tx.send(Msg::SetGain(db));
+        self.command(Msg::SetGain(db));
     }
 
     pub fn set_channel_mode(&self, mode: ChannelMode) {
-        let _ = self.msg_tx.send(Msg::SetChannelMode(mode));
+        self.command(Msg::SetChannelMode(mode));
     }
 
     /// Transcription started/stopped on this capture (enables the "very quiet" warning, and a
     /// Test mic adopted by transcription no longer auto-stops).
     pub fn set_transcribing(&self, on: bool) {
-        let _ = self.msg_tx.send(Msg::SetTranscribing(on));
+        self.command(Msg::SetTranscribing(on));
     }
 
     pub fn is_running(&self) -> bool {
@@ -400,11 +408,10 @@ impl CaptureHandle {
         let Some(thread) = self.thread.take() else {
             return Ok(());
         };
-        let _ = self
-            .msg_tx
-            .try_send(Msg::Stop)
-            .or_else(|_| self.msg_tx.send_timeout(Msg::Stop, self.stop_timeout));
-        match self.done.recv_timeout(self.stop_timeout) {
+        // One budget for the whole stop (STT-06): enqueue the command, then wait for the thread.
+        let deadline = std::time::Instant::now() + self.stop_timeout;
+        let _ = self.msg_tx.send_deadline(Msg::Stop, deadline);
+        match self.done.recv_deadline(deadline) {
             Ok(()) | Err(flume::RecvTimeoutError::Disconnected) => {
                 let _ = thread.join();
                 Ok(())
@@ -512,6 +519,11 @@ impl<B: Backend> Actor<B> {
     }
 
     fn emit(&self, event: CaptureEvent) {
+        // Meter readings are lossy and may only fill half the queue, so a stalled consumer
+        // still receives notices and lifecycle events when it catches up.
+        if matches!(event, CaptureEvent::Level(_)) && self.events.len() >= EVENT_CAPACITY / 2 {
+            return;
+        }
         if let Err(flume::TrySendError::Full(e)) = self.events.try_send(event)
             && !matches!(e, CaptureEvent::Level(_))
         {
@@ -691,7 +703,7 @@ impl<B: Backend> Actor<B> {
                         .as_ref()
                         .is_some_and(|a| a.generation == generation)
                     {
-                        self.stall(detail, true);
+                        self.stall(detail);
                     }
                 }
                 Err(flume::RecvTimeoutError::Timeout) => {}
@@ -777,7 +789,7 @@ impl<B: Backend> Actor<B> {
     }
 
     /// STT-05/07: the active stream errored or went quiet. Drop it and schedule a rebuild.
-    fn stall(&mut self, detail: String, os_error: bool) {
+    fn stall(&mut self, detail: String) {
         let Some(active) = self.active.take() else {
             return;
         };
@@ -790,9 +802,9 @@ impl<B: Backend> Actor<B> {
         });
         self.meter.reset();
         self.reset_quiet();
-        // A stream that opened but never delivered (and raised no OS error) is a device that
-        // pauses: back off before the next rebuild so it does not churn.
-        let delay = if active.last_data.is_none() && !os_error {
+        // A stream that never delivered (paused device, or one that errors right after opening)
+        // is rebuilt with backoff so it does not churn.
+        let delay = if active.last_data.is_none() {
             let b = &self.cfg.timings.rebuild_backoff;
             let d = b
                 .get(self.rebuild_step)
@@ -822,7 +834,7 @@ impl<B: Backend> Actor<B> {
             let last = a.last_data.unwrap_or(a.opened_at);
             if now.saturating_duration_since(last) >= self.cfg.timings.no_frames {
                 let d = format!("no audio for {} ms", self.cfg.timings.no_frames.as_millis());
-                self.stall(d, false);
+                self.stall(d);
             }
         }
         if self.active.is_none() {
@@ -861,7 +873,17 @@ impl<B: Backend> Actor<B> {
             SelectionMatch::ByKey(d) | SelectionMatch::ByName(d) => Some(d.clone()),
             SelectionMatch::NotFound { .. } => None,
         };
-        let mut last_reason = SwitchReason::Missing;
+        let mut last_reason = if current.is_some() {
+            SwitchReason::Lost
+        } else {
+            SwitchReason::Missing
+        };
+        let timed_out = self.cfg.auto_switch
+            && now.saturating_duration_since(since) >= self.cfg.timings.open_retry;
+        // STT-05: after `open_retry` without frames, switch even if the device still opens.
+        if timed_out && self.fall_back(now, &devices, &target, last_reason) {
+            return;
+        }
         if let Some(dev) = current {
             match self.open(&dev) {
                 Ok(active) => {
@@ -870,10 +892,10 @@ impl<B: Backend> Actor<B> {
                     self.emit(CaptureEvent::Rebuilt {
                         total: self.rebuilds,
                     });
-                    if let Err(e) = self.activate(active) {
-                        tracing::warn!(target: "audio", "{e}");
+                    match self.activate(active) {
+                        Ok(()) => return,
+                        Err(e) => tracing::warn!(target: "audio", "{e}"),
                     }
-                    return;
                 }
                 Err(e) => {
                     last_reason = reason_of(&e, SwitchReason::Lost);
@@ -884,13 +906,21 @@ impl<B: Backend> Actor<B> {
         if let Some(l) = &mut self.lost {
             l.next_attempt = now + self.cfg.timings.open_retry_interval;
         }
-        if !self.cfg.auto_switch
-            || now.saturating_duration_since(since) < self.cfg.timings.open_retry
-        {
-            return;
+        if timed_out {
+            self.fall_back(now, &devices, &target, last_reason);
         }
+    }
+
+    /// Opens the first working fallback for `target`; true if capture moved.
+    fn fall_back(
+        &mut self,
+        now: Instant,
+        devices: &[DeviceInfo],
+        target: &DeviceInfo,
+        last_reason: SwitchReason,
+    ) -> bool {
         let candidates: Vec<DeviceInfo> = fallback_order(
-            &devices,
+            devices,
             &self.cfg.fallback,
             &self.cfg.loopback_patterns,
             Some(&target.key),
@@ -907,7 +937,7 @@ impl<B: Backend> Actor<B> {
                 };
                 self.lost = None;
                 self.rebuild_step = 0;
-                let (selected, _) = self.resolve_selected(&devices);
+                let (selected, _) = self.resolve_selected(devices);
                 let is_selected = selected.is_some_and(|s| s.key.same_device(&c.key));
                 if is_selected {
                     self.on_fallback = false;
@@ -924,9 +954,10 @@ impl<B: Backend> Actor<B> {
                         reason,
                     });
                 }
-                return;
+                return true;
             }
         }
+        false
     }
 
     /// While on a fallback, switch back as soon as the selected device opens (STT-05).
@@ -949,14 +980,14 @@ impl<B: Backend> Actor<B> {
         }
         match self.open(&selected) {
             Ok(active) => {
-                let old = self.active.take();
-                drop(old); // close the fallback stream on this thread
-                self.reset_quiet();
-                self.meter.reset();
+                // `activate` replaces (and so drops, on this thread) the fallback stream only
+                // once the new pipeline is built; on failure the fallback keeps running.
                 if let Err(e) = self.activate(active) {
                     tracing::warn!(target: "audio", "{e}");
                     return;
                 }
+                self.reset_quiet();
+                self.meter.reset();
                 self.on_fallback = false;
                 self.notice(AudioNotice::Returned {
                     device: selected.name().to_owned(),
