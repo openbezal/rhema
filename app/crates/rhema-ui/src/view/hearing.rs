@@ -73,7 +73,7 @@ pub fn transcript(s: &AppState, width: f32, col_h: f32) -> El {
 
     zone("transcript")
         .flex_basis(0.0)
-        .grow(0.48)
+        .grow(1.0)
         .min_h(180.0_f32.min(col_h * 0.3))
         .child(header)
         .child(body)
@@ -125,8 +125,11 @@ fn notes(s: &AppState, empty: bool) -> El {
         Bar::Error(why) if !empty => Some(why),
         _ => None,
     };
+    if stopped.is_none() && f.notes.is_empty() {
+        return col();
+    }
     let lines = stopped.map(|w| (Note::Connection, w)).into_iter().chain(f.notes.iter().map(|(k, w)| (*k, w)));
-    col().px(sp::S4).gap(sp::S1).pb(sp::S2).children(lines.map(|(kind, why)| {
+    col().px(sp::S4).gap(sp::S1).pt(sp::S2).pb(sp::S2).children(lines.map(|(kind, why)| {
         text(why.clone())
             .key(format!("listen-note-{kind:?}").to_lowercase())
             .font(ty::META)
@@ -194,7 +197,13 @@ fn listening_bar(s: &AppState, width: f32) -> El {
         .gap(if narrow { 6.0 } else { 10.0 })
         .child(dot(8.0, dot_c))
         .child(text(word).font(ty::BASE_STRONG).color(t.ink).truncate());
-    if running && !matches!(f.bar, Bar::Reconnecting { .. }) {
+    // Without a working mic there is no level, and a narrow bar needs the room for the words.
+    let metered = match f.mic {
+        Mic::Good => true,
+        Mic::Quiet => !narrow,
+        Mic::Silent | Mic::Lost => false,
+    };
+    if running && metered && !matches!(f.bar, Bar::Reconnecting { .. }) {
         bar = bar.child(meter);
     }
     if let Some(time) = time {
@@ -242,7 +251,7 @@ pub fn queue(s: &AppState, col_h: f32) -> El {
                     "now" => "just now".to_owned(),
                     other => format!("{other} ago"),
                 };
-                text(format!("{origin} · added {when}"))
+                text(format!("{origin} · {when}"))
                     .font(ty::META)
                     .color(t.mute)
             };
@@ -304,7 +313,7 @@ pub fn queue(s: &AppState, col_h: f32) -> El {
     };
     zone("queue")
         .flex_basis(0.0)
-        .grow(0.52)
+        .grow(1.0)
         .min_h((col_h * 0.2).min(160.0))
         .child(header)
         .child(body)
