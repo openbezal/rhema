@@ -965,14 +965,28 @@ dependencies = [
 name = "rhema-app"
 version = "0.1.0"
 dependencies = [
+ "flume",
  "parking_lot",
+ "rhema-audio",
  "rhema-bible",
  "rhema-core",
+ "rhema-detect",
+ "rhema-diag",
  "rhema-ndi",
  "rhema-output",
  "rhema-program",
+ "rhema-remote",
+ "rhema-store",
+ "rhema-stt",
  "rhema-ui",
  "rune",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -1135,6 +1149,7 @@ name = "rhema-ui"
 version = "0.1.0"
 dependencies = [
  "rhema-core",
+ "rhema-program",
  "rune",
 ]
 

@@ -126,6 +126,13 @@ struct Shown {
 pub struct Feeds {
     /// Newest first, at most [`DIRECT_CAPACITY`] (UI-55).
     pub direct: Vec<Card>,
+    /// Set while the operator is using the Direct references list (UI-55). Only the visible list is
+    /// held: Auto and Follow act on `Input::Detected`, which never waits.
+    pub direct_frozen: bool,
+    /// Cards heard while held, newest first; one may repeat a verse already listed.
+    pub(crate) direct_pending: Vec<Card>,
+    /// Listed cards withdrawn while held; they go when the list is released.
+    pub(crate) direct_withdrawn: Vec<Passage>,
     /// Newest first; a card keeps its place once shown (UI-59, stable order).
     pub paraphrases: Vec<Card>,
     /// Set while the pointer, a held press, scrolling or focus is in the Paraphrases list (UI-60).
@@ -145,7 +152,7 @@ pub struct Feeds {
 }
 
 impl Feeds {
-    fn id(&mut self) -> u64 {
+    pub(crate) fn id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
     }
@@ -156,6 +163,11 @@ impl Feeds {
             .as_ref()
             .map(|b| b.iter().filter(|c| !self.paraphrases.iter().any(|v| v.passage.same_as(&c.passage))).count())
             .unwrap_or(0)
+    }
+
+    /// "Apply updates (N)" for Direct references: verses heard while held that are not listed yet.
+    pub fn direct_pending_count(&self) -> usize {
+        self.direct_pending.iter().filter(|c| !self.direct.iter().any(|d| d.passage.same_as(&c.passage))).count()
     }
 
     pub fn list(&self, kind: CardKind) -> &[Card] {
@@ -228,9 +240,17 @@ impl Feeds {
         if self.suppressed(CardKind::Direct, &c.passage, now) {
             return false;
         }
-        let card = match self.direct.iter().position(|d| d.passage.same_as(&c.passage)) {
+        self.direct_withdrawn.retain(|p| !p.same_as(&c.passage));
+        // An empty list has nothing to hold still.
+        let held = self.direct_frozen && !self.direct.is_empty();
+        if !held {
+            self.apply_direct();
+        }
+        // While held, a card already listed stays where it is and its repeat waits.
+        let known = if held { &mut self.direct_pending } else { &mut self.direct };
+        let card = match known.iter().position(|d| d.passage.same_as(&c.passage)) {
             Some(i) => {
-                let mut old = self.direct.remove(i);
+                let mut old = known.remove(i);
                 old.score = c.score;
                 old.heard = c.heard.or(old.heard);
                 old.last_at = now;
@@ -248,15 +268,48 @@ impl Feeds {
                 presented: false,
             },
         };
-        self.direct.insert(0, card);
+        let list = if held { &mut self.direct_pending } else { &mut self.direct };
+        list.insert(0, card);
+        list.truncate(DIRECT_CAPACITY);
+        true
+    }
+
+    /// Bring the held list up to date: drop what was withdrawn, then add what was heard, in order.
+    pub(crate) fn apply_direct(&mut self) -> bool {
+        let gone = std::mem::take(&mut self.direct_withdrawn);
+        let heard = std::mem::take(&mut self.direct_pending);
+        if gone.is_empty() && heard.is_empty() {
+            return false;
+        }
+        self.direct.retain(|c| c.presented || !gone.iter().any(|p| p.same_as(&c.passage)));
+        for mut c in heard.into_iter().rev() {
+            if let Some(i) = self.direct.iter().position(|d| d.passage.same_as(&c.passage)) {
+                let old = self.direct.remove(i);
+                c = Card { id: old.id, first_at: old.first_at, presented: old.presented || c.presented, ..c };
+            }
+            self.direct.insert(0, c);
+        }
         self.direct.truncate(DIRECT_CAPACITY);
         true
     }
 
     /// Drop a card shown on a partial that its final did not confirm, unless it was presented.
     pub(crate) fn withdraw(&mut self, p: &Passage) -> bool {
+        let goes = |c: &Card| !c.presented && c.passage.same_as(p);
+        if self.direct_frozen {
+            if let Some(i) = self.direct_pending.iter().position(goes) {
+                self.direct_pending.remove(i);
+                return true;
+            }
+            // Taking a listed card out now would move the ones below it under the pointer.
+            let listed = self.direct.iter().any(goes);
+            if listed {
+                self.direct_withdrawn.push(*p);
+            }
+            return listed;
+        }
         let before = self.direct.len();
-        self.direct.retain(|c| c.presented || !c.passage.same_as(p));
+        self.direct.retain(|c| !goes(c));
         before != self.direct.len()
     }
 
@@ -267,7 +320,7 @@ impl Feeds {
         if batch.is_empty() {
             return;
         }
-        if self.paraphrases_frozen {
+        if self.paraphrases_frozen && !self.paraphrases.is_empty() {
             let merged = match self.pending.take() {
                 // Newest batch leads; earlier pending items not in it are kept behind it.
                 Some(old) => {
@@ -343,6 +396,15 @@ impl Feeds {
             if let Some(i) = list.iter().position(|c| c.id == id) {
                 let c = list.remove(i);
                 self.dismissed.push((kind, c.passage, now.plus(DISMISS_MS)));
+                // A repeat waiting for release must not bring it straight back.
+                match kind {
+                    CardKind::Direct => self.direct_pending.retain(|p| !p.passage.same_as(&c.passage)),
+                    CardKind::Paraphrase => {
+                        if let Some(b) = &mut self.pending {
+                            b.retain(|p| !p.passage.same_as(&c.passage));
+                        }
+                    }
+                }
                 return true;
             }
         }
@@ -358,7 +420,11 @@ impl Feeds {
                 continue;
             }
             let (cards, pending) = match kind {
-                CardKind::Direct => (std::mem::take(&mut self.direct), Vec::new()),
+                CardKind::Direct => {
+                    // Whatever was waiting is cleared with the list, and comes back with it.
+                    self.apply_direct();
+                    (std::mem::take(&mut self.direct), Vec::new())
+                }
                 CardKind::Paraphrase => {
                     (std::mem::take(&mut self.paraphrases), self.pending.take().unwrap_or_default())
                 }
@@ -394,7 +460,7 @@ impl Feeds {
 
     /// Mark every card for `p` as presented (drives "On air" history and withdraw protection).
     pub(crate) fn mark_presented(&mut self, p: &Passage) {
-        for c in self.direct.iter_mut().chain(self.paraphrases.iter_mut()) {
+        for c in self.direct.iter_mut().chain(&mut self.direct_pending).chain(&mut self.paraphrases) {
             if c.passage.same_as(p) {
                 c.presented = true;
             }

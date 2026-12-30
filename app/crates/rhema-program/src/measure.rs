@@ -46,9 +46,10 @@ impl Resolved {
         if self.line_height > 0.0 {
             s = s.lh(self.size * self.line_height);
         }
-        if let Some(f) = &self.family {
-            s = s.family(Family::intern(f));
-        }
+        s = s.family(match &self.family {
+            Some(f) => Family::intern(f),
+            None => Family::Named(crate::fonts::DEFAULT),
+        });
         if self.italic {
             s = s.italic();
         }

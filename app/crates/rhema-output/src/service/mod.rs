@@ -111,14 +111,26 @@ impl OutputService {
 
     /// Hand the compositor a new program snapshot (from `Effect::Render`). Returns its trace id.
     pub fn submit(&self, state: Arc<ProgramState>) -> u64 {
+        self.submit_at(state, 0)
+    }
+
+    /// Like [`submit`](Self::submit), beginning with part `part` of a long verse (OUT-08).
+    pub fn submit_at(&self, state: Arc<ProgramState>, part: usize) -> u64 {
         let trace = self.next_trace.fetch_add(1, Relaxed);
-        self.submit_traced(state, trace);
+        self.push_state(state, trace, Some(part).filter(|p| *p > 0));
         trace
     }
 
     /// Like [`submit`](Self::submit) with a caller-chosen trace id (from the `[LAT]` chain).
     pub fn submit_traced(&self, state: Arc<ProgramState>, trace: u64) {
+        self.push_state(state, trace, None);
+    }
+
+    fn push_state(&self, state: Arc<ProgramState>, trace: u64, part: Option<usize>) {
         self.shared.mail.change(|w| {
+            if let Some(p) = part {
+                w.page = (state.live.rev, p);
+            }
             w.state = state;
             w.trace = trace;
             w.accepted_at = Instant::now();
@@ -149,13 +161,31 @@ impl OutputService {
     /// Replace the theme set (saved themes only — drafts never reach outputs, OUT-80). Built-in
     /// and safe themes are always available.
     pub fn set_themes(&self, themes: impl IntoIterator<Item = Theme>) {
+        self.change_themes(themes, Vec::new(), None);
+    }
+
+    /// Replace the theme set, add the background images it needs, and give outputs using the
+    /// first theme of `moved` the second one. All of it is one change, so an output is drawn
+    /// once at most and never with a theme that is half gone.
+    pub fn change_themes(&self, themes: impl IntoIterator<Item = Theme>, images: Vec<(String, rune::Pixels)>, moved: Option<(&str, &str)>) {
         let mut all = builtin_themes();
         for t in themes {
             all.retain(|b| b.id != t.id);
             all.push(Arc::new(t.sanitized()));
         }
         let all: HashMap<String, Arc<Theme>> = all.into_iter().map(|t| (t.id.clone(), t)).collect();
-        self.shared.mail.change(|w| w.themes = Arc::new(all));
+        let _turn = self.publishing.lock();
+        if let Some((from, to)) = moved {
+            for e in self.registry.lock().values_mut().filter(|e| e.cfg.theme == from) {
+                e.cfg.theme = to.into();
+            }
+        }
+        let bindings = self.bindings();
+        self.shared.mail.change(|w| {
+            w.themes = Arc::new(all);
+            w.bindings = bindings;
+            Arc::make_mut(&mut w.images).extend(images);
+        });
     }
 
     /// Register a decoded background image by asset id.
@@ -330,18 +360,21 @@ impl OutputService {
 
     fn publish_bindings(&self) {
         let _turn = self.publishing.lock();
-        let bindings: Vec<Binding> = {
-            let map = self.registry.lock();
-            let mut ids: Vec<&OutputId> = map.keys().collect();
-            ids.sort();
-            ids.into_iter()
-                .filter_map(|id| {
-                    let e = map.get(id)?;
-                    Some(Binding { id: *id, look: e.cfg.look(), sink: e.sink.clone()?, main: e.cfg.main })
-                })
-                .collect()
-        };
+        let bindings = self.bindings();
         self.shared.mail.change(|w| w.bindings = bindings);
+    }
+
+    /// The outputs to draw for. Call it holding `publishing`.
+    fn bindings(&self) -> Vec<Binding> {
+        let map = self.registry.lock();
+        let mut ids: Vec<&OutputId> = map.keys().collect();
+        ids.sort();
+        ids.into_iter()
+            .filter_map(|id| {
+                let e = map.get(id)?;
+                Some(Binding { id: *id, look: e.cfg.look(), sink: e.sink.clone()?, main: e.cfg.main })
+            })
+            .collect()
     }
 
     /// Status of every configured output (registry lock released before sinks are read).

@@ -10,22 +10,21 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use rhema_core::{Effect, OutputId, OutputKind, OutputSettings, OutputSpec, ProgramState};
+use rhema_core::{OutputId, OutputKind, OutputSettings, OutputSpec, PresentRev, ProgramState};
 use rhema_output::{AlphaMode, FrameRate, KeyedBlack, LoadOptions, OutputConfig, OutputKind as Transport, OutputService, PacedFactory, PageLook, ServiceOptions};
-use rhema_program::Theme;
-use rhema_ui::EffectSink;
-use rhema_ui::outputs::{DisplayChoice, OutputEvent, OutputsControl, ThemeChoice};
+use rhema_ui::outputs::{DisplayChoice, OutputEvent, OutputsControl};
+use rhema_ui::themes::ThemesChanged;
 use rune::Pixels;
+
+use crate::effects::OutputSink;
 
 pub mod fake;
 mod lane;
 pub mod rune_screens;
 mod screens;
 mod status;
-mod store;
 
 pub use screens::{ScreenHost, ScreenWindow, WindowState};
-pub use store::{MemoryStore, SettingsStore};
 
 use lane::{Errors, Lane, Want};
 use screens::{ScreenStates, Screens};
@@ -40,7 +39,8 @@ pub struct Options {
     pub ndi: LoadOptions,
     /// `Some` = nothing is ever sent to the network.
     pub fake_ndi: Option<FakeNdi>,
-    pub store: Box<dyn SettingsStore>,
+    /// What to start with, until the saved settings arrive.
+    pub settings: OutputSettings,
     pub wake: Wake,
 }
 
@@ -75,7 +75,7 @@ pub struct OutputsHandle {
     live: Arc<OutputService>,
     preview: Arc<OutputService>,
     fake_ndi: Option<FakeNdi>,
-    store: Box<dyn SettingsStore>,
+    initial: OutputSettings,
     wake: Wake,
     settings: OutputSettings,
     errors: Errors,
@@ -87,20 +87,27 @@ pub struct OutputsHandle {
     choices: (Vec<DisplayChoice>, Instant),
 }
 
-/// Hands `Core`'s effects to the outputs. Never blocks: only the latest state is kept.
-pub struct Sink(Arc<OutputService>);
+/// Hands the program to the outputs. Never blocks: only the latest state is kept.
+pub struct Sink {
+    live: Arc<OutputService>,
+    /// Draws the Preview monitor; it needs the same themes.
+    preview: Arc<OutputService>,
+}
 
-impl EffectSink for Sink {
-    fn run(&mut self, effects: Vec<Effect>) {
-        for e in effects {
-            match e {
-                Effect::Render(p) => {
-                    self.0.submit(p);
-                }
-                Effect::Fade(f) => self.0.set_fade(f),
-                Effect::Page { rev, page } => self.0.set_page(rev, usize::from(page)),
-                _ => {} // for the other services
-            }
+impl OutputSink for Sink {
+    fn render(&mut self, program: Arc<ProgramState>, part: Option<u16>) {
+        self.live.submit_at(program, usize::from(part.unwrap_or(0)));
+    }
+    fn part(&mut self, rev: PresentRev, part: u16) {
+        self.live.set_page(rev, usize::from(part));
+    }
+    fn fade(&mut self, thousandths: u16) {
+        self.live.set_fade(thousandths);
+    }
+    fn themes(&mut self, t: ThemesChanged) {
+        let moved = t.moved.as_ref().map(|(from, to)| (from.as_str(), to.as_str()));
+        for svc in [&self.live, &self.preview] {
+            svc.change_themes(t.themes.iter().map(|t| (**t).clone()), t.images.clone(), moved);
         }
     }
 }
@@ -123,11 +130,8 @@ impl OutputsHandle {
         let desk = Lane::start("desk", live.clone(), errors.clone(), ring).map_err(|e| words(&e))?;
         let status = Status::start(bell, live.clone(), preview.clone(), errors.clone(), screen_states.clone(), tx, options.wake.clone()).map_err(|e| words(&e))?;
         let screens = Screens::new(host, screen_states);
-        let mut themes: Vec<Theme> = Theme::builtins();
-        themes.sort_by(|a, b| a.name.cmp(&b.name));
-        let themes = themes.iter().map(|t| ThemeChoice { id: t.id.as_str().into(), name: t.name.as_str().into() }).collect();
         let choices = (screens.choices(), Instant::now());
-        let waiting = vec![OutputEvent::Themes(themes), OutputEvent::Displays(choices.0.clone())];
+        let waiting = vec![OutputEvent::Displays(choices.0.clone())];
         Ok(OutputsHandle {
             screens,
             status,
@@ -136,7 +140,7 @@ impl OutputsHandle {
             live,
             preview,
             fake_ndi: options.fake_ndi,
-            store: options.store,
+            initial: options.settings,
             wake: options.wake,
             settings: OutputSettings { outputs: vec![], monitor: None },
             errors,
@@ -148,12 +152,11 @@ impl OutputsHandle {
     }
 
     pub fn sink(&self) -> Sink {
-        Sink(self.live.clone())
+        Sink { live: self.live.clone(), preview: self.preview.clone() }
     }
 
-    /// The settings from the last run.
-    pub fn load(&self) -> OutputSettings {
-        self.store.load().sanitized()
+    pub fn initial_settings(&self) -> OutputSettings {
+        self.initial.clone()
     }
 
     #[cfg(test)]
@@ -300,7 +303,6 @@ impl OutputsHandle {
 impl OutputsControl for OutputsHandle {
     fn apply(&mut self, settings: &OutputSettings) {
         let old = std::mem::replace(&mut self.settings, settings.clone());
-        self.store.save(settings);
         // Windows first: one that is turned off leaves the screen before its picture stops.
         self.screens.step(settings);
         for o in &old.outputs {

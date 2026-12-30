@@ -54,7 +54,9 @@ impl Stage {
         }
         avoid_shader_cache_crash();
         let (w, h) = (width as f32, height as f32);
-        let app = App::new(AppSpec::new("rhema-program", (w, h), StageState::default, stage_view));
+        // The same fonts as the operator window: a theme draws here exactly as it was designed.
+        let spec = AppSpec { fonts: crate::fonts::FONTS, families: crate::fonts::FAMILIES, ..AppSpec::new("rhema-program", (w, h), StageState::default, stage_view) };
+        let app = App::new(spec);
         let cfg = HeadlessStepperConfig::default().size(w, h).scale(1.0).transparent(true);
         let stepper = match gpu {
             Some(g) => HeadlessStepper::with_gpu(app, g, cfg)?,

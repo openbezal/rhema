@@ -119,6 +119,7 @@ pub fn zone(key: &str) -> El {
 }
 
 /// Zone header: 48 tall, title at the 16 px inset, right padding 6 (UI-03).
+/// An empty `title` leaves its place to whatever is added next.
 pub fn zone_header(title: &str, count: Option<usize>) -> El {
     let t = &*NAVE;
     let mut hd = row()
@@ -126,13 +127,15 @@ pub fn zone_header(title: &str, count: Option<usize>) -> El {
         .items_center()
         .gap(sp::S2)
         .pl(sp::S4)
-        .pr(6.0)
-        .child(
+        .pr(6.0);
+    if !title.is_empty() {
+        hd = hd.child(
             text(title.to_owned())
                 .font(ty::ZONE_TITLE)
                 .color(t.ink)
                 .role("heading"),
         );
+    }
     if let Some(n) = count.filter(|n| *n > 0) {
         hd = hd.child(text(n.to_string()).font(ty::BASE_MEDIUM).color(t.mute));
     }

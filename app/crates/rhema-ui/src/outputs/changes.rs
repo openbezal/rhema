@@ -1,18 +1,46 @@
 //! Changes the operator makes to outputs. One output is changed at a time; the service only
 //! touches what differs, so the others keep running.
 
-use rhema_core::{OutputId, OutputKind, OutputSpec};
+use rhema_core::{Action, OperatorVia, OutputId, OutputKind, OutputSpec};
 
 use super::{Ask, Change};
-use crate::AppState;
+use crate::data::DataRequest;
+use crate::view::themes::{self, OutputUse};
+use crate::{AppState, dispatch};
 
-/// Hand the settings to the service.
+/// The operator changed the settings: put them to work and save them.
 pub(super) fn push(s: &mut AppState) {
+    start(s);
+    save_settings(s);
+}
+
+fn save_settings(s: &mut AppState) {
+    s.services.effects.data(DataRequest::Outputs(s.outputs.settings.clone()));
+}
+
+/// Hand the settings to the service, and tell the rest of the app what uses which theme.
+pub(super) fn start(s: &mut AppState) {
     // "Go live with nobody watching?" was asked about the outputs as they were (OUT-61).
     s.ui.confirm = None;
     let o = &mut s.outputs;
     if let Some(c) = &mut o.control {
         c.apply(&o.settings);
+    }
+    let main = o.settings.main().map(|m| (m.id, m.theme.clone()));
+    s.themes.output_uses = o
+        .settings
+        .outputs
+        .iter()
+        .filter(|x| main.as_ref().is_none_or(|m| m.0 != x.id))
+        .map(|x| OutputUse { output: x.name.clone(), theme_id: x.theme.clone() })
+        .collect();
+    s.services.effects.outputs_changed(&s.core, &s.outputs);
+    // The main output's theme is also the one voice, remote control and the gallery talk about.
+    if let Some((_, theme)) = main
+        && theme != themes::main_theme_id(s)
+        && let Some(t) = themes::find(s, &theme)
+    {
+        dispatch(s, Action::ThemeSet(t.name.clone()), OperatorVia::Ui);
     }
 }
 
@@ -116,6 +144,7 @@ pub fn set_monitor(s: &mut AppState, id: OutputId) {
     if let Some(c) = &mut o.control {
         c.apply(&o.settings);
     }
+    save_settings(s);
 }
 
 /// Turn off every screen output that covers the Rhema window (⇧Esc). `false` if none does.

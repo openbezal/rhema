@@ -5,11 +5,13 @@
 //! never waits on the disk and Present always resolves inside `Core::apply` (ARCH §3).
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use rhema_bible::{BibleDb, BibleError, VerseStore};
 use rhema_core::{PassageRef, TranslationCode, VerseLookup};
 use rhema_ui::BibleView;
+
+use crate::services::listen::search::BibleSearch;
 
 pub struct RealBible {
     store: VerseStore,
@@ -28,6 +30,12 @@ impl RealBible {
             store.insert(db.load_translation(code)?);
         }
         Ok(Self { store, db: Mutex::new(db), order })
+    }
+
+    /// Paraphrase search on a connection of its own.
+    pub fn search(&self) -> Result<BibleSearch, BibleError> {
+        let db = self.db.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(BibleSearch::new(db.connect_another()?))
     }
 
     /// KJV if installed, else the first installed translation.

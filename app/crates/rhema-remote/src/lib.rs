@@ -1,7 +1,7 @@
 //! HTTP and OSC remote control, mapped to `rhema-core` actions (CTL §3).
 //!
 //! The servers never touch app state. Each accepted command becomes a [`RemoteRequest`] carrying a
-//! [`RemoteAction`] and `Source::Operator(OperatorVia::Remote)`, sent over a bounded channel to the
+//! `rhema-core` action and `Source::Operator(OperatorVia::Remote)`, sent over a bounded channel to the
 //! app, which runs it through `Core::apply` on the UI thread and answers on the request's reply
 //! channel. HTTP waits up to 2 s for that answer and reports what `Core` actually did (CTL-29).
 //! `/status` is served from a snapshot the app publishes (ARCH-29) via a [`StatusFn`].
@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
 
-use rhema_core::{OperatorVia, Outcome, Source};
+use rhema_core::{Action, OperatorVia, Outcome, Source};
 
 pub mod auth;
 pub mod command;
@@ -21,10 +21,10 @@ pub mod http;
 pub mod osc;
 pub mod status;
 
-pub use command::{CommandError, RemoteAction, WIRE_COMMANDS, WireValue, parse_command};
+pub use command::{CommandError, WIRE_COMMANDS, WireValue, parse_command};
 pub use http::{HttpConfig, HttpServer};
 pub use osc::{OscConfig, OscServer};
-pub use status::{StatusExtras, StatusSnapshot};
+pub use status::{OutputStatus, StatusExtras, StatusSnapshot};
 
 /// The source every remote command is dispatched with.
 pub const REMOTE_SOURCE: Source = Source::Operator(OperatorVia::Remote);
@@ -48,7 +48,7 @@ impl fmt::Display for Proto {
 /// One command for the app to apply.
 #[derive(Debug)]
 pub struct RemoteRequest {
-    pub action: RemoteAction,
+    pub action: Action,
     pub source: Source,
     /// The wire name it arrived as.
     pub wire: &'static str,

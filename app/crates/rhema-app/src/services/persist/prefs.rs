@@ -1,0 +1,110 @@
+//! The part of `Core` that is a preference, and how it maps to the profile's sections (06 §4.10).
+//! Follow is never loaded or saved: it starts off on every launch.
+
+use std::sync::Arc;
+
+use rhema_core::{Core, Preferences, TranslationCode};
+use rhema_store::profile::{Profile, ProfileError, Snapshot};
+use rhema_store::sections::{
+    self, BibleSection, Section, SectionError, SelectionResolution, SettingsSection, ThemesSection,
+    TranslationSelection,
+};
+
+use super::entries;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Prefs {
+    pub primary: TranslationCode,
+    pub secondary: Option<TranslationCode>,
+    pub auto: bool,
+    /// Thousandths.
+    pub threshold: u16,
+    pub theme: Option<Arc<str>>,
+}
+
+impl Prefs {
+    pub fn of(core: &Core) -> Self {
+        Self {
+            primary: core.primary.clone(),
+            secondary: core.secondary.clone(),
+            auto: core.auto,
+            threshold: core.detect_threshold,
+            theme: core.main_theme.clone(),
+        }
+    }
+}
+
+/// What loading found.
+pub struct Loaded {
+    pub prefs: Preferences,
+    /// Why the operator must pick a translation, if they must (DATA-33).
+    pub choose: Option<String>,
+    /// A saved second translation that is no longer installed.
+    pub missing: Option<String>,
+}
+
+/// `installed` is `None` on the sample Bible, which leaves the saved translation alone.
+pub fn load(snap: &Snapshot, installed: Option<&[TranslationCode]>) -> Result<Loaded, SectionError> {
+    let mut out = Loaded { prefs: Preferences::default(), choose: None, missing: None };
+    if snap.get(Section::Settings).is_some() {
+        let s: SettingsSection = snap.typed(Section::Settings)?;
+        out.prefs.auto = Some(s.auto_live);
+        out.prefs.detect_threshold = Some((s.confidence_threshold * 1000.0).round() as u16);
+        out.prefs.limits = Some(entries::limits(s.suggestion_capacity, s.suggestion_retention_ms));
+    }
+    let themes: ThemesSection = snap.typed(Section::Themes)?;
+    out.prefs.main_theme = themes.active_theme_id.map(Into::into);
+    if let Some(installed) = installed {
+        let bible = match snap.get(Section::Bible) {
+            Some(_) => Some(snap.typed::<BibleSection>(Section::Bible)?),
+            None => None,
+        };
+        match BibleSection::resolve(bible.as_ref(), installed) {
+            SelectionResolution::Ready { primary, secondary, missing_secondary } => {
+                out.prefs.primary = Some(primary);
+                out.prefs.secondary = Some(secondary);
+                out.missing = missing_secondary;
+            }
+            SelectionResolution::NeedsChoice { reason } if reason == "no saved translation" => {
+                out.choose = Some("Pick the one to show on screen. You can change it at any time.".into());
+            }
+            SelectionResolution::NeedsChoice { reason } => {
+                out.choose = Some(format!("{reason}. Pick the one to show on screen instead."));
+            }
+            SelectionResolution::Unavailable => {}
+        }
+    }
+    Ok(out)
+}
+
+/// Writes the fields of `new` that differ from `old` (all of them without `old`) in one step.
+/// Everything else in the profile stays as it is. Returns whether anything was written.
+pub fn save(profile: &mut Profile, old: Option<&Prefs>, new: &Prefs, translation: bool) -> Result<bool, ProfileError> {
+    let snap = profile.read()?;
+    let mut changes = Vec::new();
+    if old.is_none_or(|o| (o.auto, o.threshold) != (new.auto, new.threshold)) {
+        let mut s: SettingsSection = snap.typed(Section::Settings)?;
+        s.auto_live = new.auto;
+        s.confidence_threshold = f32::from(new.threshold.clamp(500, 1000)) / 1000.0;
+        changes.push((Section::Settings, sections::encode(Section::Settings, &s)?));
+    }
+    if translation && old.is_none_or(|o| (&o.primary, &o.secondary) != (&new.primary, &new.secondary)) {
+        let mut b: BibleSection = snap.typed(Section::Bible)?;
+        b.translation_selection = Some(TranslationSelection {
+            version: 1,
+            primary: new.primary.to_string(),
+            secondary: new.secondary.as_ref().map(ToString::to_string),
+        });
+        changes.push((Section::Bible, sections::encode(Section::Bible, &b)?));
+    }
+    if old.is_none_or(|o| o.theme != new.theme) && new.theme.is_some() {
+        let mut t: ThemesSection = snap.typed(Section::Themes)?;
+        t.active_theme_id = new.theme.as_ref().map(ToString::to_string);
+        changes.push((Section::Themes, sections::encode(Section::Themes, &t)?));
+    }
+    if changes.is_empty() {
+        return Ok(false);
+    }
+    profile.write(snap.revision, changes)?;
+    Ok(true)
+}

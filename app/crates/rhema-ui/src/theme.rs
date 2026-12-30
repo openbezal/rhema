@@ -8,13 +8,8 @@ use std::sync::LazyLock;
 use rune::Color;
 
 /// UI face (Instrument Sans, OFL) and scripture face (Newsreader, OFL), bundled so nothing loads
-/// over the network (DS-06).
-pub const FONT_UI: &[u8] = include_bytes!("../assets/fonts/InstrumentSans.ttf");
-pub const FONT_SCRIPTURE: &[u8] = include_bytes!("../assets/fonts/Newsreader.ttf");
-/// Pass to `AppSpec::fonts`.
-pub const FONTS: &[&[u8]] = &[FONT_UI, FONT_SCRIPTURE];
-/// Pass to `AppSpec::families`: Instrument Sans becomes the default sans family.
-pub const FAMILIES: (&str, &str) = ("Instrument Sans", "ui-monospace");
+/// over the network (DS-06). The outputs are drawn with the same files.
+pub use rhema_program::fonts::{FAMILIES, FONTS};
 pub const SCRIPTURE: Family = Family::Named("Newsreader");
 
 /// Every Nave colour token (DS-01). `live` is used only for the DS-02 list.
@@ -60,6 +55,9 @@ pub struct Tokens {
     pub seg_shadow: Color,
     /// Dialog scrim.
     pub scrim: Color,
+    /// Alignment guides and safe-area lines over a theme being edited: visible on any theme.
+    pub guide: Color,
+    pub guide_edge: Color,
     /// Window atmosphere (`atmos`).
     pub atmos_rose: Color,
     pub atmos_blue: Color,
@@ -100,10 +98,15 @@ pub static NAVE: LazyLock<Tokens> = LazyLock::new(|| Tokens {
     drop: hex(0x00000033),
     seg_shadow: hex(0x00000022),
     scrim: hex(0x0000008c),
+    guide: hex(0x7aa2ffff),
+    guide_edge: hex(0x0000008c),
     atmos_rose: hex(0x7a1f3a34),
     atmos_blue: hex(0x1f3f7a34),
     atmos_green: hex(0x1f6a522c),
 });
+
+/// The two squares behind a see-through theme, in the operator window only (OUT-81), as RGBA.
+pub const CHECKER: [[u8; 4]; 2] = [[0x2a, 0x27, 0x2e, 0xff], [0x34, 0x30, 0x3a, 0xff]];
 
 fn hex(rgba: u32) -> Color {
     Color::srgba(rgba)

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use rhema_core::{ClearMode, DisplayKey, Input, Live, LiveContent, Millis, OutputId, OutputKind, OutputSettings, OutputSpec, OutputState, Passage, PresentRev, ProgramState, TranslationCode};
+use rhema_program::Theme;
 use rune::{Pixels, TextEdit};
 
 use crate::AppState;
@@ -15,7 +16,7 @@ pub use changes::{add, answer, cancel_edit, choose_display, duplicate, edit, rem
 
 /// The output service, as the desk drives it. Nothing here may block the desk.
 pub trait OutputsControl {
-    /// The settings changed: start, stop and edit whatever differs, and save them.
+    /// The settings changed: start, stop and edit whatever differs.
     fn apply(&mut self, settings: &OutputSettings);
     /// Start an output that failed again, or (`None`) drawing itself.
     fn retry(&mut self, id: Option<OutputId>);
@@ -36,7 +37,6 @@ pub trait OutputsControl {
 pub enum OutputEvent {
     Status(BTreeMap<OutputId, OutputReport>),
     Displays(Vec<DisplayChoice>),
-    Themes(Vec<ThemeChoice>),
     /// Whether anyone can see an output now (OUT-60).
     Audience(bool),
     /// Drawing has a problem, in words for the operator; `None` = all well.
@@ -229,7 +229,33 @@ pub fn close(s: &mut AppState) {
 /// Load settings into the desk and start what is turned on.
 pub fn load(s: &mut AppState, settings: OutputSettings) {
     s.outputs.settings = settings.sanitized();
-    changes::push(s);
+    s.outputs.drafts.clear();
+    changes::start(s);
+    if let Some(id) = s.outputs.selected {
+        let id = s.outputs.settings.get(id).or(s.outputs.settings.main()).map(|o| o.id);
+        if let Some(id) = id {
+            select(s, id);
+        }
+    }
+}
+
+/// The saved themes changed: what outputs can choose from now. Outputs using the first theme of
+/// `moved` use the second from now on (OUT-77). The service has already been told.
+pub(crate) fn themes_changed(s: &mut AppState, themes: &[Arc<Theme>], moved: Option<&(String, String)>) {
+    let mut list: Vec<ThemeChoice> = themes.iter().map(|t| ThemeChoice { id: t.id.as_str().into(), name: t.name.as_str().into() }).collect();
+    list.sort_by_key(|t| t.name.to_lowercase());
+    let o = &mut s.outputs;
+    o.themes = list;
+    let mut any = false;
+    if let Some((from, to)) = moved {
+        for spec in o.settings.outputs.iter_mut().chain(o.drafts.values_mut()).filter(|x| x.theme == *from) {
+            spec.theme = to.clone();
+            any = true;
+        }
+    }
+    if any {
+        changes::push(s);
+    }
 }
 
 /// The operator (or a voice command) picked a theme for what is on screen: the main output's.
@@ -237,7 +263,7 @@ pub fn set_main_theme(s: &mut AppState, name: &str) {
     let o = &mut s.outputs;
     let Some(theme) = o.themes.iter().find(|t| *t.id == *name || t.name.eq_ignore_ascii_case(name)).map(|t| t.id.to_string()) else { return };
     let main = o.settings.main().map(|m| m.id);
-    if let Some(m) = main.and_then(|id| o.settings.get_mut(id)) {
+    if let Some(m) = main.and_then(|id| o.settings.get_mut(id)).filter(|m| m.theme != theme) {
         m.theme = theme;
         changes::push(s);
     }
@@ -247,8 +273,12 @@ pub fn set_main_theme(s: &mut AppState, name: &str) {
 pub(crate) fn poll(s: &mut AppState) -> bool {
     let events = s.outputs.control.as_mut().map(|c| c.poll()).unwrap_or_default();
     let mut changed = !events.is_empty();
+    let news = events.iter().any(|e| matches!(e, OutputEvent::Status(_)));
     for e in events {
         event(s, e);
+    }
+    if news {
+        s.services.effects.outputs_changed(&s.core, &s.outputs);
     }
     changed |= s.outputs.open && changes::sync_name(s);
     changed |= sync_preview(s);
@@ -260,10 +290,6 @@ pub fn event(s: &mut AppState, e: OutputEvent) {
     match e {
         OutputEvent::Status(r) => s.outputs.reports = r,
         OutputEvent::Displays(d) => s.outputs.displays = d,
-        OutputEvent::Themes(t) => {
-            crate::apply(s, Input::ThemesAvailable(t.iter().map(|t| t.name.clone()).collect()));
-            s.outputs.themes = t;
-        }
         OutputEvent::Audience(yes) => {
             crate::apply(s, Input::OutputsAvailable(yes));
             if yes && !s.core.on_air {

@@ -5,7 +5,7 @@
 use rhema_core::{Action, OperatorVia};
 use rune::{Key, KeyEvent, Mods, Tx};
 
-use crate::{AppState, dispatch, escape, outputs, toggle_listening};
+use crate::{AppState, dispatch, escape, outputs, themes, toggle_listening};
 
 /// Every binding, for the shortcut sheet and tooltips (UI-98).
 pub const BINDINGS: &[(&str, &str)] = &[
@@ -42,13 +42,18 @@ pub const SEARCH_KEY: &str = "bible-search";
 ///
 /// Rune keeps keys that belong to an input-method composition away from this hook.
 pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.themes.is_open()
+        && let Some(consumed) = themes::on_key(s, ev, tx)
+    {
+        return consumed;
+    }
     // Chords work everywhere, even in a field.
     if let Key::Command(c) = ev.key {
         if c != 'k' {
             return false;
         }
         // A question waits for its answer; menus give way to the search field.
-        if s.ui.confirm.is_none() && s.outputs.ask.is_none() {
+        if s.ui.confirm.is_none() && s.outputs.ask.is_none() && s.ui.data.dialog().is_none() {
             crate::outputs::close(s);
             s.outputs.menu_open = false;
             s.ui.picker_open = false;
@@ -82,7 +87,8 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return false;
     }
-    if s.outputs.ask.is_some() {
+    // Questions about saved data are answered with their own buttons.
+    if s.outputs.ask.is_some() || s.ui.data.dialog().is_some() {
         return false; // answered with its buttons, never by a stray Enter
     }
     if s.outputs.menu_open {

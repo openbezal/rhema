@@ -5,6 +5,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+pub use rhema_core::RunId;
 use rhema_core::{
     AutoKind, Input as CoreInput, Passage, PassageRef, Seen, SessionRev, TranslationCode,
     VerseLookup,
@@ -20,10 +21,6 @@ use crate::text;
 
 /// Per-VerseKey duplicate window (DET-73).
 pub const DEDUP_MS: Millis = 2_500;
-
-/// Transcription run token: bumped by every successful STT start (ARCH §4).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RunId(pub u64);
 
 /// A Deepgram partial or final.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,6 +87,8 @@ pub enum Input {
     },
     /// The primary translation changed (operator or voice switch confirmed by Core).
     SetPrimary(TranslationCode),
+    /// The operator stopped following the reading; the next accepted reference starts it again.
+    StopReading,
     SetSettings(Settings),
 }
 
@@ -278,6 +277,10 @@ impl Detector {
             }
             Input::SetPrimary(code) => {
                 self.settings.primary = code;
+                Output::default()
+            }
+            Input::StopReading => {
+                self.reading = Reading::default();
                 Output::default()
             }
             Input::SetSettings(s) => {

@@ -52,7 +52,7 @@ impl OutputsControl for Fake {
 }
 
 fn app() -> (AppState, Fake) {
-    let mut s = AppState::new(Core::new(TranslationCode::new("KJV").unwrap()), Services { bible: Arc::new(NoBible), effects: Box::new(NoEffects) });
+    let mut s = AppState::new(Core::new(TranslationCode::new("KJV").unwrap()), Services { bible: Arc::new(NoBible), effects: Box::new(NoEffects), themes: Box::new(crate::themes::BuiltinsOnly) });
     let fake = Fake::default();
     s.outputs.control = Some(Box::new(fake.clone()));
     (s, fake)

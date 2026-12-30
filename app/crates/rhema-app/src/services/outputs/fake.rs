@@ -12,6 +12,7 @@ use super::{FakeNdi, ScreenHost, ScreenWindow, WindowState};
 
 #[derive(Default)]
 pub struct FakeWindow {
+    #[cfg_attr(not(test), expect(dead_code, reason = "tests look at it"))]
     pub id: Option<OutputId>,
     pub on: DisplayKey,
     pub shown: bool,
@@ -112,7 +113,7 @@ pub fn demo_settings() -> OutputSettings {
     OutputSettings {
         outputs: vec![
             OutputSpec { main: true, display: Some(display("demo:2", "Epson projector", (1920, 1080), 3024)), ..spec(1, "Main screen", rhema_program::theme::CLASSIC_DARK) },
-            OutputSpec { see_through: true, ..ndi(spec(2, "Stream lower thirds", rhema_program::theme::LOWER_THIRDS)) },
+            OutputSpec { see_through: true, ..ndi(spec(2, "Livestream", rhema_program::theme::LOWER_THIRDS)) },
             ndi(spec(3, "Overflow room", rhema_program::theme::MODERN_LIGHT)),
         ],
         monitor: None,

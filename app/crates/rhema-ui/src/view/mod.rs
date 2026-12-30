@@ -2,11 +2,13 @@
 
 mod bible;
 pub use bible::{LIST_KEY, verse_key};
+mod data;
 mod detections;
 mod hearing;
 mod outputs;
 pub use outputs::screen_window;
 mod screens;
+pub mod themes;
 mod widgets;
 
 use rhema_core::{Action, OperatorVia};
@@ -76,9 +78,12 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let t = &*NAVE;
     let (w, hgt) = cx.window_size();
     let lead = cx.chrome_insets().leading;
+    let banners = data::banners(s);
+    let body_h = hgt - data::BANNER * banners.len() as f32;
     let body = match s.ui.product {
-        _ if s.outputs.open => outputs::screen(s, w, hgt),
-        Product::Bible => desk_columns(s, w, hgt),
+        _ if s.themes.is_open() => themes::screen(s, w, (body_h - sp::TOP_BAR - sp::S2).max(0.0)),
+        _ if s.outputs.open => outputs::screen(s, w, body_h),
+        Product::Bible => desk_columns(s, w, body_h),
         Product::Songs => coming_soon("Songs"),
         Product::Streaming => coming_soon("Streaming"),
     };
@@ -89,9 +94,14 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .fill(t.bg)
         .child(atmos(w, hgt))
         .child(top_bar(s, lead))
+        .children(banners)
         .child(body.grow(1.0).min_h(0.0));
+    root = root.children(themes::overlays(s, hgt));
     if s.ui.help_open {
         root = root.child(help_sheet());
+    }
+    if let Some(d) = s.ui.data.dialog() {
+        root = root.child(data::dialog(s, d, hgt));
     }
     if let Some(c) = &s.ui.confirm {
         root = root.child(confirm_dialog(&c.question));
@@ -135,7 +145,7 @@ fn top_bar(s: &AppState, lead: f32) -> El {
             .children((0..3).map(|_| dot(12.0, t.dot)))
     };
     let product = |label: &'static str, p: Product| {
-        let on = s.ui.product == p;
+        let on = s.ui.product == p && !s.themes.is_open();
         let mut item = row()
             .key(format!("product-{}", label.to_lowercase()))
             .role("tab")
@@ -154,7 +164,7 @@ fn top_bar(s: &AppState, lead: f32) -> El {
             )
             .on_press(move |s: &mut AppState| {
                 crate::outputs::close(s);
-                s.ui.product = p;
+                themes::to_product(s, p);
             });
         if on {
             item = item.fill(t.raise).box_shadow(rune::Shadow {
@@ -263,8 +273,16 @@ fn top_bar(s: &AppState, lead: f32) -> El {
             "clear",
             "Clear",
             cleared,
-            "Clear the text, keep the background (C)",
-            Action::Clear,
+            if s.core.before_clear.is_some() {
+                "Bring the verse back"
+            } else {
+                "Clear the text, keep the background (C)"
+            },
+            // Only this button restores: C and Esc always mean "take it off".
+            match s.core.before_clear {
+                Some(p) if cleared => Action::PresentPassage(p),
+                _ => Action::Clear,
+            },
         ));
 
     row()
@@ -279,17 +297,23 @@ fn top_bar(s: &AppState, lead: f32) -> El {
         .child(products)
         .child(grow())
         .child(state)
+        .child(
+            button(Some("New session"), None, Variant::Quiet, Size::Regular)
+                .key("new-session")
+                .help("Finish this service and start a new one")
+                .on_press(|s: &mut AppState| crate::data::open_new_session(s)),
+        )
         .child(outputs_button(s))
         .child(
             button(
                 Some("Themes"),
                 Some(&icons::PALETTE),
-                Variant::Quiet,
+                if s.themes.is_open() { Variant::Neutral } else { Variant::Quiet },
                 Size::Regular,
             )
             .key("themes")
             .help("Themes")
-            .on_press(|s: &mut AppState| s.toast("Themes are not built yet")),
+            .on_press(themes::toggle),
         )
         .child(
             button(None, Some(&icons::GEAR), Variant::Quiet, Size::Regular)
@@ -327,13 +351,13 @@ fn desk_columns(s: &AppState, w: f32, hgt: f32) -> El {
         .min_h(0.0)
         .child(
             column(c1)
-                .child(hearing::transcript(s, body_h))
+                .child(hearing::transcript(s, c1, body_h))
                 .child(hearing::queue(s, body_h)),
         )
         .child(
             column(c2)
-                .child(detections::direct(s))
-                .child(detections::paraphrases(s, c2, body_h)),
+                .child(detections::direct(s, c2))
+                .child(detections::paraphrases(s, c2)),
         )
         .child(column(c3).child(bible::panel(s, c3)))
         .child(

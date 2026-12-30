@@ -111,10 +111,10 @@ fn desk_with(settings: OutputSettings, fake: bool) -> Desk {
         r.displays = vec![laptop(), projector()];
         r.desk = Some(laptop());
     }
-    let options = Options { ndi: ndi_e2e::runtime(), fake_ndi: fake.then(|| net.fake()), store: Box::new(MemoryStore(settings)), wake: Arc::new(|| {}) };
+    let options = Options { ndi: ndi_e2e::runtime(), fake_ndi: fake.then(|| net.fake()), settings, wake: Arc::new(|| {}) };
     let handle = OutputsHandle::start(options, Box::new(room.clone())).unwrap();
     let svc = handle.service().clone();
-    let mut rt = crate::app_with(false, move || Some(handle)).headless_runtime((1512.0, 945.0), Env::new(true, 1.0));
+    let mut rt = crate::app(crate::Setup { outputs: Some(Box::new(move || Some(handle))), ..Default::default() }, |_| None).headless_runtime((1512.0, 945.0), Env::new(true, 1.0));
     rt.frame(1.0 / 60.0);
     Desk { rt, net, room, svc }
 }
