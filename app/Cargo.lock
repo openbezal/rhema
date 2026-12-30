@@ -965,10 +965,18 @@ dependencies = [
 name = "rhema-app"
 version = "0.1.0"
 dependencies = [
+ "rhema-audio",
  "rhema-bible",
  "rhema-core",
+ "rhema-diag",
+ "rhema-remote",
+ "rhema-store",
  "rhema-ui",
  "rune",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]
