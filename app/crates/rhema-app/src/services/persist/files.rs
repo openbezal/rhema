@@ -13,11 +13,11 @@ use rhema_store::restore::{self, Preconditions};
 use rhema_store::sections::{self, BibleSection, Section, TranslationSelection};
 use rhema_store::{write_atomic, write_json_document};
 use rhema_ui::data::{DataEvent, ImportReady};
-use rune::credentials::Credentials;
 use serde_json::Value;
 
 use super::sessions::VERSION;
-use crate::services::{Emit, keys};
+use crate::services::Emit;
+use crate::services::keys::{self, KeyStore};
 
 fn write_preferences(snap: &Snapshot, path: &Path) -> Result<(), String> {
     let doc = PreferencesDocument::from_profile(snap, VERSION, &clock::now()).map_err(|e| e.to_string())?;
@@ -101,7 +101,13 @@ pub fn import(
 
 /// Collects and writes the diagnostics file on its own thread: reading the secrets to scrub can
 /// make the system ask the operator, and the journal must not wait for that.
-pub fn export_diagnostics(path: PathBuf, logs: PathBuf, store: Credentials, sections: Vec<(String, Value)>, emit: Emit) {
+pub fn export_diagnostics(
+    path: PathBuf,
+    logs: PathBuf,
+    store: KeyStore,
+    sections: Vec<(String, Value)>,
+    emit: Emit,
+) {
     let report = emit.clone();
     let spawned = std::thread::Builder::new().name("diagnostics".into()).spawn(move || {
         let r = write_diagnostics(&path, &logs, &store, sections);
@@ -115,10 +121,16 @@ pub fn export_diagnostics(path: PathBuf, logs: PathBuf, store: Credentials, sect
     }
 }
 
-fn write_diagnostics(path: &Path, logs: &Path, store: &Credentials, sections: Vec<(String, Value)>) -> std::io::Result<()> {
+fn write_diagnostics(
+    path: &Path,
+    logs: &Path,
+    store: &KeyStore,
+    sections: Vec<(String, Value)>,
+) -> std::io::Result<()> {
     let mut secrets: Vec<String> = std::env::var("DEEPGRAM_API_KEY").into_iter().collect();
+    secrets.extend(store.session().map(|k| k.expose(|k| k.trim().to_owned())));
     for account in [keys::DEEPGRAM_KEY, keys::REMOTE_TOKEN] {
-        match keys::read(store, account) {
+        match keys::read(&store.store, account) {
             Ok(found) => secrets.extend(found),
             Err(e) => tracing::warn!(target: "rhema::persist", "could not read {account} to scrub it: {e}"),
         }

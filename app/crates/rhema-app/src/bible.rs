@@ -4,12 +4,14 @@
 //! All translations are loaded at startup (about 5 MB each), so switching primary or secondary
 //! never waits on the disk and Present always resolves inside `Core::apply` (ARCH §3).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rhema_bible::{BibleDb, BibleError, VerseStore};
 use rhema_core::{PassageRef, TranslationCode, VerseLookup};
 use rhema_ui::BibleView;
+use rhema_ui::bible::Translation;
 
 use crate::services::listen::search::BibleSearch;
 
@@ -18,18 +20,37 @@ pub struct RealBible {
     /// `rusqlite::Connection` is not `Sync`; search is rare and short, so a mutex is enough.
     db: Mutex<BibleDb>,
     order: Vec<TranslationCode>,
+    titles: BTreeMap<TranslationCode, Translation>,
 }
 
 impl RealBible {
     pub fn open(path: &Path) -> Result<Self, BibleError> {
         let db = BibleDb::open(path)?;
         let catalog = db.catalog().clone();
-        let order: Vec<TranslationCode> = catalog.translations.iter().map(|t| t.code.clone()).collect();
+        let order: Vec<TranslationCode> = catalog
+            .translations
+            .iter()
+            .map(|t| t.code.clone())
+            .collect();
+        let about = |t: &rhema_bible::TranslationInfo| Translation {
+            title: t.title.clone(),
+            licence: t.license.clone(),
+        };
+        let titles = catalog
+            .translations
+            .iter()
+            .map(|t| (t.code.clone(), about(t)))
+            .collect();
         let mut store = VerseStore::with_lru(catalog, order.len());
         for code in &order {
             store.insert(db.load_translation(code)?);
         }
-        Ok(Self { store, db: Mutex::new(db), order })
+        Ok(Self {
+            store,
+            db: Mutex::new(db),
+            order,
+            titles,
+        })
     }
 
     /// Paraphrase search on a connection of its own.
@@ -59,6 +80,9 @@ impl VerseLookup for RealBible {
 impl BibleView for RealBible {
     fn translations(&self) -> Vec<TranslationCode> {
         self.order.clone()
+    }
+    fn about(&self, code: &TranslationCode) -> Option<Translation> {
+        self.titles.get(code).cloned()
     }
     fn book_name(&self, code: &TranslationCode, book: u8) -> String {
         self.store

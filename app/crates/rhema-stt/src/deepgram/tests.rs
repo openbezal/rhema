@@ -9,7 +9,6 @@ use rhema_core::SessionRev;
 
 use super::*;
 use crate::event::Tagged;
-use crate::key::ApiKey;
 use crate::provider::{RunId, StopOutcome};
 
 enum Script {
@@ -833,4 +832,21 @@ async fn dropping_start_cancels_the_run() {
     assert_eq!(texts(&server.sent()), vec![r#"{"type":"CloseStream"}"#]);
     sleep(Duration::from_secs(30)).await;
     assert_eq!(h.connects(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn checking_a_key_sends_no_audio_and_tells_the_answers_apart() {
+    let h = harness(vec![
+        accept(),
+        Script::Fail(SttFailure::KeyRejected),
+        Script::Fail(SttFailure::NoCredit),
+        Script::Hang,
+    ]);
+    let key = || ApiKey::new("dg-secret").unwrap();
+    assert_eq!(h.provider.check_key(key()).await, Ok(()));
+    assert!(h.server().await.sent().is_empty());
+    assert_eq!(h.provider.check_key(key()).await, Err(SttFailure::KeyRejected));
+    assert_eq!(h.provider.check_key(key()).await, Err(SttFailure::NoCredit));
+    assert_eq!(h.provider.check_key(key()).await, Err(SttFailure::ConnectTimeout));
+    assert!(h.transport.urls.lock().unwrap().iter().all(|u| !u.contains("secret")));
 }

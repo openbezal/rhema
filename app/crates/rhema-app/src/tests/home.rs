@@ -15,7 +15,9 @@ use rune::{Env, Runtime};
 use tempfile::TempDir;
 
 use crate::demo::DemoBible;
+use crate::services::keys::KeyStore;
 use crate::services::persist::Config;
+use crate::services::themes::disk::Shelf;
 
 /// The sample text under three translation codes.
 struct ThreeBibles(DemoBible);
@@ -73,7 +75,8 @@ impl Home {
             dir: self.data(),
             logs: self.path("logs"),
             old_app: self.old_app(),
-            keys: self.keys.clone(),
+            keys: KeyStore::with_environment(self.keys.clone(), || None),
+            themes: Shelf::default(),
             microphones: || vec!["MacBook Pro Microphone".into()],
             real_bible: true,
         }

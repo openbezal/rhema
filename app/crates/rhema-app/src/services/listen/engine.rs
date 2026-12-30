@@ -14,7 +14,10 @@ use rhema_detect::keyterms::{DEEPGRAM_CAP, keyterms};
 use rhema_stt::{RunToken, SttEvent, SttProvider, SttRunConfig, SttStatus, Tagged};
 use rhema_ui::apply;
 use rhema_ui::listening::Meter;
+use rhema_ui::settings::MicOptions;
+use tokio::sync::watch;
 
+use super::mic::{self, Side};
 use super::{Deps, Desk, desk, detect, key::KeySource, wording};
 
 /// While there is no microphone, look for one this often.
@@ -38,8 +41,17 @@ pub struct Start {
     pub first_utterance: u64,
 }
 
-pub fn spawn<B: Backend>(deps: Deps<B>, desk: Desk, detect: flume::Sender<detect::Work>) -> flume::Sender<Command> {
+/// The ways to reach the engine from the UI thread.
+pub struct Ends {
+    pub commands: flume::Sender<Command>,
+    pub settings: flume::Sender<Side>,
+    pub mic: watch::Sender<MicOptions>,
+}
+
+pub fn spawn<B: Backend>(deps: Deps<B>, desk: Desk, detect: flume::Sender<detect::Work>) -> Ends {
     let (tx, rx) = flume::bounded(64);
+    let (settings, asked) = flume::bounded(64);
+    let (mic, options) = watch::channel(MicOptions::default());
     let engine = Arc::new(Engine {
         capturer: Capturer::new(deps.backend),
         capture: deps.capture,
@@ -47,31 +59,46 @@ pub fn spawn<B: Backend>(deps: Deps<B>, desk: Desk, detect: flume::Sender<detect
         key: deps.key,
         desk,
         detect,
+        options,
+        mic_free: tokio::sync::Mutex::new(()),
         utterance: AtomicU64::new(0),
     });
-    let spawned = std::thread::Builder::new().name("rhema-listen".into()).spawn(move || {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .thread_name("rhema-listen-io")
-            .thread_keep_alive(Duration::from_secs(1))
-            .build();
-        match rt {
-            Ok(rt) => rt.block_on(engine.serve(&rx)),
-            Err(e) => tracing::error!(target: "listen", "could not start: {e}"),
-        }
-    });
+    let spawned = std::thread::Builder::new()
+        .name("rhema-listen".into())
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .thread_name("rhema-listen-io")
+                .thread_keep_alive(Duration::from_secs(1))
+                .build();
+            match rt {
+                Ok(rt) => rt.block_on(async {
+                    tokio::spawn(engine.clone().serve_settings(asked));
+                    engine.serve(&rx).await;
+                }),
+                Err(e) => tracing::error!(target: "listen", "could not start: {e}"),
+            }
+        });
     if let Err(e) = spawned {
         tracing::error!(target: "listen", "could not start: {e}");
     }
-    tx
+    Ends {
+        commands: tx,
+        settings,
+        mic,
+    }
 }
 
-struct Engine<B: Backend> {
-    capturer: Capturer<B>,
-    capture: CaptureConfig,
-    provider: Arc<dyn SttProvider>,
-    key: KeySource,
-    desk: Desk,
+pub struct Engine<B: Backend> {
+    pub capturer: Capturer<B>,
+    /// What the operator cannot choose; [`mic::capture`] adds the rest.
+    pub capture: CaptureConfig,
+    pub options: watch::Receiver<MicOptions>,
+    /// Held by whoever has the microphone open: a run or a level test.
+    pub mic_free: tokio::sync::Mutex<()>,
+    pub provider: Arc<dyn SttProvider>,
+    pub key: KeySource,
+    pub desk: Desk,
     detect: flume::Sender<detect::Work>,
     /// Number of the sentence being heard. Never reused in a session, across runs either.
     utterance: AtomicU64,
@@ -139,7 +166,10 @@ impl<B: Backend> Engine<B> {
         if token.is_cancelled() {
             return None;
         }
-        self.utterance.fetch_max(start.first_utterance, Ordering::Relaxed);
+        self.utterance
+            .fetch_max(start.first_utterance, Ordering::Relaxed);
+        // A level test was told to stop when listening was asked for; it is closing.
+        let _mine = self.mic_free.lock().await;
         let capture = match self.clone().open_mic().await {
             Ok(c) => c,
             Err(_) if token.is_cancelled() => return None,
@@ -154,7 +184,10 @@ impl<B: Backend> Engine<B> {
     }
 
     async fn open_mic(self: Arc<Self>) -> Result<CaptureHandle, CaptureError> {
-        let cfg = CaptureConfig { transcribing: true, ..self.capture.clone() };
+        let cfg = CaptureConfig {
+            transcribing: true,
+            ..mic::capture(&self.capture, &self.options.borrow())
+        };
         // Can take seconds while a busy microphone is retried.
         tokio::task::spawn_blocking(move || self.capturer.start(cfg))
             .await
@@ -172,6 +205,9 @@ impl<B: Backend> Engine<B> {
         let mut run = None;
         let mut connecting = true;
         let mut why = None;
+        let mut options = self.options.clone();
+        // Whatever changed while the microphone was opening is in this first look.
+        apply_options(&capture, &options.borrow_and_update());
         loop {
             tokio::select! {
                 biased;
@@ -197,6 +233,7 @@ impl<B: Backend> Engine<B> {
                     }
                     Ok(e) => self.microphone(start, e),
                 },
+                Ok(()) = options.changed() => apply_options(&capture, &options.borrow_and_update()),
                 () = token.cancelled() => break,
             }
         }
@@ -282,7 +319,13 @@ impl<B: Backend> Engine<B> {
     }
 }
 
-async fn close_mic(capture: CaptureHandle) {
+/// Volume and channel change while listening; another microphone waits for the next start.
+pub fn apply_options(capture: &CaptureHandle, m: &MicOptions) {
+    capture.set_gain_db(mic::gain_db(m));
+    capture.set_channel_mode(mic::channel_mode(m));
+}
+
+pub async fn close_mic(capture: CaptureHandle) {
     match tokio::task::spawn_blocking(move || capture.stop()).await {
         Ok(Ok(())) => {}
         Ok(Err(e)) => tracing::error!(target: "listen", "closing the microphone: {e}"),
@@ -291,6 +334,6 @@ async fn close_mic(capture: CaptureHandle) {
 }
 
 /// Meter position for a level: −60 dBFS is empty, −12 is full, so ordinary speech reaches the middle.
-fn loudness(dbfs: f32) -> f32 {
+pub fn loudness(dbfs: f32) -> f32 {
     ((dbfs + 60.0) / 48.0).clamp(0.0, 1.0)
 }

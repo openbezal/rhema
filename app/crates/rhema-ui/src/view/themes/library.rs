@@ -22,6 +22,8 @@ pub trait ThemeLibrary {
     fn export(&self, id: &str, file: &Path) -> Result<(), String>;
     /// Take in a background image and return its asset id.
     fn add_image(&mut self, file: &Path) -> Result<String, String>;
+    /// Read the saved themes again: they, or their images, have arrived from the disk.
+    fn reload(&mut self) {}
     /// `wanted`, or `wanted 2`, `wanted 3`… when that name is taken.
     fn free_name(&self, wanted: &str) -> String;
 }

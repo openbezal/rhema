@@ -1,0 +1,66 @@
+//! Every keyboard shortcut, on one page.
+
+use rune::{El, col, row, text};
+
+use super::super::widgets::{zone, zone_header};
+use super::parts::{body, half, note};
+use crate::keymap::{BUILDER, GROUPS};
+use crate::theme::{NAVE, r, sp, ty};
+
+type Group = (&'static str, &'static [(&'static str, &'static str)]);
+
+pub fn view(room: f32, hgt: f32) -> El {
+    let w = half(room);
+    let column = |key: &str, title: &str, groups: Vec<Group>, about: &str| {
+        zone(key).w(w).h(hgt).child(zone_header(title, None)).child(
+            body(&format!("{key}-list"))
+                .children(groups.into_iter().map(group))
+                .child(note(about)),
+        )
+    };
+    let [screen, preview, listening, rhema] = GROUPS else {
+        return col();
+    };
+    row()
+        .gap(sp::S2)
+        .child(column(
+            "shortcuts-service",
+            "During the service",
+            vec![*screen, *preview],
+            "Single keys work when no field is being typed in.",
+        ))
+        .child(column(
+            "shortcuts-rest",
+            "Listening and the rest",
+            vec![*listening, *rhema, BUILDER],
+            "In Settings and Themes only L, B and C change what is on screen.",
+        ))
+}
+
+fn group((title, keys): Group) -> El {
+    let t = &*NAVE;
+    super::parts::group(
+        title,
+        [col().gap(2.0).children(keys.iter().map(|(k, what)| {
+            row()
+                .h(28.0)
+                .gap(sp::S4)
+                .items_center()
+                .child(row().w(120.0).gap(sp::S1).children(k.split("  ").map(cap)))
+                .child(text(*what).font(ty::BASE).color(t.soft).truncate())
+        }))],
+    )
+}
+
+fn cap(k: &str) -> El {
+    let t = &*NAVE;
+    row()
+        .h(22.0)
+        .min_w(22.0)
+        .px(6.0)
+        .radius(r::XS)
+        .items_center()
+        .justify_center()
+        .fill(t.raise)
+        .child(text(k.to_owned()).font(ty::META_STRONG).color(t.ink))
+}

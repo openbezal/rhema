@@ -5,9 +5,20 @@
 use rhema_core::canon::{self, BOOKS};
 use rhema_core::{Passage, PassageRef, TranslationCode, VerseLookup};
 
+/// What Settings says about a translation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Translation {
+    pub title: String,
+    pub licence: String,
+}
+
 pub trait BibleView: VerseLookup {
     /// Installed translation codes, in picker order.
     fn translations(&self) -> Vec<TranslationCode>;
+    /// The translation's full name and who allows its use, where known.
+    fn about(&self, _code: &TranslationCode) -> Option<Translation> {
+        None
+    }
     /// The book's display name in `code`; English canon name by default.
     fn book_name(&self, _code: &TranslationCode, book: u8) -> String {
         canon::book(book).map_or_else(|| "?".to_owned(), |b| b.english.to_owned())

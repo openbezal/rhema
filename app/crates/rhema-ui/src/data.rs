@@ -3,13 +3,16 @@
 //! `rhema-app`. The desk never touches a file; it sends a [`DataRequest`] through the
 //! [`EffectSink`](crate::EffectSink) and is told what happened by a [`DataEvent`].
 
+use std::collections::VecDeque;
 use std::net::IpAddr;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use rhema_core::{Action, Input, OperatorVia, Outcome, Preferences, SavedSession, TranslationCode};
-use rune::{FileDialogOptions, LocalTime, Tx};
+use rune::{FileDialogOptions, LocalTime, SecretString, Tx};
 
-use crate::{AppState, apply, dispatch};
+use crate::settings::{self, KeyRequest, KeyState, MicInfo, Options};
+use crate::{AppState, apply, dispatch, themes};
 
 /// Session files the operator can save (STT-65, STT-69).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,7 +66,10 @@ pub struct SummaryLine {
 /// Remote control settings (CTL §3). Off, and this computer only, until the operator says otherwise.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteSettings {
-    pub on: bool,
+    /// Commands over the web address (Companion, scripts, web pages).
+    pub http: bool,
+    /// OSC messages (lighting desks, show control).
+    pub osc: bool,
     pub other_devices: bool,
     pub http_port: u16,
     pub osc_port: u16,
@@ -71,9 +77,22 @@ pub struct RemoteSettings {
     pub osc_from: Vec<IpAddr>,
 }
 
+impl RemoteSettings {
+    pub fn on(&self) -> bool {
+        self.http || self.osc
+    }
+}
+
 impl Default for RemoteSettings {
     fn default() -> Self {
-        Self { on: false, other_devices: false, http_port: 8080, osc_port: 8000, osc_from: Vec::new() }
+        Self {
+            http: false,
+            osc: false,
+            other_devices: false,
+            http_port: 8080,
+            osc_port: 8000,
+            osc_from: Vec::new(),
+        }
     }
 }
 
@@ -82,13 +101,51 @@ pub enum RemoteState {
     #[default]
     Off,
     On {
-        http: String,
-        osc: String,
-        /// What another device must send; `None` when only this computer can connect.
-        token: Option<String>,
+        /// Addresses being listened on; `None` for a way in that is turned off.
+        http: Option<String>,
+        osc: Option<String>,
+        /// This computer's address on the network, when other devices can connect.
+        host: Option<String>,
+        /// What another device must send over HTTP; `None` when only this computer can connect.
+        token: Option<Secret>,
     },
     Failed(String),
 }
+
+/// A key or access code on its way between the desk and the services. It prints as nothing.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(Arc<SecretString>);
+
+impl Secret {
+    pub fn new(s: impl Into<SecretString>) -> Self {
+        Self(Arc::new(s.into()))
+    }
+    pub fn expose<R>(&self, f: impl FnOnce(&str) -> R) -> R {
+        self.0.expose_secret(f)
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(hidden)")
+    }
+}
+
+/// One command remote control received, for the list in Settings (CTL-30).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteCommand {
+    /// Unix milliseconds.
+    pub at_ms: i64,
+    /// "HTTP" or "OSC".
+    pub way: String,
+    pub from: String,
+    pub command: String,
+    /// What became of it.
+    pub said: String,
+}
+
+/// How many commands the list keeps.
+pub const COMMANDS_KEPT: usize = 50;
 
 /// What must hold before preferences can be imported (DATA-64).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,7 +178,26 @@ pub enum DataRequest {
     /// Settings or themes saved by Rhema. `primary` answers "that translation is not installed".
     ImportFile { path: PathBuf, primary: Option<TranslationCode>, ready: ImportReady },
     ExportDiagnostics(PathBuf),
-    Remote { settings: RemoteSettings, save: bool },
+    Remote {
+        settings: RemoteSettings,
+        save: bool,
+    },
+    /// Replace the access code; devices using the old one stop working.
+    NewRemoteCode,
+    /// Settings kept outside `Core`. `save` is false when they were just loaded.
+    Options {
+        options: Options,
+        save: bool,
+    },
+    Key(KeyRequest),
+    /// List the connected microphones.
+    Microphones,
+    /// Open the microphone for its level only, or close it again.
+    TestMicrophone(bool),
+    /// Ask again about the import from the previous Rhema.
+    OfferOldApp {
+        ready: ImportReady,
+    },
 }
 
 /// What the data services tell the desk.
@@ -129,9 +205,31 @@ pub enum DataRequest {
 pub enum DataEvent {
     /// Saved preferences, at launch or after an import.
     Preferences(Preferences),
-    OfferImport { has_key: bool },
-    Imported { summary: Vec<SummaryLine> },
-    ChooseTranslation { reason: String, import: Option<PathBuf> },
+    /// Where this computer keeps Rhema's data, and whether the previous Rhema left settings here.
+    Folder {
+        dir: PathBuf,
+        old_app: bool,
+    },
+    /// The saved themes, or their images, have been read.
+    Themes {
+        unreadable: usize,
+    },
+    Options(Options),
+    Key(KeyState),
+    KeyChecked(Result<(), String>),
+    Microphones(Result<Vec<MicInfo>, String>),
+    /// `later`: asked for in Settings, not at the first launch.
+    OfferImport {
+        has_key: bool,
+        later: bool,
+    },
+    Imported {
+        summary: Vec<SummaryLine>,
+    },
+    ChooseTranslation {
+        reason: String,
+        import: Option<PathBuf>,
+    },
     Recovered(SessionCounts),
     /// `clock_ms` is how long ago the session began, so "4 min ago" stays true.
     Restored { session: Box<SavedSession>, clock_ms: u64 },
@@ -152,7 +250,11 @@ pub enum DataEvent {
 /// A question or a summary in front of the desk.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Dialog {
-    Import { has_key: bool, move_key: bool },
+    Import {
+        has_key: bool,
+        move_key: bool,
+        later: bool,
+    },
     ImportSummary(Vec<SummaryLine>),
     ChooseTranslation { reason: String, import: Option<PathBuf> },
     NewSession(NewSession),
@@ -187,6 +289,7 @@ impl Dialog {
 }
 
 #[derive(Default)]
+#[derive(Debug)]
 pub struct DataUi {
     /// Open questions, the one on screen first.
     dialogs: Vec<Dialog>,
@@ -197,6 +300,13 @@ pub struct DataUi {
     pub not_saving: Option<String>,
     pub remote: RemoteSettings,
     pub remote_state: RemoteState,
+    /// Newest first.
+    pub commands: VecDeque<RemoteCommand>,
+    /// Where data is kept; `None` in a demo, which keeps nothing.
+    pub folder: Option<PathBuf>,
+    pub old_app: bool,
+    /// Saved themes that could not be read. They are kept in the file, untouched.
+    pub unreadable_themes: usize,
 }
 
 impl DataUi {
@@ -224,6 +334,11 @@ impl DataUi {
         })
     }
 
+    pub fn received(&mut self, c: RemoteCommand) {
+        self.commands.truncate(COMMANDS_KEPT - 1);
+        self.commands.push_front(c);
+    }
+
     pub fn toggle_move_key(&mut self) {
         if let Some(Dialog::Import { move_key, .. }) = self.dialogs.first_mut() {
             *move_key = !*move_key;
@@ -245,8 +360,13 @@ pub fn answer(s: &mut AppState, req: DataRequest) {
 pub fn dismiss(s: &mut AppState) {
     match s.ui.data.dialog() {
         Some(Dialog::NewSession(n)) if n.busy => {}
-        Some(Dialog::NewSession(_) | Dialog::ImportSummary(_) | Dialog::ResetSettings) => s.ui.data.close(),
-        Some(Dialog::ChooseTranslation { import: Some(_), .. }) => s.ui.data.close(),
+        Some(Dialog::NewSession(_) | Dialog::ImportSummary(_) | Dialog::ResetSettings) => {
+            s.ui.data.close()
+        }
+        Some(Dialog::ChooseTranslation {
+            import: Some(_), ..
+        }) => s.ui.data.close(),
+        Some(Dialog::Import { later: true, .. }) => answer(s, DataRequest::StartFresh),
         _ => {}
     }
 }
@@ -356,11 +476,28 @@ pub fn open_import(tx: &mut Tx) {
 }
 
 pub fn import_file(s: &mut AppState, path: PathBuf, primary: Option<TranslationCode>) {
-    let ready = ImportReady {
+    let ready = ready(s);
+    ask(
+        s,
+        DataRequest::ImportFile {
+            path,
+            primary,
+            ready,
+        },
+    );
+}
+
+fn ready(s: &AppState) -> ImportReady {
+    ImportReady {
         stopped: !s.core.listening && s.core.run.is_none(),
         off_air: !s.core.on_air,
-    };
-    ask(s, DataRequest::ImportFile { path, primary, ready });
+    }
+}
+
+/// Settings › Import from the previous Rhema.
+pub fn open_old_import(s: &mut AppState) {
+    let ready = ready(s);
+    ask(s, DataRequest::OfferOldApp { ready });
 }
 
 /// Settings › Remote control. Saved, and applied at once.
@@ -378,8 +515,16 @@ pub fn receive(s: &mut AppState, ev: DataEvent, tx: &mut Tx) {
             apply(s, Input::PreferencesLoaded(p));
             s.ui.data.loaded = true;
         }
-        DataEvent::OfferImport { has_key } => s.ui.data.open(Dialog::Import { has_key, move_key: false }),
-        DataEvent::Imported { summary } => s.ui.data.open(Dialog::ImportSummary(summary)),
+        DataEvent::OfferImport { has_key, later } => s.ui.data.open(Dialog::Import {
+            has_key,
+            move_key: false,
+            later,
+        }),
+        DataEvent::Imported { summary } => {
+            s.ui.data.open(Dialog::ImportSummary(summary));
+            // The key may have come along.
+            ask(s, DataRequest::Key(KeyRequest::Look));
+        }
         DataEvent::ChooseTranslation { reason, import } => {
             s.ui.data.open(Dialog::ChooseTranslation { reason, import });
         }
@@ -432,7 +577,34 @@ pub fn receive(s: &mut AppState, ev: DataEvent, tx: &mut Tx) {
             }
             s.ui.data.remote_state = state;
         }
+        DataEvent::Folder { dir, old_app } => {
+            s.ui.data.folder = Some(dir);
+            s.ui.data.old_app = old_app;
+        }
+        DataEvent::Themes { unreadable } => {
+            s.services.themes.reload();
+            themes::publish(s, None);
+            if unreadable > s.ui.data.unreadable_themes {
+                s.toast(format!(
+                    "{} The file was left as it is.",
+                    unreadable_themes(unreadable)
+                ));
+            }
+            s.ui.data.unreadable_themes = unreadable;
+        }
+        DataEvent::Options(o) => settings::loaded(s, o),
+        DataEvent::Key(k) => settings::key_is(s, k),
+        DataEvent::KeyChecked(r) => settings::key_checked(s, r),
+        DataEvent::Microphones(m) => s.ui.settings.mics = Some(m),
         DataEvent::Message(text) => s.toast(text),
+    }
+}
+
+/// "1 saved theme could not be read."
+pub fn unreadable_themes(n: usize) -> String {
+    match n {
+        1 => "1 saved theme could not be read.".into(),
+        n => format!("{n} saved themes could not be read."),
     }
 }
 
@@ -479,7 +651,11 @@ mod tests {
     fn settings_questions_come_before_the_session_question() {
         let mut d = DataUi::default();
         d.open(Dialog::Recovery(SessionCounts::default()));
-        d.open(Dialog::Import { has_key: true, move_key: false });
+        d.open(Dialog::Import {
+            has_key: true,
+            move_key: false,
+            later: false,
+        });
         assert!(matches!(d.dialog(), Some(Dialog::Import { .. })));
         d.close();
         d.open(Dialog::ChooseTranslation { reason: String::new(), import: None });

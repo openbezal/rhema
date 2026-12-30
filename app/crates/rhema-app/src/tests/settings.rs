@@ -1,0 +1,325 @@
+//! The Settings screen, driven as an operator would, and themes on the disk. Keys are made up and
+//! live in a credential store in memory.
+
+use std::fs;
+
+use rhema_core::{Action, ClearMode, OperatorVia};
+use rhema_program::theme::{FracRect, FreeBoxes, ImageFit, LayoutKind};
+use rhema_program::{Background, Rgba, Theme};
+use rhema_store::Profile;
+use rhema_store::profile::{OpenOutcome, PROFILE_FILE};
+use rhema_store::sections::{self, Section, ThemesSection};
+use rhema_ui::data::{self, DataRequest, RemoteState};
+use rhema_ui::settings::{self, Channel, KeyState, MicChoice, Section as Page};
+use rhema_ui::{AppState, dispatch, themes};
+use rune::{Key, Runtime};
+
+use super::home::{Home, act, code, quit, toast, until};
+use super::{click, press, settle, text_key, v};
+use crate::services::keys::{self, DEEPGRAM_KEY, REMOTE_TOKEN};
+use crate::services::themes::disk::IMAGES;
+
+const KEY: &str = "dg-SECRET-0123456789abcdef";
+
+fn show(rt: &mut Runtime<AppState>, page: Page) {
+    rt.update(|s, _| settings::open(s, page));
+    settle(rt);
+}
+
+/// Replaces what is in a number's box.
+fn type_in(rt: &mut Runtime<AppState>, id: &str, text: &str) {
+    click(rt, id);
+    assert!(rt.state.ui.settings.typing.is_some(), "{id} takes typing");
+    for c in text.chars() {
+        text_key(rt, &c.to_string());
+    }
+    press(rt, Key::Enter, false);
+}
+
+#[test]
+fn every_setting_changes_the_app_at_once_and_comes_back() {
+    let home = Home::new();
+    let mut rt = home.launch();
+    press(&mut rt, Key::Command(','), false);
+    assert!(rt.state.ui.settings.is_open(), "Cmd+, opens Settings");
+
+    show(&mut rt, Page::Verses);
+    click(&mut rt, "auto-setting");
+    click(&mut rt, "one-click");
+    click(&mut rt, "clear-mode-2");
+    click(&mut rt, "main-ESV");
+    click(&mut rt, "second-NIV");
+    type_in(&mut rt, "threshold", "72");
+    type_in(&mut rt, "kept", "7");
+    type_in(&mut rt, "kept-secs", "90");
+    show(&mut rt, Page::Listening);
+    click(&mut rt, "mic-auto-switch");
+    click(&mut rt, "mic-channel-1");
+    type_in(&mut rt, "mic-gain", "4.5");
+    let pick = MicChoice { id: "coreaudio:pulpit".into(), name: "Pulpit".into() };
+    rt.update(|s, _| settings::set_mic(s, |m| m.device = Some(pick.clone())));
+    settle(&mut rt);
+
+    let check = |s: &AppState| {
+        let c = &s.core;
+        assert!(c.auto && s.ui.one_click_live);
+        assert_eq!((c.detect_threshold, c.clear_mode), (720, ClearMode::Black));
+        assert_eq!((c.feeds.limits.capacity, c.feeds.limits.retain_ms), (7, 90_000));
+        assert_eq!((&c.primary, &c.secondary), (&code("ESV"), &Some(code("NIV"))));
+        let m = &s.ui.mic;
+        assert_eq!((m.auto_switch, m.channel, m.gain), (false, Channel::Left, 45));
+        assert_eq!(m.device, Some(MicChoice { id: "coreaudio:pulpit".into(), name: "Pulpit".into() }));
+    };
+    check(&rt.state);
+    quit(rt);
+    let mut rt = home.launch();
+    check(&rt.state);
+
+    // Reset puts them back and keeps the translations.
+    rt.update(|s, _| data::ask(s, DataRequest::ResetProfile));
+    until(&mut rt, "the reset", |s| !s.core.auto);
+    assert!(!rt.state.ui.one_click_live && rt.state.ui.mic == settings::MicOptions::default());
+    assert_eq!(rt.state.core.clear_mode, ClearMode::Transparent);
+    assert_eq!(rt.state.core.primary, code("ESV"));
+    quit(rt);
+}
+
+#[test]
+fn nothing_typed_or_pressed_in_settings_reaches_the_screen() {
+    let home = Home::new();
+    let mut rt = home.launch();
+    act(&mut rt, Action::PresentPassage(v(43, 3, 16)));
+    rt.update(|s, _| {
+        dispatch(s, Action::PreviewSet(v(45, 8, 28)), OperatorVia::Ui);
+    });
+    let before = (rt.state.core.live.clone(), rt.state.core.on_air, rt.state.core.preview);
+    show(&mut rt, Page::Verses);
+    click(&mut rt, "threshold");
+    let every = ["l", "b", "c", "q", "s", "1", " ", "[", "]", "f", "?", "/"];
+    for k in every {
+        text_key(&mut rt, k);
+    }
+    let now = |rt: &Runtime<AppState>| (rt.state.core.live.clone(), rt.state.core.on_air, rt.state.core.preview);
+    assert_eq!(now(&rt), before, "while typing");
+    press(&mut rt, Key::Escape, false);
+    assert!(rt.state.ui.settings.is_open() && rt.state.ui.settings.typing.is_none(), "Escape leaves the field first");
+    for k in [Key::Enter, Key::Right, Key::Left, Key::Down] {
+        press(&mut rt, k, false);
+    }
+    for k in ["1", " ", "q", "]", "}"] {
+        text_key(&mut rt, k);
+    }
+    assert_eq!(now(&rt), before, "with nothing focused");
+
+    show(&mut rt, Page::Listening);
+    until(&mut rt, "the key", |s| s.ui.settings.key == KeyState::Missing);
+    click(&mut rt, "key-field");
+    for k in every {
+        text_key(&mut rt, k);
+    }
+    assert_eq!(now(&rt), before, "while typing a key");
+    press(&mut rt, Key::Escape, false);
+    press(&mut rt, Key::Escape, false);
+    assert!(!rt.state.ui.settings.is_open());
+    assert_eq!(now(&rt), before, "Escape closes Settings and nothing else");
+    quit(rt);
+}
+
+#[test]
+fn a_key_is_stored_used_at_once_and_never_shown() {
+    let home = Home::new();
+    let mut rt = home.launch();
+    show(&mut rt, Page::Listening);
+    until(&mut rt, "the key", |s| s.ui.settings.key == KeyState::Missing);
+    click(&mut rt, "key-field");
+    for c in KEY.chars() {
+        text_key(&mut rt, &c.to_string());
+    }
+    let mut seen = format!("{:?}{:?}", rt.state.ui.settings.key_edit, rt.state.ui.data);
+    click(&mut rt, "key-save");
+    until(&mut rt, "the key saved", |s| s.ui.settings.key == KeyState::Saved);
+    assert_eq!(keys::read(&home.keys, DEEPGRAM_KEY).unwrap().as_deref(), Some(KEY));
+    assert!(rt.state.ui.settings.key_edit.is_empty(), "nothing left in the field");
+
+    seen += &format!("{:?}{:?}{:?}", rt.state.ui.settings.key, rt.state.ui.settings.key_check, rt.state.ui.data);
+    seen += toast(&rt.state);
+    let (prefs, diag) = (home.path("prefs.json"), home.path("diag.txt"));
+    let (a, b) = (prefs.clone(), diag.clone());
+    rt.update(|s, _| data::ask(s, DataRequest::ExportDiagnostics(b)));
+    until(&mut rt, "diagnostics", |s| toast(s) == "Diagnostics saved");
+    rt.update(|s, _| data::ask(s, DataRequest::ExportPreferences(a)));
+    until(&mut rt, "the export", |_| prefs.is_file());
+    quit(rt);
+    for f in files(home.path("")) {
+        seen += &String::from_utf8_lossy(&fs::read(f).unwrap());
+    }
+    assert!(!seen.contains("SECRET"), "the key got out");
+
+    // Removing it asks first.
+    let mut rt = home.launch();
+    show(&mut rt, Page::Listening);
+    until(&mut rt, "the key", |s| s.ui.settings.key == KeyState::Saved);
+    click(&mut rt, "key-remove");
+    assert!(keys::read(&home.keys, DEEPGRAM_KEY).unwrap().is_some());
+    click(&mut rt, "key-remove-yes");
+    until(&mut rt, "the key removed", |s| s.ui.settings.key == KeyState::Missing);
+    assert_eq!(keys::read(&home.keys, DEEPGRAM_KEY).unwrap(), None);
+    quit(rt);
+}
+
+/// Every file under `dir`.
+fn files(dir: std::path::PathBuf) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for e in fs::read_dir(dir).unwrap().flatten() {
+        if e.path().is_dir() { out.extend(files(e.path())) } else { out.push(e.path()) }
+    }
+    out
+}
+
+#[test]
+fn remote_control_opens_step_by_step_and_the_network_only_with_a_code() {
+    let home = Home::new();
+    let mut rt = home.launch();
+    show(&mut rt, Page::Remote);
+    // Any free port: the usual ones may be in use on this computer.
+    rt.update(|s, _| settings::set_remote(s, |r| (r.http_port, r.osc_port) = (0, 0)));
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.data.remote_state, RemoteState::Off);
+    click(&mut rt, "remote-http");
+    until(&mut rt, "HTTP", |s| matches!(&s.ui.data.remote_state, RemoteState::On { http: Some(a), osc: None, token: None, .. } if a.starts_with("127.0.0.1")));
+
+    click(&mut rt, "reach-1");
+    assert!(rt.state.ui.settings.ask_network, "asked before anything opens");
+    assert!(!rt.state.ui.data.remote.other_devices);
+    click(&mut rt, "network-cancel");
+    assert!(!rt.state.ui.data.remote.other_devices);
+    click(&mut rt, "reach-1");
+    click(&mut rt, "network-allow");
+    let coded = |s: &AppState| match &s.ui.data.remote_state {
+        RemoteState::On { token: Some(t), .. } => Some(t.expose(str::to_owned)),
+        _ => None,
+    };
+    until(&mut rt, "a code", |s| coded(s).is_some());
+    let first = coded(&rt.state).unwrap();
+    assert!(!format!("{:?}", rt.state.ui.data).contains(&first), "the code never prints");
+
+    // OSC has no code, so it stays on this computer until a device is listed.
+    click(&mut rt, "remote-osc");
+    let osc = |s: &AppState| match &s.ui.data.remote_state {
+        RemoteState::On { osc: Some(a), .. } => a.clone(),
+        _ => String::new(),
+    };
+    until(&mut rt, "OSC", |s| osc(s).starts_with("127.0.0.1:"));
+    type_in(&mut rt, "osc-from", "192.168.1.31");
+    until(&mut rt, "OSC for that device", |s| osc(s).starts_with("0.0.0.0:"));
+
+    click(&mut rt, "code-new");
+    until(&mut rt, "a new code", |s| coded(s).is_some_and(|c| c != first));
+    assert_eq!(keys::read(&home.keys, REMOTE_TOKEN).unwrap(), coded(&rt.state));
+    quit(rt);
+}
+
+// ---- themes ---------------------------------------------------------------------------------
+
+fn png() -> Vec<u8> {
+    rune::encode_png_rgba8(8, 4, &[200; 8 * 4 * 4]).unwrap()
+}
+
+fn own(s: &AppState) -> Vec<Theme> {
+    s.services.themes.all().iter().filter(|t| !t.builtin).map(|t| (**t).clone()).collect()
+}
+
+/// A hand-placed theme on an image, saved and put on the main output.
+fn make_theme(rt: &mut Runtime<AppState>, home: &Home) -> (Theme, String) {
+    fs::write(home.path("sky.png"), png()).unwrap();
+    let file = home.path("sky.png");
+    let mut saved = None;
+    rt.update(|s, _| {
+        let asset = s.services.themes.add_image(&file).unwrap();
+        let base = Theme::classic_dark();
+        let place = |y: f32| FracRect { x: 0.1, y, w: 0.8, h: 0.3 };
+        let t = Theme {
+            id: String::new(),
+            name: "Sky".into(),
+            builtin: false,
+            layout: LayoutKind::Free(FreeBoxes { text_box: place(0.1), reference: place(0.6), verse: place(0.15), second: Some(place(0.4)) }),
+            background: Background::Image {
+                asset: asset.clone(),
+                fit: ImageFit::Contain,
+                brightness: 0.5,
+                tint: Some(Rgba([1, 2, 3, 4])),
+                fallback: Rgba::BLACK,
+            },
+            ..base
+        };
+        let t = s.services.themes.save(&t).unwrap();
+        themes::publish(s, None);
+        themes::use_on_main(s, &t.id);
+        saved = Some(((*t).clone(), asset));
+    });
+    settle(rt);
+    saved.unwrap()
+}
+
+#[test]
+fn themes_and_their_images_survive_a_restart() {
+    let home = Home::new();
+    let mut rt = home.launch();
+    let (sky, asset) = make_theme(&mut rt, &home);
+    let main = rt.state.core.main_theme.clone();
+    assert_eq!(main.as_deref(), Some("Sky"));
+    quit(rt);
+
+    let mut rt = home.launch();
+    until(&mut rt, "the image", |s| s.services.themes.image(&asset).is_some());
+    assert_eq!(own(&rt.state), std::slice::from_ref(&sky), "exactly as it was saved");
+    assert_eq!(rt.state.core.main_theme, main);
+    // Settings can start over without touching it.
+    rt.update(|s, _| data::ask(s, DataRequest::ResetProfile));
+    until(&mut rt, "the reset", |s| toast(s).contains("reset"));
+    assert_eq!(own(&rt.state), [sky]);
+    quit(rt);
+    assert_eq!(home.profile().typed::<ThemesSection>(Section::Themes).unwrap().custom.len(), 1);
+}
+
+#[test]
+fn a_damaged_theme_is_reported_and_kept_as_it_is() {
+    let home = Home::new();
+    let mut rt = home.launch();
+    make_theme(&mut rt, &home);
+    quit(rt);
+
+    // One theme from a later version, one that is nonsense, and a broken image.
+    let damaged = [
+        serde_json::json!({ "schema_version": 999, "id": "later", "shine": true }),
+        serde_json::json!({ "id": 5, "name": "???" }),
+    ];
+    let OpenOutcome::Ready(mut p) = Profile::open(&home.data().join(PROFILE_FILE)) else { panic!() };
+    let snap = p.read().unwrap();
+    let mut t: ThemesSection = snap.typed(Section::Themes).unwrap();
+    t.custom.extend(damaged.iter().map(|d| d.as_object().unwrap().clone()));
+    p.write(snap.revision, vec![(Section::Themes, sections::encode(Section::Themes, &t).unwrap())]).unwrap();
+    drop(p);
+    let image = fs::read_dir(home.data().join(IMAGES)).unwrap().next().unwrap().unwrap().path();
+    fs::write(&image, b"not an image").unwrap();
+
+    let mut rt = home.launch();
+    until(&mut rt, "the report", |s| s.ui.data.unreadable_themes == 2);
+    until(&mut rt, "word of the image", |s| toast(s).contains("image"));
+    assert_eq!(own(&rt.state).len(), 1);
+    show(&mut rt, Page::Data);
+    assert!(rt.find("unreadable-themes").is_some());
+    // Saving another theme writes the list again, with the damaged ones in it.
+    rt.update(|s, _| {
+        let t = Theme { id: String::new(), name: "Plain".into(), builtin: false, ..Theme::classic_dark() };
+        s.services.themes.save(&t).unwrap();
+        themes::publish(s, None);
+    });
+    quit(rt);
+    let kept = home.profile().typed::<ThemesSection>(Section::Themes).unwrap().custom;
+    assert_eq!(kept.len(), 4);
+    for d in &damaged {
+        assert!(kept.contains(d.as_object().unwrap()), "unchanged");
+    }
+    assert_eq!(fs::read(&image).unwrap(), b"not an image", "never overwritten");
+}

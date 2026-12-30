@@ -190,8 +190,13 @@ fn a_second_rhema_says_it_does_not_save() {
 fn remote_settings_are_remembered_and_off_by_default() {
     let home = Home::new();
     let mut rt = home.launch();
-    assert!(!rt.state.ui.data.remote.on && !rt.state.ui.data.remote.other_devices);
-    let mine = RemoteSettings { http_port: 0, osc_port: 0, on: true, ..RemoteSettings::default() };
+    assert!(!rt.state.ui.data.remote.on() && !rt.state.ui.data.remote.other_devices);
+    let mine = RemoteSettings {
+        http_port: 0,
+        osc_port: 0,
+        http: true,
+        ..RemoteSettings::default()
+    };
     let set = mine.clone();
     rt.update(|s, _| data::set_remote(s, set));
     quit(rt);

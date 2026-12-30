@@ -71,12 +71,16 @@ fn regular(key: &str, label: &str, variant: Variant) -> El {
 
 pub fn dialog(s: &AppState, d: &Dialog, hgt: f32) -> El {
     let card = match d {
-        Dialog::Import { has_key, move_key } => import(*has_key, *move_key),
+        Dialog::Import {
+            has_key,
+            move_key,
+            later,
+        } => import(*has_key, *move_key, *later),
         Dialog::ImportSummary(lines) => summary(lines, hgt),
         Dialog::ChooseTranslation { reason, import } => translations(s, reason, import.is_some(), hgt),
         Dialog::Recovery(c) => recovery(c),
         Dialog::NewSession(n) => new_session(s, n),
-        Dialog::ResetSettings => reset(),
+        Dialog::ResetSettings => reset(s.ui.data.unreadable.is_some()),
     };
     col()
         .absolute(0.0, 0.0)
@@ -111,10 +115,15 @@ fn buttons(items: impl IntoIterator<Item = El>) -> El {
     row().key("data-dialog-buttons").gap(sp::S2).child(grow()).children(items)
 }
 
-fn import(has_key: bool, move_key: bool) -> El {
+fn import(has_key: bool, move_key: bool, later: bool) -> El {
     let t = &*NAVE;
-    let mut c = card("Bring your settings from the previous Rhema?")
-        .child(para("Rhema found settings from the version you used before. They are only read, never changed."));
+    let about = if later {
+        "Detection, microphone and translation settings from the version you used before replace the ones here. Your \
+         themes stay. The old settings are only read, never changed."
+    } else {
+        "Rhema found settings from the version you used before. They are only read, never changed."
+    };
+    let mut c = card("Bring your settings from the previous Rhema?").child(para(about));
     if has_key {
         let mut tick = el().size(18.0, 18.0).radius(5.0);
         tick = if move_key {
@@ -145,10 +154,15 @@ fn import(has_key: bool, move_key: bool) -> El {
         );
     }
     c.child(buttons([
-        regular("import-fresh", "Start fresh", Variant::Quiet)
-            .on_press(|s: &mut AppState| data::answer(s, DataRequest::StartFresh)),
-        regular("import-ok", "Import settings", Variant::Primary)
-            .on_press(move |s: &mut AppState| data::answer(s, DataRequest::ImportOldApp { move_key })),
+        regular(
+            "import-fresh",
+            if later { "Cancel" } else { "Start fresh" },
+            Variant::Quiet,
+        )
+        .on_press(|s: &mut AppState| data::answer(s, DataRequest::StartFresh)),
+        regular("import-ok", "Import settings", Variant::Primary).on_press(
+            move |s: &mut AppState| data::answer(s, DataRequest::ImportOldApp { move_key }),
+        ),
     ]))
 }
 
@@ -313,12 +327,15 @@ fn new_session(s: &AppState, n: &NewSession) -> El {
     ]))
 }
 
-fn reset() -> El {
+fn reset(unreadable: bool) -> El {
     card("Reset your settings?")
-        .child(para(
+        .child(para(if unreadable {
             "Rhema starts a new settings file from what is on the desk now. The unreadable file is renamed and kept \
-             in the same folder.",
-        ))
+             in the same folder."
+        } else {
+            "Listening, detection, display and remote control go back to how they started. Your translations, \
+             themes, sessions and Deepgram key stay."
+        }))
         .child(buttons([
             regular("reset-cancel", "Cancel", Variant::Quiet).on_press(|s: &mut AppState| data::dismiss(s)),
             regular("reset-ok", "Reset settings", Variant::Primary)

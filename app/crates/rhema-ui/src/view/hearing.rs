@@ -7,7 +7,7 @@ use super::widgets::{Size, Variant, button, dot, grow, header_sub, zone, zone_he
 use crate::keymap;
 use crate::listening::{Bar, METER_H, Mark, Mic, Note, ago, clock, since};
 use crate::theme::{NAVE, r, sp, ty};
-use crate::{AppState, dispatch, icons, pick, present, toggle_listening};
+use crate::{AppState, dispatch, icons, pick, present, settings, toggle_listening};
 
 /// Below this column width the listening bar and header leave out what can be spared.
 const NARROW: f32 = 300.0;
@@ -155,16 +155,24 @@ fn listening_bar(s: &AppState, width: f32) -> El {
     };
     let running = f.bar.is_running();
     // A long state word leaves no room for the clock in a narrow column.
-    let time = f.bar.since().filter(|_| !narrow || f.mic == Mic::Good).map(|at| clock(since(s.now, at)));
-    let meter = row().key("listen-meter").gap(2.0).h(METER_H).children(f.meter.0.iter().map(|bar| {
-        col()
-            .w(3.0)
-            .h(METER_H)
-            .radius(1.0)
-            .fill(t.meter_off)
-            .justify_end()
-            .child(el().w(3.0).radius(1.0).fill(t.ok).live_height(bar))
-    }));
+    let time = f
+        .bar
+        .since()
+        .filter(|_| !narrow || f.mic == Mic::Good)
+        .map(|at| clock(since(s.now, at)));
+    let meter = row()
+        .key("listen-meter")
+        .gap(2.0)
+        .h(METER_H)
+        .children(f.meter.bars.iter().map(|bar| {
+            col()
+                .w(3.0)
+                .h(METER_H)
+                .radius(1.0)
+                .fill(t.meter_off)
+                .justify_end()
+                .child(el().w(3.0).radius(1.0).fill(t.ok).live_height(bar))
+        }));
     let action = if running {
         let icon = (!narrow).then_some(&icons::STOP);
         button(Some("Stop"), icon, Variant::Quiet, Size::Small)
@@ -209,6 +217,14 @@ fn listening_bar(s: &AppState, width: f32) -> El {
     if let Some(time) = time {
         bar = bar.child(text(time).font(ty::META).color(t.mute));
     }
+    // Listening needs something from Settings first (UI-38).
+    let action = if s.core.listen_blocked.is_some() && !running {
+        button(Some("Open Settings"), None, Variant::Primary, Size::Small)
+            .key("listen-settings")
+            .on_press(|s: &mut AppState| settings::open(s, settings::Section::Listening))
+    } else {
+        action
+    };
     bar.child(grow()).child(action)
 }
 
