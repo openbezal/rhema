@@ -11,6 +11,8 @@ rhema-core = { workspace = true }
 rhema-program = { workspace = true }
 rhema-ndi = { workspace = true }
 rune = { workspace = true }
+thiserror = { workspace = true }
+parking_lot = "0.12"
 
 [lints]
 workspace = true
