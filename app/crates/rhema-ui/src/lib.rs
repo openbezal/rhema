@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bible;
+pub mod data;
 pub mod freeze;
 pub mod icons;
 pub mod keymap;
@@ -28,6 +29,12 @@ pub use view::{LIST_KEY, columns, desk, verse_key};
 /// Where effects go: the effect runner in `rhema-app` (a stub sink until `rhema-output` lands).
 pub trait EffectSink {
     fn run(&mut self, effects: Vec<Effect>);
+    /// `Core` after every input: what to save, journal and publish.
+    fn settled(&mut self, _core: &Core, _now: Millis) {}
+    /// Work for the settings, journal and remote control services.
+    fn data(&mut self, _req: data::DataRequest) {}
+    /// The app is quitting: finish writing. Must return within a couple of seconds.
+    fn closing(&mut self) {}
 }
 
 /// Long-lived handles the desk calls into.
@@ -118,6 +125,8 @@ pub struct UiState {
     pub clock_offset: Millis,
     /// Settings › Display › One-click live (UI-12), default off.
     pub one_click_live: bool,
+    /// Questions and banners about saved data.
+    pub data: data::DataUi,
 }
 
 impl AppState {
@@ -219,6 +228,7 @@ pub fn apply(s: &mut AppState, input: Input) -> Outcome {
     if !work.is_empty() {
         s.services.effects.run(work);
     }
+    s.services.effects.settled(&s.core, s.now);
     outcome
 }
 
@@ -295,6 +305,10 @@ pub fn toggle_listening(s: &mut AppState, via: OperatorVia) {
 /// Escape, layered (CTL `ui.escape`): dialog → picker/help → search text → field focus → Clear.
 pub fn escape(s: &mut AppState, tx: &mut Tx) {
     if s.ui.confirm.take().is_some() {
+        return;
+    }
+    if s.ui.data.dialog().is_some() {
+        data::dismiss(s);
         return;
     }
     if s.ui.picker_open || s.ui.help_open {

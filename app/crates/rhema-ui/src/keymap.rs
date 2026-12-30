@@ -46,7 +46,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return false;
         }
         // A question waits for its answer; menus give way to the search field.
-        if s.ui.confirm.is_none() {
+        if s.ui.confirm.is_none() && s.ui.data.dialog().is_none() {
             s.ui.picker_open = false;
             s.ui.help_open = false;
             tx.focus(SEARCH_KEY, true);
@@ -76,6 +76,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
             return true;
         }
+        return false;
+    }
+    // Questions about saved data are answered with their own buttons.
+    if s.ui.data.dialog().is_some() {
         return false;
     }
     let help_key = matches!(&ev.key, Key::Text(t) if t == "?");
