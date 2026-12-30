@@ -7,6 +7,19 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Structured logging facade used across the app (ARCH §9).
+tracing = "0.1.44"
+# Formatter + target filter; no env-filter/regex features to keep the tree small.
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "std", "registry"] }
+# Only for `non_blocking`: moves file I/O onto its own thread behind a bounded queue.
+tracing-appender = "0.2.6"
+# UTC calendar fields for timestamps and archive names, without libc localtime.
+time = { version = "0.3.55", default-features = false, features = ["std"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3.27.0"
 
 [lints]
 workspace = true
