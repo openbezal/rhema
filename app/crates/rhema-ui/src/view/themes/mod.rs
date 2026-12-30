@@ -17,16 +17,19 @@ mod state;
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use rhema_core::{Action, CardKind, Input, OperatorVia};
 use rhema_program::Theme;
 use rhema_program::theme::CLASSIC_DARK;
 use rune::{CloseResponse, El, FileDialogOptions, Key, KeyEvent, QuitResponse, Tx, col};
 
-pub use library::{BuiltinsOnly, ThemeLibrary, ThemesChanged};
+pub use library::{BuiltinsOnly, ChosenVideo, Job, ThemeLibrary, ThemesChanged};
 pub use place::{Grip, Guide, Part};
 pub use sample::Sample;
 pub use state::{Ask, Builder, ColorField, Menu, OutputUse, Page, TextPart, Then, ThemesState};
+
+use state::{Slow, Waiting};
 
 use crate::{AppState, Product, apply, dispatch, freeze, settings};
 use rhema_program::theme::LayoutKind;
@@ -106,14 +109,16 @@ pub fn publish(s: &mut AppState, moved: Option<(String, String)>) {
     let main_was = main_name(s);
     let themes = s.services.themes.all();
     let names = themes.iter().map(|t| Arc::from(t.name.as_str())).collect();
-    let images = themes.iter().filter_map(|t| Some((asset_of(t)?.to_owned(), picture::image_of(s, t)?))).collect();
+    let images = themes.iter().filter_map(|t| Some((t.background.asset()?.to_owned(), picture::image_of(s, t)?))).collect();
+    // A video that cannot be found is told too, so that the outputs say so.
+    let videos = themes.iter().filter_map(|t| t.background.video()).map(|v| (v.to_owned(), s.services.themes.video(v).unwrap_or_default())).collect();
     if let Some((from, to)) = &moved {
         for u in s.themes.output_uses.iter_mut().filter(|u| &u.theme_id == from) {
             u.theme_id = to.clone();
         }
     }
     apply(s, Input::ThemesAvailable(names));
-    s.services.effects.themes_changed(ThemesChanged { themes: themes.clone(), images, moved: moved.clone() });
+    s.services.effects.themes_changed(ThemesChanged { themes: themes.clone(), images, videos, moved: moved.clone() });
     crate::outputs::themes_changed(s, &themes, moved.as_ref());
     // The main output is told by name: only when it draws with another theme from now on.
     if let Some((from, to)) = moved
@@ -129,13 +134,6 @@ fn main_name(s: &AppState) -> (String, Option<String>) {
     // Before the library changes under it, `main_theme` still names a theme; afterwards the
     // caller passes the id it had.
     (s.themes.main_before.clone().unwrap_or_else(|| main_theme_id(s)), s.core.main_theme.as_ref().map(|n| n.to_string()))
-}
-
-fn asset_of(t: &Theme) -> Option<&str> {
-    match &t.background {
-        rhema_program::theme::Background::Image { asset, .. } => Some(asset),
-        _ => None,
-    }
 }
 
 /// Change the library, then publish. `moved` gives the outputs that must change theme.
@@ -316,18 +314,18 @@ pub(super) fn commit_rename(s: &mut AppState) {
     change(s, |lib| lib.rename(&r.id, &name), |t| Some((t.id.clone(), t.id.clone())));
 }
 
-/// Bring in a theme file. A file that isn't one says so and changes nothing.
+/// Bring in a theme file. A file that isn't one says so and changes nothing. It may hold a video,
+/// so it is read away from the desk; [`poll`] takes it from there.
 pub fn import_file(s: &mut AppState, file: &Path) {
-    if let Some(t) = change(s, |lib| lib.import(file), |_| None) {
-        s.themes.selected = Some(t.id.clone());
-        s.toast(format!("{} imported", t.name));
-    }
+    let job = s.services.themes.read_file(file);
+    let slow = Slow::Import(in_background(job));
+    s.themes.slow.push(slow);
 }
 
 pub fn export_file(s: &mut AppState, id: &str, file: &Path) {
     let file = if file.extension().is_none() { file.with_extension(FILE_ENDING) } else { file.to_owned() };
     match s.services.themes.export(id, &file) {
-        Ok(()) => s.toast("Theme exported"),
+        Ok(job) => s.themes.slow.push(Slow::Export(in_background(job))),
         Err(why) => s.toast(why),
     }
 }
@@ -342,6 +340,90 @@ pub fn choose_image(s: &mut AppState, file: &Path) {
         }
         Err(why) => s.toast(why),
     }
+}
+
+/// Use a video or animated GIF as the draft's background, once it is checked and copied.
+pub fn choose_video(s: &mut AppState, file: &Path) {
+    let job = s.services.themes.add_video(file);
+    if let Some(b) = &mut s.themes.builder {
+        b.edit("", |t| {
+            if t.background.video().is_none() {
+                panel::set_video(t, ChosenVideo { asset: String::new(), source: None });
+            }
+        });
+        b.copying = Some(in_background(job));
+    }
+}
+
+/// Run a job on a thread of its own: a long copy must not hold up the shared ones.
+fn in_background<T: Send + 'static>(job: Job<T>) -> Waiting<T> {
+    let (tell, told) = std::sync::mpsc::channel();
+    // Without a thread the channel is closed, which `Waiting::done` reports.
+    let _ = std::thread::Builder::new().name("theme-files".into()).spawn(move || {
+        let _ = tell.send(job());
+    });
+    Waiting(told)
+}
+
+/// Take in finished copies, and keep the canvas's video playing. Part of `rhema_ui::poll`; the
+/// second result is when to look again.
+pub(crate) fn poll(s: &mut AppState) -> (bool, Option<Duration>) {
+    let mut changed = false;
+    if let Some(done) = s.themes.builder.as_mut().and_then(|b| b.copying.as_ref()?.done()) {
+        changed = true;
+        if let Some(b) = &mut s.themes.builder {
+            b.copying = None;
+        }
+        match done {
+            Ok(video) => {
+                if video.source.is_some() {
+                    s.toast("There was no room to copy the video, so Rhema plays your own file. Keep it where it is.");
+                }
+                if let Some(b) = &mut s.themes.builder {
+                    b.edit("", |t| panel::set_video(t, video));
+                }
+            }
+            Err(why) => s.toast(why),
+        }
+    }
+    let (mut still, before) = (Vec::new(), s.themes.slow.len());
+    for slow in std::mem::take(&mut s.themes.slow) {
+        match &slow {
+            Slow::Import(w) => match w.done() {
+                Some(Ok(t)) => {
+                    if let Some(t) = change(s, |lib| lib.import(t), |_| None) {
+                        s.themes.selected = Some(t.id.clone());
+                        s.toast(format!("{} imported", t.name));
+                    }
+                }
+                Some(Err(why)) => s.toast(why),
+                None => still.push(slow),
+            },
+            Slow::Export(w) => match w.done() {
+                Some(Ok(())) => s.toast("Theme exported"),
+                Some(Err(why)) => s.toast(why),
+                None => still.push(slow),
+            },
+        }
+    }
+    changed |= still.len() != before;
+    let waiting = !still.is_empty() || s.themes.builder.as_ref().is_some_and(|b| b.copying.is_some());
+    s.themes.slow = still;
+
+    let open = s.themes.page == Page::Builder;
+    let asset = s.themes.builder.as_ref().filter(|_| open).and_then(|b| b.draft().background.video()).filter(|v| !v.is_empty()).map(str::to_owned);
+    s.services.themes.play(asset.as_deref());
+    let problem = asset.as_deref().and_then(|a| s.services.themes.video_problem(a));
+    if problem != s.themes.video_problem {
+        s.themes.video_problem = problem;
+        changed = true;
+    }
+    let again = if waiting {
+        Some(Duration::from_millis(100))
+    } else {
+        asset.map(|_| Duration::from_millis(500))
+    };
+    (changed, again)
 }
 
 fn dialog(title: &str, filter: (&str, &[&str])) -> FileDialogOptions {
@@ -373,8 +455,18 @@ pub(super) fn ask_export(s: &AppState, id: &str, tx: &mut Tx) {
 }
 
 pub(super) fn ask_image(tx: &mut Tx) {
-    tx.open_file(dialog("Choose a background image", ("Images", &["png", "jpg", "jpeg", "webp"])), |s: &mut AppState, r, _| match r {
+    tx.open_file(dialog("Choose a background image", ("Images", &["png", "jpg", "jpeg", "webp", "gif"])), |s: &mut AppState, r, _| match r {
+        // Rhema shows every GIF as a video: most of them move.
+        Ok(Some(file)) if file.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif")) => choose_video(s, &file),
         Ok(Some(file)) => choose_image(s, &file),
+        Ok(None) => {}
+        Err(_) => s.toast("The file window could not open"),
+    });
+}
+
+pub(super) fn ask_video(tx: &mut Tx) {
+    tx.open_file(dialog("Choose a background video", ("Videos", &["mp4", "m4v", "mov", "gif"])), |s: &mut AppState, r, _| match r {
+        Ok(Some(file)) => choose_video(s, &file),
         Ok(None) => {}
         Err(_) => s.toast("The file window could not open"),
     });

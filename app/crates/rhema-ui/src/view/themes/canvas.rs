@@ -5,7 +5,7 @@ use rhema_program::theme::LayoutKind;
 use rune::{Cursor, Drag, El, MagnifyEvent, Phase, Tx, WheelEvent, el};
 
 use super::panel::{self, boxes_now};
-use super::picture::{image_of, picture};
+use super::picture::{moving_image_of, picture};
 use super::place::{Grip, Guide, Part, Snap, drag, rect_of};
 use super::sample::{FRAME, Sample};
 use super::state::{Builder, CanvasDrag};
@@ -64,7 +64,7 @@ pub(super) fn view(s: &AppState, b: &Builder, size: (f32, f32)) -> El {
     let ([ox, oy], k) = camera(b, size);
     let (w, h) = (FRAME.0 * k, FRAME.1 * k);
     let radius = if ox > 0.0 || oy > 0.0 { 0.0 } else { 6.0 };
-    let (scene, _) = b.sample.scene(b.draft(), b.page, image_of(s, b.draft()));
+    let (scene, _) = b.sample.scene(b.draft(), b.page, moving_image_of(s, b.draft()));
     let dual = b.sample.dual();
     let mut root = el()
         .key("canvas")

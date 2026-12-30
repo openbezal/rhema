@@ -134,7 +134,7 @@ impl Watcher {
         Told {
             reports,
             audience: self.live.has_audience(),
-            problem: health.problem.map(|p| p.message().to_owned()),
+            problem: health.problem.map(|p| p.message().to_owned()).or_else(|| health.video.as_ref().map(|(theme, p)| format!("{theme}: {}", p.message()))),
             split: (self.live.parts(), self.preview.parts()),
             preview_cut_off: !self.preview.health().cut_off.is_empty(),
             recoveries: health.recoveries,

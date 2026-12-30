@@ -32,6 +32,8 @@ pub trait OutputsControl {
     }
     /// What happened since the last call.
     fn poll(&mut self) -> Vec<OutputEvent>;
+    /// Whether the outputs' pictures, and Preview's, are on the desk now. Only told when it changes.
+    fn watched(&mut self, _outputs: bool, _preview: bool) {}
     /// A display was connected, removed or changed.
     fn displays_changed(&mut self) {}
     /// Whether everything asked for has been drawn.
@@ -152,6 +154,8 @@ pub struct Outputs {
     pub displays: Vec<DisplayChoice>,
     pub themes: Vec<ThemeChoice>,
     pub problem: Option<String>,
+    /// Whether the outputs' pictures, and Preview's, are on the desk, as the service was last told.
+    pub(crate) watched: Option<(bool, bool)>,
     /// The picture each output sends.
     pub pictures: BTreeMap<OutputId, Pixels>,
     /// What full-screen windows show, by output.
@@ -355,6 +359,15 @@ pub fn set_main_theme(s: &mut AppState, name: &str) {
 
 /// Take in news from the service, and keep Preview's picture up to date. Part of `rhema_ui::poll`.
 pub(crate) fn poll(s: &mut AppState) -> bool {
+    // Settings is a panel with the desk still in sight around it.
+    let desk = !s.themes.is_open();
+    let watched = (desk, desk && !s.outputs.open);
+    if s.outputs.watched != Some(watched)
+        && let Some(c) = s.outputs.control.as_mut()
+    {
+        c.watched(watched.0, watched.1);
+        s.outputs.watched = Some(watched);
+    }
     let events = s.outputs.control.as_mut().map(|c| c.poll()).unwrap_or_default();
     let mut changed = !events.is_empty();
     let news = events.iter().any(|e| matches!(e, OutputEvent::Status(_)));

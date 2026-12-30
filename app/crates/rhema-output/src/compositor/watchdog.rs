@@ -130,7 +130,7 @@ fn push_clear(shared: &Shared, want: &Desired) {
         }
         let rev = shared.mail.watchdog_rev();
         let px = picture::fill(key.width, key.height, picture::nearest_colour(&scene), key.stamp.then_some(rev as u16));
-        let frame = shared.frame(want, &key, LookId(0), rev, (0, 1), px, Instant::now());
+        let frame = shared.frame(want, &key, LookId(0), rev, (0, 1), px, Instant::now(), false);
         for b in want.bindings.iter().filter(|b| b.look == key) {
             b.sink.submit(frame.clone());
         }

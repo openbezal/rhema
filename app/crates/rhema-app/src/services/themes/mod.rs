@@ -4,19 +4,22 @@
 pub mod demo;
 pub mod disk;
 mod file;
+mod films;
+mod player;
 mod store;
 #[cfg(test)]
 mod tests;
 mod zip;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rhema_program::Theme;
-use rhema_program::theme::SCHEMA_VERSION;
-use rhema_ui::themes::ThemeLibrary;
+use rhema_output::Videos;
+use rhema_ui::themes::{ChosenVideo, Job, ThemeLibrary};
 use rune::Pixels;
 
+use player::Player;
 pub use store::{MemoryStore, ThemeStore};
 
 const MAX_NAME: usize = 60;
@@ -27,13 +30,16 @@ const READ_ONLY: &str = "Built-in themes can't be changed.";
 
 pub struct Library<S> {
     store: S,
+    player: Player,
     built_in: Vec<Arc<Theme>>,
     own: Vec<Arc<Theme>>,
 }
 
 impl<S: ThemeStore> Library<S> {
-    pub fn new(store: S) -> Self {
+    /// `videos` is the one the outputs use, so that a video is only ever decoded once.
+    pub fn new(store: S, videos: Videos) -> Self {
         let mut lib = Library {
+            player: Player::new(videos),
             built_in: Theme::builtins().into_iter().map(Arc::new).collect(),
             own: Vec::new(),
             store,
@@ -118,7 +124,7 @@ impl<S: ThemeStore> Library<S> {
         if self.own.len() >= MAX_THEMES {
             return Err(format!("There is room for {MAX_THEMES} themes. Delete one first."));
         }
-        let t = Arc::new(Theme { id: new_id(), rev: 1, builtin: false, schema_version: SCHEMA_VERSION, ..t.sanitized() });
+        let t = Arc::new(Theme { id: new_id(), rev: 1, builtin: false, schema_version: t.schema(), ..t.sanitized() });
         let mut next = self.own.clone();
         next.push(t.clone());
         self.keep(next)?;
@@ -126,7 +132,7 @@ impl<S: ThemeStore> Library<S> {
     }
 
     fn replace(&mut self, at: usize, t: Theme) -> Result<Arc<Theme>, String> {
-        let t = Arc::new(Theme { rev: self.own[at].rev + 1, builtin: false, schema_version: SCHEMA_VERSION, ..t.sanitized() });
+        let t = Arc::new(Theme { rev: self.own[at].rev + 1, builtin: false, schema_version: t.schema(), ..t.sanitized() });
         let mut next = self.own.clone();
         next[at] = t.clone();
         self.keep(next)?;
@@ -144,7 +150,12 @@ impl<S: ThemeStore> ThemeLibrary for Library<S> {
     }
 
     fn image(&self, asset: &str) -> Option<Pixels> {
-        self.store.asset(asset).map(|a| a.pixels)
+        let assets = self.store.assets();
+        assets.image(asset).map(|a| a.pixels).or_else(|| assets.film(asset)?.first)
+    }
+
+    fn video(&self, asset: &str) -> Option<PathBuf> {
+        self.store.assets().film(asset).map(|f| f.path)
     }
 
     fn save(&mut self, draft: &Theme) -> Result<Arc<Theme>, String> {
@@ -177,30 +188,48 @@ impl<S: ThemeStore> ThemeLibrary for Library<S> {
         self.keep(next)
     }
 
-    fn import(&mut self, path: &Path) -> Result<Arc<Theme>, String> {
-        let (t, asset) = file::read(path)?;
-        if let Some(a) = asset {
-            self.store.add_asset(a)?;
+    fn read_file(&self, file: &Path) -> Job<Theme> {
+        let (assets, file) = (self.store.assets(), file.to_owned());
+        Box::new(move || file::read(&file, &*assets))
+    }
+
+    fn import(&mut self, t: Theme) -> Result<Arc<Theme>, String> {
+        if let Some(v) = t.background.video() {
+            self.player.retry(v);
         }
         let name = self.unique(&t.name, "");
         self.add(Theme { name, ..t })
     }
 
-    fn export(&self, id: &str, path: &Path) -> Result<(), String> {
-        let t = self.get(id).ok_or(GONE)?;
-        let asset = match file::asset_of(t) {
-            Some(a) => Some(self.store.asset(a).ok_or("This theme's background image is missing, so it can't be exported.")?),
-            None => None,
-        };
-        file::write(t, asset.as_ref(), path)
+    fn export(&self, id: &str, file: &Path) -> Result<Job<()>, String> {
+        let (t, assets, file) = (self.get(id).ok_or(GONE)?.clone(), self.store.assets(), file.to_owned());
+        Ok(Box::new(move || file::write(&t, &*assets, &file)))
     }
 
     fn add_image(&mut self, path: &Path) -> Result<String, String> {
         let bytes = std::fs::read(path).map_err(|_| "The image could not be opened.".to_owned())?;
         let asset = store::Asset::new(bytes)?;
         let id = asset.id.clone();
-        self.store.add_asset(asset)?;
+        self.store.assets().add_image(asset);
         Ok(id)
+    }
+
+    fn add_video(&self, file: &Path) -> Job<ChosenVideo> {
+        let (assets, file, player) = (self.store.assets(), file.to_owned(), self.player.videos());
+        Box::new(move || films::take_in(&file, &*assets).inspect(|v| player.retry(&v.asset)))
+    }
+
+    fn play(&mut self, asset: Option<&str>) {
+        let assets = self.store.assets();
+        self.player.play(asset, |a| assets.film(a));
+    }
+
+    fn playing(&self, asset: &str) -> Option<Pixels> {
+        self.player.picture(asset)
+    }
+
+    fn video_problem(&self, asset: &str) -> Option<String> {
+        self.player.problem(asset)
     }
 
     fn reload(&mut self) {

@@ -56,7 +56,7 @@ pub fn run(cfg: Config, bible: Arc<dyn BibleView + Send + Sync>, emit: Emit, rx:
         Ok(f) => f,
         Err(why) => {
             tracing::warn!(target: "rhema::persist", "not saving: {why}");
-            cfg.themes.open_empty();
+            cfg.themes.open_empty(&cfg.dir);
             return idle(&why, &emit, rx);
         }
     };
@@ -178,7 +178,7 @@ impl Actor {
                             has_key: has_key(f),
                             later: false,
                         });
-                        self.cfg.themes.open_empty();
+                        self.cfg.themes.open_empty(&self.cfg.dir);
                     }
                     None => self.load(),
                 }
@@ -187,12 +187,12 @@ impl Actor {
                 tracing::error!(target: "rhema::persist", "settings unreadable: {}", u.reason);
                 (self.emit)(DataEvent::SettingsUnreadable { dir: self.cfg.dir.clone() });
                 (self.emit)(DataEvent::Preferences(Preferences::default()));
-                self.cfg.themes.open_empty();
+                self.cfg.themes.open_empty(&self.cfg.dir);
             }
         }
     }
 
-    /// Hands the saved themes to the library, then their images, which take longer.
+    /// Hands the saved themes to the library, then their images and videos, which take longer.
     fn load_themes(&mut self) {
         let Some(p) = &self.profile else { return };
         let saved = p.read().map_err(|e| e.to_string()).and_then(|snap| {
@@ -201,9 +201,9 @@ impl Actor {
         });
         let Ok(saved) = saved else {
             // `load` finds the same trouble and tells the operator.
-            return self.cfg.themes.open_empty();
+            return self.cfg.themes.open_empty(&self.cfg.dir);
         };
-        let (unreadable, images) = self.cfg.themes.fill(saved.custom);
+        let (unreadable, images) = self.cfg.themes.fill(&self.cfg.dir, saved.custom);
         (self.emit)(DataEvent::Themes { unreadable });
         if images.is_empty() {
             return;
@@ -214,15 +214,18 @@ impl Actor {
             self.emit.clone(),
         );
         let spawned = std::thread::Builder::new().name("theme-images".into()).spawn(move || {
-            let missing = shelf.read_images(&dir, &images);
+            let missing = shelf.read_assets(&dir, &images);
             emit(DataEvent::Themes { unreadable });
-            if missing > 0 {
-                tracing::warn!(target: "rhema::persist", "{missing} theme images are missing or damaged");
-                emit(DataEvent::Message(match missing {
-                    1 => "A theme's background image could not be read.".into(),
-                    n => format!("{n} theme background images could not be read."),
-                }));
-            }
+            let words = match (missing.images, missing.videos) {
+                (0, 0) => return,
+                (1, 0) => "A theme's background image could not be read.".into(),
+                (n, 0) => format!("{n} theme background images could not be read."),
+                (0, 1) => "A theme's background video is missing or can't be played.".into(),
+                (0, n) => format!("{n} theme background videos are missing or can't be played."),
+                (a, b) => format!("{} theme backgrounds could not be read.", a + b),
+            };
+            tracing::warn!(target: "rhema::persist", "{} theme images and {} videos are missing or damaged", missing.images, missing.videos);
+            emit(DataEvent::Message(words));
         });
         if let Err(e) = spawned {
             tracing::error!(target: "rhema::persist", "theme images not loaded: {e}");

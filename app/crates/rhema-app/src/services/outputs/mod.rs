@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use rhema_core::{OutputId, OutputKind, OutputSettings, OutputSpec, PresentRev, ProgramState};
-use rhema_output::{SinkState, AlphaMode, FrameRate, KeyedBlack, LoadOptions, OutputConfig, OutputKind as Transport, OutputService, PacedFactory, PartLook, ServiceOptions};
+use rhema_output::{SinkState, AlphaMode, FrameRate, KeyedBlack, LoadOptions, OutputConfig, OutputKind as Transport, OutputService, PacedFactory, PartLook, ServiceOptions, ThemeAssets, Videos};
 use rhema_ui::outputs::{DisplayChoice, OutputEvent, OutputsControl, Parts, WordEnds};
 use rhema_ui::themes::ThemesChanged;
 use rune::Pixels;
@@ -41,6 +41,8 @@ pub struct Options {
     pub fake_ndi: Option<FakeNdi>,
     /// What to start with, until the saved settings arrive.
     pub settings: OutputSettings,
+    /// Shared with the theme builder.
+    pub videos: Videos,
     pub wake: Wake,
 }
 
@@ -107,7 +109,8 @@ impl OutputSink for Sink {
     fn themes(&mut self, t: ThemesChanged) {
         let moved = t.moved.as_ref().map(|(from, to)| (from.as_str(), to.as_str()));
         for svc in [&self.live, &self.preview] {
-            svc.change_themes(t.themes.iter().map(|t| (**t).clone()), t.images.clone(), moved);
+            let assets = ThemeAssets { images: t.images.clone(), videos: t.videos.clone() };
+            svc.change_themes(t.themes.iter().map(|t| (**t).clone()), assets, moved);
         }
     }
 }
@@ -118,8 +121,8 @@ impl OutputsHandle {
         let (tx, news) = channel();
         let bell = status::Bell::default();
         let service = |ndi: LoadOptions| {
-            let bell = bell.clone();
-            OutputService::start(ServiceOptions { ndi, on_change: Some(Arc::new(move || bell.ring())), ..ServiceOptions::default() }).map(Arc::new).map_err(|e| words(&e))
+            let (bell, videos) = (bell.clone(), options.videos.clone());
+            OutputService::start(ServiceOptions { ndi, videos, on_change: Some(Arc::new(move || bell.ring())), ..ServiceOptions::default() }).map(Arc::new).map_err(|e| words(&e))
         };
         let (live, preview) = (service(options.ndi)?, service(LoadOptions::default())?);
         let (errors, screen_states) = (Errors::default(), ScreenStates::default());
@@ -377,6 +380,11 @@ impl OutputsControl for OutputsHandle {
             out.push(n);
         }
         out
+    }
+
+    fn watched(&mut self, outputs: bool, preview: bool) {
+        self.live.set_watched(outputs);
+        self.preview.set_watched(preview);
     }
 
     fn displays_changed(&mut self) {

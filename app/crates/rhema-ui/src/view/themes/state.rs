@@ -71,6 +71,10 @@ pub struct ThemesState {
     pub rename: Option<Rename>,
     /// Themes used by outputs other than the main one.
     pub output_uses: Vec<OutputUse>,
+    /// Theme files being read or written.
+    pub(super) slow: Vec<Slow>,
+    /// Why the video on the builder's canvas is not playing.
+    pub(super) video_problem: Option<String>,
     /// The main output's theme just before the library changes: its name may be gone after.
     pub(super) main_before: Option<String>,
 }
@@ -79,6 +83,24 @@ impl ThemesState {
     pub fn is_open(&self) -> bool {
         self.page != Page::Closed
     }
+}
+
+/// A job on another thread.
+pub struct Waiting<T>(pub(super) std::sync::mpsc::Receiver<Result<T, String>>);
+impl<T> Waiting<T> {
+    pub(super) fn done(&self) -> Option<Result<T, String>> {
+        use std::sync::mpsc::TryRecvError;
+        match self.0.try_recv() {
+            Ok(r) => Some(r),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err("Something went wrong with that file. Try again.".into())),
+        }
+    }
+}
+
+pub enum Slow {
+    Import(Waiting<Theme>),
+    Export(Waiting<()>),
 }
 
 /// The text elements that share one set of controls.
@@ -165,14 +187,8 @@ impl ColorField {
                 _ => None,
             },
             ColorField::Stop(i) => stops(&t.background)?.get(i).map(|s| s.1),
-            ColorField::ImageTint => match &t.background {
-                Background::Image { tint, .. } => *tint,
-                _ => None,
-            },
-            ColorField::ImageFallback => match &t.background {
-                Background::Image { fallback, .. } => Some(*fallback),
-                _ => None,
-            },
+            ColorField::ImageTint => t.background.media()?.tint,
+            ColorField::ImageFallback => t.background.media().map(|m| m.fallback),
             ColorField::TextBox => t.plate.map(|p| p.color),
             ColorField::ReferenceBox => t.reference_plate.map(|p| p.color),
             ColorField::Text(p) => Some(p.get(t).color),
@@ -195,13 +211,13 @@ impl ColorField {
                 }
             }
             ColorField::ImageTint => {
-                if let Background::Image { tint, .. } = &mut t.background {
-                    *tint = Some(c);
+                if let Some(m) = t.background.media_mut() {
+                    *m.tint = Some(c);
                 }
             }
             ColorField::ImageFallback => {
-                if let Background::Image { fallback, .. } = &mut t.background {
-                    *fallback = c;
+                if let Some(m) = t.background.media_mut() {
+                    *m.fallback = c;
                 }
             }
             ColorField::TextBox => {
@@ -307,11 +323,14 @@ pub struct Builder {
     pub guides: Vec<Guide>,
     pub drag: Option<CanvasDrag>,
     pub field: Option<FieldEdit>,
+    /// A video being checked and copied. Leaving the builder forgets it.
+    pub(super) copying: Option<Waiting<super::ChosenVideo>>,
 }
 
 impl Builder {
     pub fn new(theme: Theme, is_new: bool, copy_of: Option<String>) -> Builder {
         Builder {
+            copying: None,
             name: TextEdit::new(&theme.name),
             base: theme.clone(),
             draft: Arc::new(theme),

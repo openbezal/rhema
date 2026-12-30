@@ -3,6 +3,8 @@
 
 use rhema_core::{OutputId, PresentRev};
 
+use crate::video::VideoProblem;
+
 /// Something the operator must know about the picture on every output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Problem {
@@ -35,6 +37,8 @@ pub struct Health {
     pub recoveries: u64,
     /// Outputs that cannot show all the words of what is Live, even at the smallest size.
     pub cut_off: Vec<OutputId>,
+    /// A theme in use whose video is not playing, by name, and why.
+    pub video: Option<(String, VideoProblem)>,
 }
 
 /// Where each part of the verses on screen ends, as a count of words from their start.

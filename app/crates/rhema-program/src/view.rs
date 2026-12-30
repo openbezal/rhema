@@ -35,20 +35,20 @@ fn background(mut root: El, scene: &ProgramScene, w: f32, h: f32) -> El {
             let r = (w * w + h * h).sqrt() / 2.0;
             root.radial_gradient([0.5, 0.5], r, stops)
         }
-        Background::Image { fit, brightness, tint, fallback, .. } => {
-            root = root.fill(fallback.to_color());
-            if let Some(img) = &scene.image {
-                let fit = match fit {
+        b @ (Background::Image { .. } | Background::Video { .. }) => {
+            root = root.fill(b.base_color().to_color());
+            if let (Some(m), Some(img)) = (b.media(), &scene.image) {
+                let fit = match m.fit {
                     ImageFit::Cover => SurfaceFit::Fill,
                     ImageFit::Contain => SurfaceFit::Fit,
                     ImageFit::Stretch => SurfaceFit::Stretch,
                 };
                 root = root.child(el().absolute(0.0, 0.0).size(w, h).pixels_fit(&img.pixels, fit));
-                let dim = (1.0 - brightness.clamp(0.0, 1.0)) * 255.0;
+                let dim = (1.0 - m.brightness.clamp(0.0, 1.0)) * 255.0;
                 if dim >= 1.0 {
                     root = root.child(el().absolute(0.0, 0.0).size(w, h).fill(Rgba([0, 0, 0, dim as u8]).to_color()));
                 }
-                if let Some(t) = tint {
+                if let Some(t) = m.tint {
                     root = root.child(el().absolute(0.0, 0.0).size(w, h).fill(t.to_color()));
                 }
             }

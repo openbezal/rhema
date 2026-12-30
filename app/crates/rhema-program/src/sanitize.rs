@@ -76,7 +76,7 @@ fn background(b: &mut Background) {
             stops(s);
         }
         Background::Radial { stops: s } => stops(s),
-        Background::Image { brightness, .. } => num(brightness, 0.0, 1.0, 1.0),
+        Background::Image { brightness, .. } | Background::Video { brightness, .. } => num(brightness, 0.0, 1.0, 1.0),
     }
 }
 

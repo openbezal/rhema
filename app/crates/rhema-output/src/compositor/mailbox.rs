@@ -3,6 +3,7 @@
 //! or waited for: a Clear is always the state the compositor sees next.
 
 use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -41,8 +42,13 @@ pub(crate) struct Desired {
     pub page: (PresentRev, usize),
     pub fade: u16,
     pub themes: Arc<HashMap<String, Arc<Theme>>>,
+    /// Images, and the first pictures of videos, by asset id.
     pub images: Arc<HashMap<String, rune::Pixels>>,
+    /// Where the videos are, by asset id.
+    pub videos: Arc<HashMap<String, PathBuf>>,
     pub bindings: Vec<Binding>,
+    /// The operator can see the monitors now.
+    pub watched: bool,
     /// Outputs to count parts for without drawing them.
     pub count: Vec<(OutputId, PartLook)>,
 }
@@ -67,6 +73,9 @@ pub(crate) struct Inner {
     pub want: Desired,
     /// Bumped by every change.
     pub seq: u64,
+    /// Bumped when a video has a new picture. Not a change to what is wanted: nobody waits for
+    /// it, and it never makes a picture of the words late.
+    pub tick: u64,
     pub changed_at: Instant,
     /// The last change the compositor finished with.
     pub done: u64,
@@ -95,6 +104,9 @@ pub(crate) struct Job {
     pub want: Desired,
     pub seq: u64,
     pub force: bool,
+    pub tick: u64,
+    /// Nothing but a video has moved.
+    pub only_video: bool,
 }
 
 impl Mailbox {
@@ -108,10 +120,12 @@ impl Mailbox {
             fade: 1000,
             themes: Arc::new(themes.into_iter().map(|t| (t.id.clone(), t)).collect()),
             images: Arc::default(),
+            videos: Arc::default(),
             bindings: Vec::new(),
+            watched: true,
             count: Vec::new(),
         };
-        let inner = Inner { want, seq: 0, changed_at: Instant::now(), done: 0, force: false, epoch: 0, busy_since: None, dead: false, threads: 0, stop: false, rev: 0, faults: VecDeque::new() };
+        let inner = Inner { want, seq: 0, tick: 0, changed_at: Instant::now(), done: 0, force: false, epoch: 0, busy_since: None, dead: false, threads: 0, stop: false, rev: 0, faults: VecDeque::new() };
         Mailbox { inner: Mutex::new(inner), cv: Condvar::new() }
     }
 
@@ -136,18 +150,24 @@ impl Mailbox {
         r
     }
 
-    /// Wait for something to change since `seen`. `None` = stop (or this thread was replaced).
+    /// A video has a new picture.
+    pub fn tick(&self) {
+        self.with(|g| g.tick += 1);
+    }
+
+    /// Wait for something to change since `seen` (a change and a tick). `None` = stop (or this thread was replaced).
     /// With `retry`, hand out the same work again after that long even if nothing changed.
-    pub fn take(&self, epoch: u64, seen: u64, retry: Option<Duration>) -> Option<Job> {
+    pub fn take(&self, epoch: u64, seen: (u64, u64), retry: Option<Duration>) -> Option<Job> {
         let again = retry.map(|d| Instant::now() + d);
         let mut g = self.inner.lock();
         loop {
             if g.stop || g.epoch != epoch {
                 return None;
             }
-            if g.seq != seen || g.force || again.is_some_and(|t| Instant::now() >= t) {
+            let changed = g.seq != seen.0 || g.force || again.is_some_and(|t| Instant::now() >= t);
+            if changed || g.tick != seen.1 {
                 g.busy_since = Some(Instant::now());
-                let job = Job { want: g.want.clone(), seq: g.seq, force: std::mem::take(&mut g.force) };
+                let job = Job { want: g.want.clone(), seq: g.seq, force: std::mem::take(&mut g.force), tick: g.tick, only_video: !changed };
                 drop(g);
                 self.cv.notify_all(); // the watchdog times this turn
                 return Some(job);

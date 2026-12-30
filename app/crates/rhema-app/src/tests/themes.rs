@@ -12,6 +12,7 @@ use rhema_ui::themes::{self, Ask, Page, Part, Sample, ThemesChanged};
 use rhema_ui::{AppState, EffectSink, Product};
 use rune::{Key, KeyEvent, Mods, Runtime};
 
+use super::home::until;
 use super::{click, desk, press, settle, text_key};
 
 /// Everything that would reach the outputs.
@@ -369,7 +370,7 @@ fn a_bad_theme_file_gives_a_plain_message() {
     let start = sent.borrow().counts();
     let before = names(&rt);
     rt.update(|s, _| themes::import_file(s, std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))));
-    settle(&mut rt);
+    until(&mut rt, "the message", |s| s.ui.toast.is_some());
     assert_eq!(rt.state.ui.toast.as_ref().map(|t| t.text.as_str()), Some("This isn't a Rhema theme file."));
     assert_eq!((names(&rt), sent.borrow().counts()), (before, start));
 }

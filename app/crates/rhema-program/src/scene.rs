@@ -56,22 +56,25 @@ pub enum Backdrop {
     Theme,
 }
 
-/// A decoded background image for `Background::Image`. Compared by asset id.
+/// The decoded picture for `Background::Image`, or the one a `Background::Video` is at now.
+/// Compared by asset id and step.
 #[derive(Clone)]
 pub struct BackgroundImage {
     pub asset: String,
     pub pixels: rune::Pixels,
+    /// Which picture of a video this is; 0 for an image and for a video's still.
+    pub step: u64,
 }
 
 impl PartialEq for BackgroundImage {
     fn eq(&self, other: &Self) -> bool {
-        self.asset == other.asset
+        self.asset == other.asset && self.step == other.step
     }
 }
 
 impl std::fmt::Debug for BackgroundImage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BackgroundImage").field("asset", &self.asset).finish()
+        f.debug_struct("BackgroundImage").field("asset", &self.asset).field("step", &self.step).finish()
     }
 }
 
