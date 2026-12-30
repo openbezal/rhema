@@ -162,8 +162,8 @@ impl Pagination {
     /// A lone word wider than its region cannot be helped by paging and does not count.
     pub fn fits_look(&self, theme: &Theme, width: u32, height: u32, m: &dyn Measurer) -> bool {
         let geo = Geometry::new(theme, width, height);
-        let (_, ref_h) = layout::fit_reference(m, &self.reference, theme, &geo);
-        let regions = layout::regions(theme, &geo, ref_h, self.secondary.is_some());
+        let (_, ref_size) = layout::fit_reference(m, &self.reference, theme, &geo);
+        let regions = layout::regions(theme, &geo, ref_size, self.secondary.is_some());
         let fits = |pages: &[PageText], spec: &crate::theme::TextSpec, region: layout::Rect| {
             let base = Resolved::from_spec(spec, geo.scale, theme.verse_numbers.scale);
             // A theme that splits long verses means its "Shrink down to" size: below it, the text
@@ -212,9 +212,8 @@ impl Pagination {
             reference = reference.to_uppercase();
         }
         let geo = Geometry::new(theme, width, height);
-        let (ref_style, ref_h) = layout::fit_reference(m, &reference, theme, &geo);
-        let _ = ref_style;
-        let regions = layout::regions(theme, &geo, ref_h, stext.is_some());
+        let (_, ref_size) = layout::fit_reference(m, &reference, theme, &geo);
+        let regions = layout::regions(theme, &geo, ref_size, stext.is_some());
         let pspec = Resolved::from_spec(&theme.primary, geo.scale, theme.verse_numbers.scale);
         let min = layout::min_size(theme, &geo, pspec.size);
         if theme.overflow == OverflowPolicy::Shrink {

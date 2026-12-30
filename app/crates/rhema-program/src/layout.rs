@@ -5,7 +5,7 @@
 use crate::fit::{self, PageText};
 use crate::measure::{Measurer, Resolved};
 use crate::scene::ProgramScene;
-use crate::theme::{DualArrangement, FracRect, LayoutKind, Plate, RefPosition, TextSpec, Theme, VAlign};
+use crate::theme::{DualArrangement, FracRect, LayoutKind, Plate, RefPosition, TextAlign, TextSpec, Theme, VAlign};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
@@ -70,23 +70,74 @@ impl Geometry {
     }
 }
 
-/// Body regions inside `geo.inner` once the reference takes `ref_h`.
+/// Space between the reference's own box and its text, left/right and top/bottom.
+fn tag_padding(p: &Plate, scale: f32) -> (f32, f32) {
+    (p.padding * scale, p.padding * 0.5 * scale)
+}
+
+/// The box that hugs a reference of `(w, h)` inside `area`, on the side its text lines up with.
+fn tag_box(theme: &Theme, p: &Plate, scale: f32, area: Rect, (w, h): (f32, f32)) -> Rect {
+    let (px, py) = tag_padding(p, scale);
+    let (tw, th) = ((w + 2.0 * px).min(area.w), (h + 2.0 * py).min(area.h));
+    let x = match theme.reference.align {
+        TextAlign::Left | TextAlign::Justify => 0.0,
+        TextAlign::Center => (area.w - tw) / 2.0,
+        TextAlign::Right => area.w - tw,
+    };
+    let y = match theme.reference.valign {
+        VAlign::Top => 0.0,
+        VAlign::Center => (area.h - th) / 2.0,
+        VAlign::Bottom => area.h - th,
+    };
+    Rect::new(area.x + x, area.y + y, tw, th)
+}
+
+/// Body regions inside `geo.inner` once the reference takes its measured size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Regions {
+    /// The text box: `geo.block`, less what a reference in a box of its own takes.
+    pub block: Rect,
+    /// The reference's own box, when the theme gives it one.
+    pub tag: Option<Rect>,
     pub reference: Rect,
     pub primary: Rect,
     pub secondary: Option<Rect>,
 }
 
-pub fn regions(theme: &Theme, geo: &Geometry, ref_h: f32, dual: bool) -> Regions {
+pub fn regions(theme: &Theme, geo: &Geometry, (ref_w, ref_h): (f32, f32), dual: bool) -> Regions {
+    let tagged = theme.reference_plate.as_ref().filter(|_| ref_h > 0.0);
+    let text_in = |p: &Plate, tag: Rect| {
+        let (px, py) = tag_padding(p, geo.scale);
+        Rect::new(tag.x + px, tag.y + py, tag.w - 2.0 * px, tag.h - 2.0 * py)
+    };
     if let LayoutKind::Free(f) = theme.layout {
         let px = |r| Rect::of_frame(r, geo.width, geo.height);
-        let reference = px(f.reference);
+        let area = px(f.reference);
+        let tag = tagged.map(|p| tag_box(theme, p, geo.scale, area, (ref_w, ref_h)));
+        let reference = tagged.zip(tag).map_or(area, |(p, t)| text_in(p, t));
+        let at = |primary, secondary| Regions { block: geo.block, tag, reference, primary, secondary };
         return match f.second {
-            Some(s) if dual => Regions { reference, primary: px(f.verse), secondary: Some(px(s)) },
-            Some(s) => Regions { reference, primary: px(f.verse.union(s)), secondary: None },
-            None => split_body(theme, geo, reference, px(f.verse), dual),
+            Some(s) if dual => at(px(f.verse), Some(px(s))),
+            Some(s) => at(px(f.verse.union(s)), None),
+            None => {
+                let (p, s) = split_body(theme, geo, px(f.verse), dual);
+                at(p, s)
+            }
         };
+    }
+    if let Some(p) = tagged {
+        let b = geo.block;
+        let th = (ref_h + 2.0 * tag_padding(p, geo.scale).1).min(b.h);
+        let gap = theme.reference_gap * geo.scale;
+        let rest = (b.h - th - gap).max(0.0);
+        let (row, block) = match theme.reference_position {
+            RefPosition::Above => (Rect::new(b.x, b.y, b.w, th), Rect::new(b.x, b.bottom() - rest, b.w, rest)),
+            RefPosition::Below => (Rect::new(b.x, b.bottom() - th, b.w, th), Rect::new(b.x, b.y, b.w, rest)),
+        };
+        let tag = tag_box(theme, p, geo.scale, row, (ref_w, ref_h));
+        let body = block.deflate(theme.plate.map_or(0.0, |p| p.padding * geo.scale));
+        let (primary, secondary) = split_body(theme, geo, body, dual);
+        return Regions { block, tag: Some(tag), reference: text_in(p, tag), primary, secondary };
     }
     let inner = geo.inner;
     let gap = if ref_h > 0.0 { theme.reference_gap * geo.scale } else { 0.0 };
@@ -95,13 +146,14 @@ pub fn regions(theme: &Theme, geo: &Geometry, ref_h: f32, dual: bool) -> Regions
         RefPosition::Above => (Rect::new(inner.x, inner.y, inner.w, ref_h), Rect::new(inner.x, inner.y + ref_h + gap, inner.w, body_h)),
         RefPosition::Below => (Rect::new(inner.x, inner.bottom() - ref_h, inner.w, ref_h), Rect::new(inner.x, inner.y, inner.w, body_h)),
     };
-    split_body(theme, geo, reference, body, dual)
+    let (primary, secondary) = split_body(theme, geo, body, dual);
+    Regions { block: geo.block, tag: None, reference, primary, secondary }
 }
 
 /// Share `body` between the two languages, or give it all to one.
-fn split_body(theme: &Theme, geo: &Geometry, reference: Rect, body: Rect, dual: bool) -> Regions {
+fn split_body(theme: &Theme, geo: &Geometry, body: Rect, dual: bool) -> (Rect, Option<Rect>) {
     if !dual {
-        return Regions { reference, primary: body, secondary: None };
+        return (body, None);
     }
     let share = theme.dual.primary_share.clamp(0.1, 0.9);
     let dgap = theme.dual.gap * geo.scale;
@@ -115,7 +167,7 @@ fn split_body(theme: &Theme, geo: &Geometry, reference: Rect, body: Rect, dual: 
             (Rect::new(body.x, body.y, pw, body.h), Rect::new(body.x + pw + dgap, body.y, body.w - pw - dgap, body.h))
         }
     };
-    Regions { reference, primary: p, secondary: Some(s) }
+    (p, Some(s))
 }
 
 /// Minimum body size before paging: `min_font_pct` of the theme size, never below the floor.
@@ -125,16 +177,18 @@ pub fn min_size(theme: &Theme, geo: &Geometry, full: f32) -> f32 {
 
 /// The reference wraps to at most two lines, then shrinks to 70 % (OUT-05). A hand-placed box is
 /// a fixed height, so there it shrinks as far as the floor to stay inside. Returns its style and
-/// measured height.
-pub fn fit_reference(m: &dyn Measurer, reference: &str, theme: &Theme, geo: &Geometry) -> (Resolved, f32) {
+/// measured size.
+pub fn fit_reference(m: &dyn Measurer, reference: &str, theme: &Theme, geo: &Geometry) -> (Resolved, (f32, f32)) {
     let base = Resolved::from_spec(&theme.reference, geo.scale, 1.0);
     if reference.is_empty() {
-        return (base, 0.0);
+        return (base, (0.0, 0.0));
     }
     let full = base.size;
+    let (px, py) = theme.reference_plate.map_or((0.0, 0.0), |p| tag_padding(&p, geo.scale));
     let (w, max_h, min) = match theme.layout {
-        LayoutKind::Free(f) => (f.reference.w * geo.width, Some(f.reference.h * geo.height), (theme.floor_px * geo.scale).min(full * 0.7)),
+        LayoutKind::Free(f) => (f.reference.w * geo.width - 2.0 * px, Some(f.reference.h * geo.height - 2.0 * py), (theme.floor_px * geo.scale).min(full * 0.7)),
         // Never taller than a third of the block.
+        _ if theme.reference_plate.is_some() => (geo.block.w - 2.0 * px, None, full * 0.7),
         _ => (geo.inner.w, None, full * 0.7),
     };
     // Line heights are whole pixels, so a box sized at one output may be a hair short at another.
@@ -144,8 +198,9 @@ pub fn fit_reference(m: &dyn Measurer, reference: &str, theme: &Theme, geo: &Geo
         size = (size - 0.5).max(min);
     }
     let style = base.at(size);
-    let h = m.measure(reference, &[], &style, w).1;
-    (style, h.min(max_h.unwrap_or(geo.inner.h / 3.0)))
+    let (tw, h) = m.measure(reference, &[], &style, w);
+    // A box drawn at exactly the measured width could wrap its last word on a rounding error.
+    (style, ((tw.ceil() + 2.0).min(w.max(0.0)), h.min(max_h.unwrap_or(geo.inner.h / 3.0).max(0.0))))
 }
 
 /// One positioned text.
@@ -179,6 +234,8 @@ impl TextBox {
 pub struct SceneLayout {
     pub geometry: Geometry,
     pub plate: Option<(Rect, Plate)>,
+    /// The reference's own box (OUT-73a).
+    pub reference_plate: Option<(Rect, Plate)>,
     pub reference: Option<TextBox>,
     pub primary: Option<TextBox>,
     pub secondary: Option<TextBox>,
@@ -198,18 +255,20 @@ fn fit_box(m: &dyn Measurer, rect: Rect, text: &PageText, spec: &TextSpec, theme
 /// Lay out a scene. Text-free scenes (Clear / Black) have no boxes and no plate.
 pub fn layout(scene: &ProgramScene, m: &dyn Measurer) -> SceneLayout {
     let theme = &*scene.theme;
-    let geo = Geometry::new(theme, scene.width, scene.height);
+    let mut geo = Geometry::new(theme, scene.width, scene.height);
     let Some(text) = &scene.text else {
-        return SceneLayout { geometry: geo, plate: None, reference: None, primary: None, secondary: None };
+        return SceneLayout { geometry: geo, plate: None, reference_plate: None, reference: None, primary: None, secondary: None };
     };
-    let (ref_style, ref_h) = fit_reference(m, &text.reference, theme, &geo);
-    let regions = regions(theme, &geo, ref_h, text.secondary.is_some());
+    let (ref_style, ref_size) = fit_reference(m, &text.reference, theme, &geo);
+    let regions = regions(theme, &geo, ref_size, text.secondary.is_some());
+    geo.block = regions.block;
+    geo.inner = regions.block.deflate(theme.plate.map_or(0.0, |p| p.padding * geo.scale));
     let reference = (!text.reference.is_empty()).then(|| TextBox {
         rect: regions.reference,
         text: PageText::plain(text.reference.clone()),
         style: ref_style,
         spec: theme.reference.clone(),
-        text_h: ref_h,
+        text_h: ref_size.1,
         fits: true,
     });
     // Stacked dual language with centred text: pull the two languages together around the gap
@@ -228,7 +287,7 @@ pub fn layout(scene: &ProgramScene, m: &dyn Measurer) -> SceneLayout {
         (Some(s), Some(r)) => Some(fit_box(m, r, s, &sspec, theme, &geo)),
         _ => None,
     };
-    SceneLayout { geometry: geo, plate: theme.plate.map(|p| (geo.block, p)), reference, primary, secondary }
+    SceneLayout { geometry: geo, plate: theme.plate.map(|p| (geo.block, p)), reference_plate: regions.tag.zip(theme.reference_plate), reference, primary, secondary }
 }
 
 #[cfg(test)]
@@ -303,7 +362,7 @@ mod tests {
         let long = "Song of Solomon 2:10–13 · NKJV · YOR and a deliberately long reference string";
         let (style, h) = fit_reference(&MonoMeasurer, long, &t, &geo);
         assert!(style.size >= 140.0 - 0.01 && style.size < 200.0, "{}", style.size);
-        assert!(h <= geo.inner.h / 3.0 + 0.01);
+        assert!(h.1 <= geo.inner.h / 3.0 + 0.01);
     }
 
     /// Hand-placed boxes seeded from the automatic layout draw exactly the same picture.
@@ -316,11 +375,17 @@ mod tests {
                 let mut free = theme.clone();
                 free.layout = LayoutKind::Free(FreeBoxes {
                     text_box: frac(before.geometry.block),
-                    reference: frac(before.reference.as_ref().unwrap().rect),
+                    reference: frac(before.reference_plate.map_or(before.reference.as_ref().unwrap().rect, |t| t.0)),
                     verse: frac(before.primary.as_ref().unwrap().rect),
                     second: before.secondary.as_ref().map(|b| frac(b.rect)),
                 });
                 let after = layout(&scene(free, 1920, 1080, "For God so loved the world.", second), &MonoMeasurer);
+                for (a, b) in [(before.plate, after.plate), (before.reference_plate, after.reference_plate)] {
+                    assert_eq!(a.is_some(), b.is_some());
+                    if let (Some((a, _)), Some((b, _))) = (a, b) {
+                        assert!((a.x - b.x).abs() < 0.1 && (a.y - b.y).abs() < 0.1 && (a.w - b.w).abs() < 0.1 && (a.h - b.h).abs() < 0.1, "{}: {a:?} {b:?}", theme.id);
+                    }
+                }
                 for (a, b) in [(&before.reference, &after.reference), (&before.primary, &after.primary), (&before.secondary, &after.secondary)] {
                     let (Some(a), Some(b)) = (a, b) else {
                         assert_eq!(a.is_some(), b.is_some());

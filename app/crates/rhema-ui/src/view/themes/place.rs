@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use rhema_program::theme::LayoutKind;
+use rhema_program::theme::{LayoutKind, TextAlign};
 use rhema_program::{FracRect, FreeBoxes, ProgramScene, Rect, RuneMeasurer, Theme, layout, sanitize::MIN_BOX};
 
 use super::sample::Sample;
@@ -97,10 +97,25 @@ pub fn boxes(theme: &Theme, scene: &ProgramScene) -> FreeBoxes {
     let verse = of(&l.primary).unwrap_or(text_box);
     FreeBoxes {
         text_box,
-        reference: of(&l.reference).unwrap_or(text_box),
+        reference: match l.reference_plate {
+            Some((r, _)) => tag_area(frac(r), theme.reference.align),
+            None => of(&l.reference).unwrap_or(text_box),
+        },
         verse: of(&l.secondary).map_or(verse, |s| verse.union(s)),
         second: None,
     }
+}
+
+/// Room for the reference's own box, which hugs its text: wide enough for a long reference
+/// ("Song of Solomon 8:6"), and growing away from the side the text lines up with.
+fn tag_area(tag: FracRect, align: TextAlign) -> FracRect {
+    let w = tag.w.max(0.42);
+    let x = match align {
+        TextAlign::Left | TextAlign::Justify => tag.x,
+        TextAlign::Center => tag.x + (tag.w - w) / 2.0,
+        TextAlign::Right => tag.x + tag.w - w,
+    };
+    FracRect { x, w, ..tag }
 }
 
 /// `boxes` with the second language in a box of its own, exactly where it is drawn now.
@@ -135,7 +150,8 @@ pub fn rect_of(b: &FreeBoxes, part: Part, dual: bool) -> FracRect {
     }
 }
 
-/// Put `part` at `to`, taking along what sits inside it.
+/// Put `part` at `to`, taking along what sits inside it. A reference outside the text box is a
+/// layer of its own and stays where it is.
 pub fn set_rect(b: &FreeBoxes, part: Part, dual: bool, to: FracRect) -> FreeBoxes {
     let from = rect_of(b, part, dual);
     let carry = |r: FracRect| {
@@ -155,12 +171,19 @@ pub fn set_rect(b: &FreeBoxes, part: Part, dual: bool, to: FracRect) -> FreeBoxe
         },
         _ => {
             out.text_box = to;
-            out.reference = carry(b.reference);
+            if inside(b.reference, from) {
+                out.reference = carry(b.reference);
+            }
             out.verse = carry(b.verse);
             out.second = b.second.map(carry);
         }
     }
     out
+}
+
+fn inside(r: FracRect, of: FracRect) -> bool {
+    const E: f32 = 1e-3;
+    r.x >= of.x - E && r.y >= of.y - E && r.x + r.w <= of.x + of.w + E && r.y + r.h <= of.y + of.h + E
 }
 
 /// The lines `part` can snap to: the frame, its middle, the safe area and the other elements.
@@ -255,7 +278,29 @@ mod tests {
         second: None,
     };
 
-    fn inside(r: FracRect) -> bool {
+    #[test]
+    fn a_reference_in_its_own_box_moves_by_itself() {
+        let t = Theme::lower_thirds();
+        let scene = Sample::Short.scene(&Arc::new(t.clone()), 0, None).0;
+        let b = boxes(&t, &scene);
+        assert!(b.reference.y + b.reference.h <= b.text_box.y + 1e-4, "above the text box: {b:?}");
+        // Switching to placing by hand moves nothing.
+        let mut free = t.clone();
+        free.layout = LayoutKind::Free(b);
+        let mut by_hand = scene.clone();
+        by_hand.theme = Arc::new(free);
+        let (was, now) = (layout(&scene, &RuneMeasurer), layout(&by_hand, &RuneMeasurer));
+        let near = |a: Rect, b: Rect| (a.x - b.x).abs() < 1.5 && (a.y - b.y).abs() < 1.5 && (a.w - b.w).abs() < 1.5 && (a.h - b.h).abs() < 1.5;
+        assert!(near(was.reference_plate.unwrap().0, now.reference_plate.unwrap().0));
+        assert!(near(was.plate.unwrap().0, now.plate.unwrap().0));
+        // Each box moves without the other.
+        let (r, _) = drag(&t, &b, Part::Reference, false, Grip::MOVE, (0.3, -0.4), None);
+        assert!((r.reference.x - b.reference.x - 0.3).abs() < 1e-4 && r.text_box == b.text_box && r.verse == b.verse);
+        let (r, _) = drag(&t, &b, Part::TextBox, false, Grip::MOVE, (0.0, -0.2), None);
+        assert!(r.reference == b.reference && r.verse != b.verse);
+    }
+
+    fn in_bounds(r: FracRect) -> bool {
         r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= 1.0 + 1e-4 && r.y + r.h <= 1.0 + 1e-4 && r.w >= MIN_BOX.0 - 1e-4 && r.h >= MIN_BOX.1 - 1e-4
     }
 
@@ -275,7 +320,7 @@ mod tests {
                     for snap in [None, Some(Snap { x: 0.01, y: 0.01 })] {
                         let (b, _) = drag(&t, &START, part, false, grip, d, snap);
                         for r in [b.text_box, b.reference, b.verse] {
-                            assert!(inside(r), "{part:?} {grip:?} {d:?}: {r:?}");
+                            assert!(in_bounds(r), "{part:?} {grip:?} {d:?}: {r:?}");
                         }
                     }
                 }

@@ -51,9 +51,9 @@ fn themes() -> Vec<Theme> {
 
     let mut stream = from(Theme::lower_thirds(), "Stream");
     stream.safe_area = Insets { left: 0.05, top: 0.05, right: 0.05, bottom: 0.07 };
-    stream.layout = LayoutKind::LowerThird { band_height: 0.3 };
+    stream.layout = LayoutKind::LowerThird { band_height: 0.34 };
     stream.plate = Some(Plate { color: Rgba([0x0d, 0x1a, 0x2e, 0xe6]), radius: 14.0, padding: 32.0 });
-    stream.reference.color = Rgba::rgb(0x8fd3ff);
+    stream.reference_plate = Some(Plate { color: Rgba::rgb(0x8fd3ff), radius: 10.0, padding: 20.0 });
     stream.dual.arrangement = DualArrangement::SideBySide;
 
     let mut plain = from(Theme::classic_dark(), "Prayer Meeting");

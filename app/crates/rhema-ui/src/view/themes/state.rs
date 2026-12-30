@@ -134,6 +134,7 @@ pub enum ColorField {
     ImageTint,
     ImageFallback,
     TextBox,
+    ReferenceBox,
     Text(TextPart),
     Shadow(TextPart),
     Outline(TextPart),
@@ -148,6 +149,7 @@ impl ColorField {
             ColorField::ImageTint => "color-tint".into(),
             ColorField::ImageFallback => "color-fallback".into(),
             ColorField::TextBox => "color-text-box".into(),
+            ColorField::ReferenceBox => "color-reference-box".into(),
             ColorField::Text(p) => format!("color-{}", p.key()),
             ColorField::Shadow(p) => format!("color-{}-shadow", p.key()),
             ColorField::Outline(p) => format!("color-{}-outline", p.key()),
@@ -171,6 +173,7 @@ impl ColorField {
                 _ => None,
             },
             ColorField::TextBox => t.plate.map(|p| p.color),
+            ColorField::ReferenceBox => t.reference_plate.map(|p| p.color),
             ColorField::Text(p) => Some(p.get(t).color),
             ColorField::Shadow(p) => p.get(t).shadow.map(|s| s.color),
             ColorField::Outline(p) => p.get(t).outline.map(|o| o.color),
@@ -202,6 +205,11 @@ impl ColorField {
             }
             ColorField::TextBox => {
                 if let Some(p) = &mut t.plate {
+                    p.color = c;
+                }
+            }
+            ColorField::ReferenceBox => {
+                if let Some(p) = &mut t.reference_plate {
                     p.color = c;
                 }
             }
@@ -243,6 +251,10 @@ pub fn default_outline() -> TextOutline {
 }
 pub fn default_plate() -> Plate {
     Plate { color: Rgba([0x0b, 0x0f, 0x1f, 0xd9]), radius: 16.0, padding: 40.0 }
+}
+
+pub fn default_reference_plate() -> Plate {
+    Plate { padding: 20.0, radius: 12.0, ..default_plate() }
 }
 
 /// What finishing a typed value does to the draft.

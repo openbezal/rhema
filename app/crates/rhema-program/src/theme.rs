@@ -310,6 +310,9 @@ pub struct Theme {
     pub layout: LayoutKind,
     pub safe_area: Insets,
     pub plate: Option<Plate>,
+    /// A box of its own for the reference (OUT-73a). It hugs the reference, outside the text box.
+    #[serde(default)]
+    pub reference_plate: Option<Plate>,
     pub primary: TextSpec,
     #[serde(default)]
     pub secondary: TextOverride,
@@ -346,6 +349,7 @@ impl Theme {
             layout: LayoutKind::FullScreen,
             safe_area: Insets::uniform(0.05),
             plate: None,
+            reference_plate: None,
             primary,
             secondary: TextOverride::default(),
             reference,
@@ -378,18 +382,20 @@ impl Theme {
     }
 
     /// Transparent frame, dark plate in a bottom band, for keyed NDI outputs.
+    /// The verse in a dark box, with the reference in a small box of its own above its left edge.
     pub fn lower_thirds() -> Theme {
         let mut body = TextSpec::new(46.0, 500.0, Rgba::WHITE);
         body.align = TextAlign::Left;
         body.line_height = 1.25;
-        let mut reference = TextSpec::new(30.0, 700.0, Rgba::rgb(0xffd479));
+        let mut reference = TextSpec::new(30.0, 700.0, Rgba::rgb(0x14101f));
         reference.align = TextAlign::Left;
         let mut t = Theme::base(LOWER_THIRDS, "Lower Thirds", Background::Transparent, body, reference);
-        t.layout = LayoutKind::LowerThird { band_height: 0.32 };
+        t.layout = LayoutKind::LowerThird { band_height: 0.36 };
         t.safe_area = Insets { left: 0.05, top: 0.05, right: 0.05, bottom: 0.06 };
         t.plate = Some(Plate { color: Rgba::rgba_hex(0x0a0810d9), radius: 18.0, padding: 32.0 });
-        t.reference_gap = 12.0;
-        t.min_font_pct = 0.7;
+        t.reference_plate = Some(Plate { color: Rgba::rgb(0xffd479), radius: 12.0, padding: 20.0 });
+        t.reference_gap = 10.0;
+        t.min_font_pct = 0.85;
         t.dual.arrangement = DualArrangement::SideBySide;
         t
     }
