@@ -965,8 +965,12 @@ dependencies = [
 name = "rhema-app"
 version = "0.1.0"
 dependencies = [
+ "parking_lot",
  "rhema-bible",
  "rhema-core",
+ "rhema-ndi",
+ "rhema-output",
+ "rhema-program",
  "rhema-ui",
  "rune",
 ]
