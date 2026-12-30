@@ -94,3 +94,13 @@ fn a_withdrawn_card_can_be_cited_again_at_once() {
     assert!(ev.iter().any(|e| matches!(&e.event, DetectionEvent::Withdrawn { .. })));
     assert_eq!(refs(&s.at(2_500).say("John 3:16")), vec!["JHN 3:16"]);
 }
+
+#[test]
+fn spoken_one_oh_five_without_hyphens_is_105() {
+    let mut s = Session::kjv();
+    assert_eq!(refs(&s.say("Psalm 119 verse one oh five")), vec!["PSA 119:105"]);
+    assert_eq!(
+        refs(&s.at(10_000).say("Psalm one hundred nineteen one oh five")),
+        vec!["PSA 119:105"]
+    );
+}
