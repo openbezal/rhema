@@ -23,6 +23,22 @@ fn stage_view(s: &StageState, _cx: &mut Cx<StageState>) -> El {
     }
 }
 
+/// Turn off Rune's on-disk cache of compiled shaders for every device made from now on. Call it
+/// before the app opens its first window; `Stage::new` calls it too.
+///
+/// Rune saves that cache on a thread per device, and on macOS Apple's `MTLBinaryArchive`
+/// serialisation crashed the process (a null read inside `MTLCompiler generateMachOWithID`)
+/// while several devices were saving. Rhema runs several: the desk, the outputs, the Preview,
+/// and a new one after a lost device. The cost is the first picture on a new device: about
+/// 0.4 s instead of 0.1 s in a debug build. Clear and Black do not wait for it.
+pub fn avoid_shader_cache_crash() {
+    #[cfg(target_os = "macos")]
+    {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| rune::set_pipeline_cache(false));
+    }
+}
+
 /// Offscreen renderer for one output size.
 pub struct Stage {
     stepper: HeadlessStepper<StageState>,
@@ -36,6 +52,7 @@ impl Stage {
         if width == 0 || height == 0 || width > 7680 || height > 4320 {
             return Err(format!("bad stage size {width}x{height}"));
         }
+        avoid_shader_cache_crash();
         let (w, h) = (width as f32, height as f32);
         let app = App::new(AppSpec::new("rhema-program", (w, h), StageState::default, stage_view));
         let cfg = HeadlessStepperConfig::default().size(w, h).scale(1.0).transparent(true);

@@ -158,11 +158,20 @@ mod tests {
 
     #[test]
     fn system_clock_meets_a_short_deadline() {
+        // On a busy machine any one wake-up can be late, so the best of many must be on time.
+        // Waking early is wrong however busy the machine is.
         let mut c = SystemClock::default();
-        let t = Instant::now() + Duration::from_millis(5);
-        c.sleep_until(t);
-        let late = Instant::now() - t;
-        assert!(late < Duration::from_millis(3), "late by {late:?}");
+        let mut best = Duration::MAX;
+        for _ in 0..200 {
+            let t = Instant::now() + Duration::from_millis(5);
+            c.sleep_until(t);
+            let late = Instant::now().checked_duration_since(t).expect("never wakes early");
+            best = best.min(late);
+            if best < Duration::from_millis(1) {
+                return;
+            }
+        }
+        panic!("never on time: at best {best:?} late");
     }
 
     /// A busy machine returns from `sleep` milliseconds late (2–4 ms was typical, 10 ms seen,
