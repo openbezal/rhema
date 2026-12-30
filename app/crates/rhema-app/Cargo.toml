@@ -10,15 +10,11 @@ publish.workspace = true
 name = "rhema"
 path = "src/main.rs"
 
+# rhema-bible, rhema-detect, rhema-stt, rhema-store, rhema-remote, rhema-output and rhema-diag
+# are wired in as they land; until then the binary runs on an in-memory demo Bible and a stub
+# output sink (see src/demo.rs and src/effects.rs).
 [dependencies]
 rhema-core = { workspace = true }
-rhema-bible = { workspace = true }
-rhema-detect = { workspace = true }
-rhema-stt = { workspace = true }
-rhema-store = { workspace = true }
-rhema-remote = { workspace = true }
-rhema-output = { workspace = true }
-rhema-diag = { workspace = true }
 rhema-ui = { workspace = true }
 rune = { workspace = true }
 
