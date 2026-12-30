@@ -117,7 +117,44 @@ pub fn fit_size(m: &dyn Measurer, text: &PageText, style: &Resolved, w: f32, h: 
 enum Boundary {
     Sentence,
     Clause,
+    /// Before a word that begins a new phrase: "the deputies | and rulers".
+    Phrase,
     Word,
+    /// After a word that belongs with the next one: "rulers of | the provinces".
+    Tied,
+}
+
+/// English words that begin a phrase, and ones that lean on the word after them. Other languages
+/// have few of these spellings, and there the places to break are simply all alike.
+const BEGINS: &[&str] = &[
+    "and", "or", "but", "nor", "for", "that", "which", "who", "whom", "whose", "unto", "into", "from", "with", "in", "on", "by",
+    "upon", "through", "against", "among", "before", "after", "when", "while", "until", "till", "because", "according", "as", "if",
+    "lest", "then", "where", "therefore", "to", "at", "over", "under", "without", "than",
+];
+const LEANS: &[&str] = &[
+    "a", "an", "the", "of", "and", "or", "but", "nor", "for", "that", "which", "who", "whom", "whose", "unto", "into", "from", "with",
+    "in", "on", "by", "upon", "through", "against", "among", "before", "after", "when", "while", "until", "till", "because", "as",
+    "if", "lest", "where", "to", "at", "over", "under", "without", "than", "my", "thy", "your", "his", "her", "its", "our", "their",
+    "this", "these", "those", "shall", "will", "is", "are", "was", "were", "be", "been", "hath", "has", "have", "had", "not", "no",
+    "every", "all", "i", "he", "she", "they", "we", "ye", "thou", "o",
+];
+
+fn is_one_of(list: &[&str], word: &str) -> bool {
+    let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+    list.iter().any(|w| w.eq_ignore_ascii_case(word))
+}
+
+/// How good a place to break there is after each word.
+fn boundaries(text: &str, ws: &[Range<usize>]) -> Vec<Boundary> {
+    let word = |r: &Range<usize>| text.get(r.clone()).unwrap_or_default();
+    ws.iter()
+        .enumerate()
+        .map(|(i, r)| match boundary_after(word(r)) {
+            Boundary::Word if is_one_of(LEANS, word(r)) => Boundary::Tied,
+            Boundary::Word if ws.get(i + 1).is_some_and(|n| is_one_of(BEGINS, word(n))) => Boundary::Phrase,
+            b => b,
+        })
+        .collect()
 }
 
 fn boundary_after(word: &str) -> Boundary {
@@ -161,7 +198,7 @@ pub fn paginate_min(m: &dyn Measurer, text: &PageText, style: &Resolved, w: f32,
     for k in 0..n {
         prefix[k + 1] = prefix[k] + chars[k] + 1;
     }
-    let bounds: Vec<Boundary> = ws.iter().map(|r| boundary_after(text.text.get(r.clone()).unwrap_or_default())).collect();
+    let bounds: Vec<Boundary> = boundaries(&text.text, &ws);
     let ranges = |pages: &[(usize, usize)]| pages.iter().map(|&(i, j)| span(i, j)).collect::<Vec<_>>();
     if all_fits {
         // Everything fits one page; it is split only because `min_pages` asks for more.
@@ -328,7 +365,12 @@ fn balanced(n: usize, pages: usize, max_end: &[usize], prefix: &[usize], bounds:
         match bounds[j - 1] {
             Boundary::Sentence => 0.0,
             Boundary::Clause => 0.25 * avg,
-            Boundary::Word => 0.6 * avg,
+            // Far behind punctuation, so these only decide when no comma or full stop fits. Measured
+            // on every long verse of the bundled Bibles: a phrase that competes with a comma makes
+            // the splits worse.
+            Boundary::Phrase => 0.9 * avg,
+            Boundary::Word => 1.05 * avg,
+            Boundary::Tied => 1.3 * avg,
         }
     };
     const INF: f64 = f64::INFINITY;
@@ -383,7 +425,7 @@ pub fn split_like(primary: &PageText, primary_pages: &[Range<usize>], secondary:
     let pw = words(&primary.text);
     let total_p = pw.len().max(1) as f64;
     let ns = sw.len();
-    let bounds: Vec<Boundary> = sw.iter().map(|r| boundary_after(secondary.text.get(r.clone()).unwrap_or_default())).collect();
+    let bounds: Vec<Boundary> = boundaries(&secondary.text, &sw);
     let mut ends = Vec::with_capacity(pages);
     let mut prev = 0usize;
     for (k, page) in primary_pages.iter().enumerate().take(pages - 1) {
@@ -474,6 +516,22 @@ mod tests {
         let lens: Vec<usize> = pages.iter().map(|r| r.len()).collect();
         let (mn, mx) = (*lens.iter().min().unwrap(), *lens.iter().max().unwrap());
         assert!(mx < mn * 3, "pages should be balanced: {lens:?}");
+    }
+
+    #[test]
+    fn without_punctuation_a_page_ends_where_a_phrase_does() {
+        let t = "Then were called the scribes and the lieutenants and the deputies and the rulers of the provinces which are from India unto Ethiopia";
+        let ws = words(t);
+        let ends: Vec<_> = boundaries(t, &ws).into_iter().zip(&ws).map(|(b, r)| (&t[r.clone()], b)).collect();
+        assert!(ends.contains(&("deputies", Boundary::Phrase)) && ends.contains(&("of", Boundary::Tied)) && ends.contains(&("the", Boundary::Tied)));
+        let st = style(40.0);
+        for w in (700..1500).step_by(25) {
+            let pages = paginate(&MonoMeasurer, &PageText::plain(t), &st, w as f32, 100.0);
+            for r in &pages[..pages.len() - 1] {
+                let last = t[r.clone()].split(' ').next_back().unwrap();
+                assert!(!["the", "of", "and", "unto", "from"].contains(&last), "{w} wide: …{last} |");
+            }
+        }
     }
 
     #[test]
