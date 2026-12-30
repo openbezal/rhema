@@ -10,6 +10,7 @@
 use std::fmt;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
 
 use rhema_core::{OperatorVia, Outcome, Source};
@@ -55,9 +56,18 @@ pub struct RemoteRequest {
     pub peer: SocketAddr,
     /// HTTP waits on this; OSC has no reply channel and sends `None`.
     pub reply: Option<SyncSender<RemoteReply>>,
+    /// Set when the sender stopped waiting and told its client the command was not applied.
+    pub abandoned: Arc<AtomicBool>,
 }
 
 impl RemoteRequest {
+    /// Whether the client has already been told this command was not applied (HTTP 503 after the
+    /// reply timeout). The app must check this before applying and skip the command if set, so a
+    /// backlog built while the UI thread was busy is not replayed on air later.
+    pub fn is_abandoned(&self) -> bool {
+        self.abandoned.load(Ordering::Acquire)
+    }
+
     /// Answers the request; a closed reply channel (client timed out) is ignored.
     pub fn respond(self, reply: RemoteReply) {
         if let Some(tx) = self.reply {

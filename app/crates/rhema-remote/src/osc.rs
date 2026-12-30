@@ -164,6 +164,7 @@ fn run(socket: &UdpSocket, cfg: &OscConfig, tx: &SyncSender<RemoteRequest>, stop
                         proto: Proto::Osc,
                         peer,
                         reply: None,
+                        abandoned: Arc::default(),
                     };
                     match tx.try_send(req) {
                         Ok(()) => {}

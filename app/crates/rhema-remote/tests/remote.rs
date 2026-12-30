@@ -672,9 +672,12 @@ fn slow_app_gets_503_after_the_timeout() {
     let server = HttpServer::start(cfg, tx, status).unwrap();
     let r = cmd(server.local_addr(), r#"{"command":"clear"}"#);
     assert_eq!(r.code, 503);
+    let req = rx
+        .try_recv()
+        .expect("the command was delivered, just not answered in time");
     assert!(
-        rx.try_recv().is_ok(),
-        "the command was delivered, just not answered in time"
+        req.is_abandoned(),
+        "the client was told 503, so the app must be able to see it should not apply it late"
     );
 }
 
@@ -766,4 +769,165 @@ fn actions_and_health_endpoints() {
         list.iter()
             .any(|x| x["command"] == "bible_next" && x["action"] == "verse.next")
     );
+}
+
+/// Opens a connection, writes `head`, and leaves it open without sending the promised body.
+fn stalled(addr: SocketAddr, head: &str) -> TcpStream {
+    let mut s = TcpStream::connect(addr).unwrap();
+    s.write_all(head.as_bytes()).unwrap();
+    s
+}
+
+/// `GET /api/v1/health` with a hard client-side deadline; `None` if the server did not answer.
+fn health_within(addr: SocketAddr, limit: Duration) -> Option<u16> {
+    let mut s = TcpStream::connect(addr).ok()?;
+    s.set_read_timeout(Some(limit)).ok()?;
+    s.write_all(
+        format!(
+            "GET /api/v1/health HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
+            addr.port()
+        )
+        .as_bytes(),
+    )
+    .ok()?;
+    let mut out = String::new();
+    s.read_to_string(&mut out).ok()?;
+    out.split_whitespace().nth(1)?.parse().ok()
+}
+
+#[test]
+fn unauthenticated_stalled_bodies_cannot_take_the_server_down() {
+    let (mut server, _app) = start(
+        Some("secret"),
+        Core::new(TranslationCode::new("KJV").unwrap()),
+    );
+    let addr = server.local_addr();
+    // No token: each is refused with 401, but promises a body it never sends.
+    let held: Vec<TcpStream> = (0..16)
+        .map(|_| {
+            stalled(
+                addr,
+                &format!(
+                    "POST /api/v1/command HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nContent-Length: 4000\r\n\r\n",
+                    addr.port()
+                ),
+            )
+        })
+        .collect();
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(health_within(addr, Duration::from_secs(3)), Some(200));
+    // Stopping must not wait on the stalled clients either.
+    let (done_tx, done_rx) = mpsc::channel();
+    thread::spawn(move || {
+        server.stop();
+        let _ = done_tx.send(());
+    });
+    assert!(
+        done_rx.recv_timeout(Duration::from_secs(5)).is_ok(),
+        "stop() hung on stalled connections"
+    );
+    drop(held);
+}
+
+#[test]
+fn stalled_bodies_get_408_and_free_their_slots() {
+    let (tx, rx) = mpsc::sync_channel(64);
+    let app = spawn_app(rx, Core::new(TranslationCode::new("KJV").unwrap()));
+    let cfg = HttpConfig {
+        bind: LOOPBACK,
+        port: 0,
+        io_timeout: Duration::from_millis(300),
+        ..Default::default()
+    };
+    let per_peer = cfg.max_connections_per_peer;
+    let server = HttpServer::start(cfg, tx, app.status.clone()).unwrap();
+    let addr = server.local_addr();
+    // Allowed to send a command (no token on loopback), but the body never completes.
+    let stall = || {
+        stalled(
+            addr,
+            &format!(
+                "POST /api/v1/command HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nContent-Length: 2000\r\n\r\n{{\"comm",
+                addr.port()
+            ),
+        )
+    };
+    let mut held: Vec<TcpStream> = (0..per_peer - 1).map(|_| stall()).collect();
+    assert_eq!(
+        health_within(addr, Duration::from_secs(3)),
+        Some(200),
+        "stalled requests must not block other clients"
+    );
+    // One more fills this address's share; all of them are released by the deadline.
+    held.push(stall());
+    thread::sleep(Duration::from_millis(700));
+    assert_eq!(health_within(addr, Duration::from_secs(3)), Some(200));
+    let mut first = held.remove(0);
+    first
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let mut out = String::new();
+    let _ = first.read_to_string(&mut out);
+    assert!(out.starts_with("HTTP/1.1 408 "), "got {out:?}");
+    assert!(app.seen.lock().unwrap().is_empty());
+}
+
+#[test]
+fn slow_or_oversized_headers_are_cut_off() {
+    let (tx, rx) = mpsc::sync_channel(64);
+    let app = spawn_app(rx, Core::new(TranslationCode::new("KJV").unwrap()));
+    let cfg = HttpConfig {
+        bind: LOOPBACK,
+        port: 0,
+        io_timeout: Duration::from_millis(300),
+        ..Default::default()
+    };
+    let server = HttpServer::start(cfg, tx, app.status.clone()).unwrap();
+    let addr = server.local_addr();
+    // Headers that never finish: the connection is closed at the deadline.
+    let mut slow = stalled(
+        addr,
+        "GET /api/v1/status HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Slow: ",
+    );
+    slow.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    let mut out = Vec::new();
+    assert!(
+        slow.read_to_end(&mut out).is_ok(),
+        "server did not close a connection with unfinished headers"
+    );
+    assert!(out.is_empty());
+    let huge = raw(
+        addr,
+        &format!(
+            "GET /api/v1/status HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Pad: {}\r\nConnection: close\r\n\r\n",
+            "a".repeat(20_000)
+        ),
+    );
+    assert_eq!(huge.code, 431);
+    // A length that does not parse, two lengths, and chunked bodies are refused, never guessed at.
+    for (extra, want) in [
+        ("Content-Length: 5\r\nContent-Length: 27\r\n", 400),
+        ("Content-Length: -1\r\n", 400),
+        ("Content-Length: 99999999999999999999999999\r\n", 413),
+        ("Transfer-Encoding: chunked\r\n", 411),
+    ] {
+        let r = raw(
+            addr,
+            &format!(
+                "POST /api/v1/command HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n{extra}Connection: close\r\n\r\n{{\"command\":\"clear\"}}"
+            ),
+        );
+        assert_eq!(r.code, want, "{extra}");
+    }
+    assert!(app.seen.lock().unwrap().is_empty());
+}
+
+#[test]
+fn two_host_headers_do_not_get_past_the_rebinding_check() {
+    let (server, _app) = start(None, Core::new(TranslationCode::new("KJV").unwrap()));
+    let r = raw(
+        server.local_addr(),
+        "GET /api/v1/status HTTP/1.1\r\nHost: 127.0.0.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n",
+    );
+    assert_eq!(r.code, 403);
 }

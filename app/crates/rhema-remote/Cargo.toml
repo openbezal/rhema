@@ -11,8 +11,6 @@ rhema-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-# Synchronous HTTP/1.1 server: no async runtime, small tree, gives peer address and raw headers.
-tiny_http = "0.12.2"
 # OSC 1.0 encode/decode (same crate the Tauri app used, so wire behaviour matches).
 rosc = "0.11.4"
 # OS randomness for the LAN token (32 bytes, ARCH/CTL §3).
