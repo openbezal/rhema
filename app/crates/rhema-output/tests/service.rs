@@ -264,3 +264,22 @@ fn projector_pixels_receive_the_frame() {
     assert!(svc.has_audience());
     svc.shutdown();
 }
+
+#[test]
+fn operator_monitor_taps_are_not_an_audience() {
+    // OUT-60: only a projector window or an active NDI sender is an audience. The desk's Live
+    // monitor is a tap; if it counted, the "go live with no audience?" question could never fire.
+    let svc = service();
+    svc.configure(OutputId(1), OutputConfig { main: true, ..tap(AlphaMode::None, theme::CLASSIC_DARK) }).unwrap();
+    svc.submit(john(1));
+    frame_for(&svc, OutputId(1), 1);
+    assert_eq!(svc.status()[0].state, SinkState::Live, "the tap itself is running");
+    assert!(!svc.has_audience(), "a monitor tap must not count as an audience");
+    let log: Arc<Mutex<Vec<(Instant, u64, u64)>>> = Arc::default();
+    let kind = OutputKind::Paced { name: "rec".into(), rate: FrameRate::Fps30, factory: Arc::new(move || Ok(Box::new(Recorder(log.clone())) as Box<dyn VideoOut>)) };
+    svc.configure(OutputId(2), OutputConfig { kind, ..OutputConfig::tap(640, 360, AlphaMode::Straight) }).unwrap();
+    wait_for(Duration::from_secs(5), || svc.has_audience().then_some(()));
+    svc.stop(OutputId(2));
+    assert!(!svc.has_audience(), "stopping the only sender leaves no audience");
+    svc.shutdown();
+}

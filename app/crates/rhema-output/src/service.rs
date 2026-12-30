@@ -407,10 +407,15 @@ impl OutputService {
         out
     }
 
-    /// Whether any output is an audience (OUT-60): a live projector/monitor or an NDI sender
-    /// that is live. Unknown state does not count.
+    /// Whether any output is an audience (OUT-60): a live projector `Pixels` output or a paced
+    /// sender (NDI) that is live. Unknown state does not count, and neither does a `Tap`: taps
+    /// feed operator monitors, which nobody in the room or downstream sees.
     pub fn has_audience(&self) -> bool {
-        self.status().iter().any(|s| s.state == SinkState::Live)
+        let sinks: Vec<Arc<dyn Sink>> = {
+            let map = self.registry.lock();
+            map.values().filter(|e| !matches!(e.cfg.kind, OutputKind::Tap)).filter_map(|e| e.sink.clone()).collect()
+        };
+        sinks.iter().any(|s| s.state() == SinkState::Live)
     }
 
     /// The newest frame of a `Tap` output since the last call (Live monitor / tests).
