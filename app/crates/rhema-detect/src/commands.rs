@@ -103,7 +103,6 @@ const NAMES: &[Name] = &[
     n("spanish", &["SPARV", "RVR1960", "RVR"], false),
     n("darby french", &["FREJND"], true),
     n("french", &["FREJND"], false),
-    // DATA-31 allows "PorBLivre"; rhema-core's TranslationCode caps codes at 8 characters.
     n("biblia livre", &["PORBLIVRE", "PORBLIV"], true),
     n("portuguese", &["PORBLIVRE", "PORBLIV"], false),
 ];

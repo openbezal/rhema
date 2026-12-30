@@ -1213,7 +1213,7 @@ mod tests {
     #[test]
     fn invalid_cases_fail_without_panicking() {
         let mut c = case(&[JOHN], &[]);
-        c.meta.primary_translation = "PorBLivre".to_owned();
+        c.meta.primary_translation = "Por Livre".to_owned();
         assert!(!run_case(&c).passed());
         let c = case(
             &[r#"{ "t_ms": 1, "kind": "operator", "action": "presnt", "ref": "JHN 3:16" }"#],
