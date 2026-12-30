@@ -1192,8 +1192,14 @@ mod tests {
 
     #[test]
     fn misspelt_expectation_keys_are_rejected() {
-        assert!(serde_json::from_str::<Expect>(r#"{ "after": "utt:1", "must_no": ["JHN 3:16"] }"#).is_err());
-        assert!(serde_json::from_str::<Expect>(r#"{ "at_end": true, "live_change": { "max": 0 } }"#).is_err());
+        assert!(
+            serde_json::from_str::<Expect>(r#"{ "after": "utt:1", "must_no": ["JHN 3:16"] }"#)
+                .is_err()
+        );
+        assert!(
+            serde_json::from_str::<Expect>(r#"{ "at_end": true, "live_change": { "max": 0 } }"#)
+                .is_err()
+        );
     }
 
     #[test]

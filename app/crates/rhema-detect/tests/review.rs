@@ -13,7 +13,10 @@ fn in_first_kings() -> Session {
     let mut s = Session::kjv();
     s.set_auto(true);
     s.at(0);
-    assert_eq!(refs(&s.say("Turn with me to 1 Kings 18:1")), vec!["1KI 18:1"]);
+    assert_eq!(
+        refs(&s.say("Turn with me to 1 Kings 18:1")),
+        vec!["1KI 18:1"]
+    );
     s
 }
 
@@ -91,14 +94,20 @@ fn a_withdrawn_card_can_be_cited_again_at_once() {
     let mut s = Session::kjv();
     assert_eq!(refs(&s.at(1_000).partial("John 3:16")), vec!["JHN 3:16"]);
     let ev = s.at(1_500).say("John 3:18");
-    assert!(ev.iter().any(|e| matches!(&e.event, DetectionEvent::Withdrawn { .. })));
+    assert!(
+        ev.iter()
+            .any(|e| matches!(&e.event, DetectionEvent::Withdrawn { .. }))
+    );
     assert_eq!(refs(&s.at(2_500).say("John 3:16")), vec!["JHN 3:16"]);
 }
 
 #[test]
 fn spoken_one_oh_five_without_hyphens_is_105() {
     let mut s = Session::kjv();
-    assert_eq!(refs(&s.say("Psalm 119 verse one oh five")), vec!["PSA 119:105"]);
+    assert_eq!(
+        refs(&s.say("Psalm 119 verse one oh five")),
+        vec!["PSA 119:105"]
+    );
     assert_eq!(
         refs(&s.at(10_000).say("Psalm one hundred nineteen one oh five")),
         vec!["PSA 119:105"]
