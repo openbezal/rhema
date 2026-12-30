@@ -148,10 +148,14 @@ fn paced_output_ends_on_the_last_revision_at_exact_cadence() {
     let log = log.lock().unwrap().clone();
     assert!(log.windows(2).all(|w| w[1].1 >= w[0].1), "frame revisions never go backwards");
     assert_eq!(log.last().unwrap().2, 101, "the final frame is the Clear");
-    // Cadence: after warm-up, intervals are ~16.7 ms and never a burst.
+    // Cadence: after warm-up, intervals are ~16.7 ms and never a burst. A single interval can
+    // be short on a busy machine (a send that went out late is followed by one on the original
+    // grid, and a wake-up more than a period late by one immediate send), so the burst check
+    // counts sends per 100 ms: 6 fit at 60 fps, and a catch-up burst would be many more.
+    let times: Vec<Instant> = log.iter().skip(5).map(|e| e.0).collect();
+    let most = (0..times.len()).map(|i| times[i..].iter().take_while(|t| **t - times[i] < Duration::from_millis(100)).count()).max().unwrap_or(0);
+    assert!(most <= 8, "no catch-up burst: {most} sends within 100 ms");
     let iv: Vec<f64> = log.windows(2).skip(5).map(|w| (w[1].0 - w[0].0).as_secs_f64() * 1e3).collect();
-    let min = iv.iter().cloned().fold(f64::MAX, f64::min);
-    assert!(min > 12.0, "no catch-up burst: min interval {min:.2} ms");
     let mean = iv.iter().sum::<f64>() / iv.len() as f64;
     assert!((mean - 16.667).abs() < 1.5, "mean interval {mean:.2} ms");
     let st = &svc.status()[0];
