@@ -25,6 +25,9 @@ trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 type Stream = Box<dyn Io>;
 
+/// How long the direct attempt may take before the system proxy is tried.
+const DIRECT_BEFORE_PROXY: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// tokio-tungstenite over rustls with the platform certificate verifier.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WsTransport;
@@ -67,19 +70,25 @@ async fn connect(req: ConnectRequest) -> Result<Connection, SttFailure> {
     let (tcp, via_proxy) = match &req.proxy {
         ProxyConfig::None => (direct(&t.host, t.port).await?, false),
         ProxyConfig::Manual(p) => (tunnel(p, &t.host, t.port).await?, false),
-        ProxyConfig::System => match direct(&t.host, t.port).await {
-            Ok(s) => (s, false),
-            Err(e) if e.is_network() => {
-                match system_proxy_from_env(|k| std::env::var(k).ok(), &t.host) {
-                    Some(p) => {
-                        tracing::info!(target: "stt", "direct connection failed ({e}); trying system proxy {p:?}");
-                        (tunnel(&p, &t.host, t.port).await?, true)
-                    }
-                    None => return Err(e),
+        ProxyConfig::System => {
+            let proxy = system_proxy_from_env(|k| std::env::var(k).ok(), &t.host);
+            // With a proxy to fall back to, a firewall that silently drops traffic must not eat
+            // the whole 10 s connect budget before the proxy is tried (STT-31).
+            let attempt = match &proxy {
+                Some(_) => tokio::time::timeout(DIRECT_BEFORE_PROXY, direct(&t.host, t.port))
+                    .await
+                    .unwrap_or(Err(SttFailure::ConnectTimeout)),
+                None => direct(&t.host, t.port).await,
+            };
+            match (attempt, proxy) {
+                (Ok(s), _) => (s, false),
+                (Err(e), Some(p)) if e.is_network() => {
+                    tracing::info!(target: "stt", "direct connection failed ({e}); trying system proxy {p:?}");
+                    (tunnel(&p, &t.host, t.port).await?, true)
                 }
+                (Err(e), _) => return Err(e),
             }
-            Err(e) => return Err(e),
-        },
+        }
     };
     let stream: Stream = if t.tls {
         Box::new(tls(tcp, &t.host).await?)
