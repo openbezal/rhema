@@ -88,4 +88,38 @@ line_icon!(IMAGE, "image", r#"<rect x="4" y="5" width="16" height="14" rx="2"/><
 line_icon!(LAYOUT, "layout", r#"<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 14h16"/>"#);
 line_icon!(BOX, "box", r#"<rect x="4" y="7" width="16" height="10" rx="2"/>"#);
 line_icon!(BOOKMARK, "bookmark", r#"<path d="M7 4h10v16l-5-4-5 4z"/>"#);
-line_icon!(LANGUAGES, "languages", r#"<path d="M4 6h9M8.5 4v2M11 6c-1 4-3.500 6-6.500 7M6 9c1 2 3 3.500 5 4M12 20l4-9 4 9M13.500 17h5"/>"#);
+line_icon!(
+    LANGUAGES,
+    "languages",
+    r#"<path d="M4 6h9M8.5 4v2M11 6c-1 4-3.500 6-6.500 7M6 9c1 2 3 3.500 5 4M12 20l4-9 4 9M13.500 17h5"/>"#
+);
+line_icon!(
+    BOOK,
+    "book",
+    r#"<path d="M12 6c-2-1.500-5-2-8-2v14c3 0 6 .5 8 2 2-1.500 5-2 8-2V4c-3 0-6 .5-8 2zM12 6v14"/>"#
+);
+line_icon!(
+    DRIVE,
+    "drive",
+    r#"<rect x="3" y="12" width="18" height="8" rx="2"/><path d="m4 12 3-7h10l3 7M7 16h.01M11 16h.01"/>"#
+);
+line_icon!(
+    KEYBOARD,
+    "keyboard",
+    r#"<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/>"#
+);
+line_icon!(
+    INFO,
+    "info",
+    r#"<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>"#
+);
+line_icon!(
+    NETWORK,
+    "network",
+    r#"<path d="M5 12a10 10 0 0 1 14 0M8 15.500a5.500 5.500 0 0 1 8 0M12 19h.01M2 8.500a15 15 0 0 1 20 0"/>"#
+);
+line_icon!(
+    FOLDER,
+    "folder",
+    r#"<path d="M3 7a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>"#
+);

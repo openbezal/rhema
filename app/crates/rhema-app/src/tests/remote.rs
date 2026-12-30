@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use rhema_core::{Action, QueueOrigin};
-use rhema_remote::{CommandLog, Proto, REMOTE_SOURCE, RemoteRequest};
+use rhema_remote::{Proto, REMOTE_SOURCE, RemoteRequest};
 use rhema_ui::AppState;
 use rhema_ui::data::{RemoteSettings, RemoteState, set_remote};
 use rune::Runtime;
@@ -16,12 +16,21 @@ use super::v;
 use crate::services::{keys, remote};
 
 pub(crate) fn turn_on(rt: &mut Runtime<AppState>, other_devices: bool) -> (String, Option<String>) {
-    let settings =
-        RemoteSettings { on: true, other_devices, http_port: 0, osc_port: 0, ..RemoteSettings::default() };
+    let settings = RemoteSettings {
+        http: true,
+        osc: true,
+        other_devices,
+        http_port: 0,
+        osc_port: 0,
+        ..RemoteSettings::default()
+    };
     rt.update(|s, _| set_remote(s, settings));
     until(rt, "the servers", |s| s.ui.data.remote_state != RemoteState::Off);
     match rt.state.ui.data.remote_state.clone() {
-        RemoteState::On { http, token, .. } => (http, token),
+        RemoteState::On { http, token, .. } => (
+            http.expect("an address"),
+            token.map(|t| t.expose(str::to_owned)),
+        ),
         other => panic!("{other:?}"),
     }
 }
@@ -102,8 +111,10 @@ fn other_devices_need_the_code() {
 fn a_command_whose_sender_gave_up_is_not_applied() {
     let home = Home::new();
     let mut rt = home.launch();
-    act(&mut rt, Action::QueueAddPassage(v(43, 3, 16), QueueOrigin::Manual));
-    let log = Mutex::new(CommandLog::default());
+    act(
+        &mut rt,
+        Action::QueueAddPassage(v(43, 3, 16), QueueOrigin::Manual),
+    );
     let mut send = |gave_up: bool| {
         let abandoned = Arc::new(AtomicBool::new(false));
         let (reply, answer) = mpsc::sync_channel(1);
@@ -117,12 +128,19 @@ fn a_command_whose_sender_gave_up_is_not_applied() {
             abandoned: abandoned.clone(),
         };
         abandoned.store(gave_up, Ordering::Release);
-        rt.update(|s, _| remote::apply(s, req, &log));
+        rt.update(|s, _| remote::apply(s, req));
         (rt.state.core.live_passage(), answer.try_recv().is_ok())
     };
     assert_eq!(send(true), (None, false));
     assert_eq!(send(false), (Some(v(43, 3, 16)), true));
-    let said: Vec<_> = log.lock().unwrap().entries().map(|e| e.outcome.clone()).collect();
+    let said: Vec<_> = rt
+        .state
+        .ui
+        .data
+        .commands
+        .iter()
+        .map(|c| c.said.clone())
+        .collect();
     assert_eq!(said, ["applied", "too late, not applied"]);
     quit(rt);
 }

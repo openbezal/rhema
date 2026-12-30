@@ -1,5 +1,5 @@
-//! Where saved themes and their images are kept. `rhema-store`'s themes document takes the
-//! place of [`MemoryStore`] when storage is wired in.
+//! What the theme library needs from wherever themes and their images are kept, and the store that
+//! keeps them only while the app runs.
 
 use std::collections::HashMap;
 use std::sync::Arc;

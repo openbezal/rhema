@@ -7,7 +7,7 @@ use super::*;
 
 impl Desk {
     /// Save a copy of Lower Thirds in the operator's own themes and give it to an output.
-    fn own_theme(&mut self, name: &str, output: OutputId) -> Arc<Theme> {
+    pub(super) fn own_theme(&mut self, name: &str, output: OutputId) -> Arc<Theme> {
         let mut kept = None;
         self.update(|s| {
             let t = Theme { id: String::new(), name: name.into(), builtin: false, ..Theme::lower_thirds() };
@@ -80,4 +80,29 @@ fn the_main_outputs_theme_is_the_same_everywhere() {
     assert_eq!(d.rt.state.core.main_theme.as_deref(), Some("Lower Thirds"));
     assert_eq!(themes::main_theme_id(&d.rt.state), theme::LOWER_THIRDS);
     assert_eq!(themes::used_by(&d.rt.state, theme::LOWER_THIRDS), ["Main", "Stream"]);
+}
+
+#[test]
+fn clear_leaves_what_the_operator_chose_on_every_output() {
+    use rhema_core::ClearMode;
+    let outputs = vec![ndi(1, "Hall", theme::MODERN_LIGHT), OutputSpec { see_through: true, ..ndi(2, "Stream", theme::LOWER_THIRDS) }];
+    let mut d = desk_with(with(outputs), true);
+    d.on_air();
+    let all = |d: &Desk, n: &str, want: fn(&[u8; 4]) -> bool| d.net.last(n).unwrap().pixels.as_chunks::<4>().0.iter().all(want);
+    let black = |p: &[u8; 4]| *p == [0, 0, 0, 255];
+    let clear = |p: &[u8; 4]| p[3] == 0;
+    let bright = |p: &[u8; 4]| p[3] == 255 && p[0] > 128;
+    for mode in [ClearMode::Transparent, ClearMode::Background, ClearMode::Black] {
+        d.act(Action::PresentPassage(john(16)));
+        d.all_show_live(&["Hall", "Stream"]);
+        d.act(Action::ClearModeSet(mode));
+        d.act(Action::Clear);
+        d.all_show_live(&["Hall", "Stream"]);
+        let (hall, stream) = match mode {
+            ClearMode::Black => (all(&d, "Hall", black), all(&d, "Stream", black)),
+            ClearMode::Transparent => (all(&d, "Hall", bright), all(&d, "Stream", clear)),
+            ClearMode::Background => (all(&d, "Hall", bright), d.net.last("Stream").unwrap().is_flat()),
+        };
+        assert!(hall && stream, "{mode:?}: {hall} {stream}");
+    }
 }

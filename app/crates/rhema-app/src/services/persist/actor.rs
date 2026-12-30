@@ -10,7 +10,7 @@ use rhema_core::{OutputSettings, Preferences, TranslationCode};
 use rhema_store::journal::JOURNAL_FILE;
 use rhema_store::legacy::{self, LegacyFiles};
 use rhema_store::profile::{self, OpenOutcome, PROFILE_FILE, Profile, ProfileError};
-use rhema_store::sections::{self, OnboardingSection, Section};
+use rhema_store::sections::{self, OnboardingSection, Section, ThemesSection};
 use rhema_ui::BibleView;
 use rhema_ui::data::{DataEvent, DataRequest, RemoteSettings};
 use serde_json::{Map, Value};
@@ -20,6 +20,7 @@ use super::prefs::{self, Prefs};
 use super::sessions::Sessions;
 use super::{Config, Msg, old_app};
 use crate::services::Emit;
+use crate::services::themes::disk;
 
 /// Changes made within this time are saved together (DATA-51).
 const COALESCE: Duration = Duration::from_millis(500);
@@ -35,6 +36,8 @@ struct Actor {
     profile: Option<Profile>,
     /// Files of the previous app, while the operator decides about them.
     offered: Option<LegacyFiles>,
+    /// The same, asked for again from Settings: this profile is already in use.
+    offered_later: Option<LegacyFiles>,
     /// The operator has yet to pick a translation; what the desk shows is only a stand-in.
     choosing: bool,
     saved: Option<Prefs>,
@@ -53,6 +56,7 @@ pub fn run(cfg: Config, bible: Arc<dyn BibleView + Send + Sync>, emit: Emit, rx:
         Ok(f) => f,
         Err(why) => {
             tracing::warn!(target: "rhema::persist", "not saving: {why}");
+            cfg.themes.open_empty();
             return idle(&why, &emit, rx);
         }
     };
@@ -63,6 +67,7 @@ pub fn run(cfg: Config, bible: Arc<dyn BibleView + Send + Sync>, emit: Emit, rx:
         emit,
         profile: None,
         offered: None,
+        offered_later: None,
         choosing: false,
         saved: None,
         save_first: false,
@@ -71,6 +76,11 @@ pub fn run(cfg: Config, bible: Arc<dyn BibleView + Send + Sync>, emit: Emit, rx:
         save_failed: false,
         outputs: None,
     };
+    let old_app = legacy::find(&a.cfg.old_app).is_some();
+    (a.emit)(DataEvent::Folder {
+        dir: a.cfg.dir.clone(),
+        old_app,
+    });
     a.open_profile();
     a.sessions.open();
     let mut retry_at = Instant::now() + RETRY;
@@ -89,6 +99,7 @@ pub fn run(cfg: Config, bible: Arc<dyn BibleView + Send + Sync>, emit: Emit, rx:
         match rx.recv_timeout(wake.saturating_duration_since(Instant::now())) {
             Ok(Msg::Prefs(p)) => a.changed(p),
             Ok(Msg::Journal { rev, items }) => a.sessions.push(rev, items),
+            Ok(Msg::Themes) => a.save(),
             Ok(Msg::Reset(rev)) => a.sessions.reset(rev),
             Ok(Msg::Request(r)) => a.request(r),
             Ok(Msg::Diagnostics { path, status }) => a.diagnostics(path, status),
@@ -162,7 +173,13 @@ impl Actor {
                 }
                 self.profile = Some(p);
                 match &self.offered {
-                    Some(f) => (self.emit)(DataEvent::OfferImport { has_key: has_key(f) }),
+                    Some(f) => {
+                        (self.emit)(DataEvent::OfferImport {
+                            has_key: has_key(f),
+                            later: false,
+                        });
+                        self.cfg.themes.open_empty();
+                    }
                     None => self.load(),
                 }
             }
@@ -170,12 +187,77 @@ impl Actor {
                 tracing::error!(target: "rhema::persist", "settings unreadable: {}", u.reason);
                 (self.emit)(DataEvent::SettingsUnreadable { dir: self.cfg.dir.clone() });
                 (self.emit)(DataEvent::Preferences(Preferences::default()));
+                self.cfg.themes.open_empty();
             }
+        }
+    }
+
+    /// Hands the saved themes to the library, then their images, which take longer.
+    fn load_themes(&mut self) {
+        let Some(p) = &self.profile else { return };
+        let saved = p.read().map_err(|e| e.to_string()).and_then(|snap| {
+            snap.typed::<ThemesSection>(Section::Themes)
+                .map_err(|e| e.to_string())
+        });
+        let Ok(saved) = saved else {
+            // `load` finds the same trouble and tells the operator.
+            return self.cfg.themes.open_empty();
+        };
+        let (unreadable, images) = self.cfg.themes.fill(saved.custom);
+        (self.emit)(DataEvent::Themes { unreadable });
+        if images.is_empty() {
+            return;
+        }
+        let (shelf, dir, emit) = (
+            self.cfg.themes.clone(),
+            self.cfg.dir.join(disk::IMAGES),
+            self.emit.clone(),
+        );
+        let spawned = std::thread::Builder::new().name("theme-images".into()).spawn(move || {
+            let missing = shelf.read_images(&dir, &images);
+            emit(DataEvent::Themes { unreadable });
+            if missing > 0 {
+                tracing::warn!(target: "rhema::persist", "{missing} theme images are missing or damaged");
+                emit(DataEvent::Message(match missing {
+                    1 => "A theme's background image could not be read.".into(),
+                    n => format!("{n} theme background images could not be read."),
+                }));
+            }
+        });
+        if let Err(e) = spawned {
+            tracing::error!(target: "rhema::persist", "theme images not loaded: {e}");
+        }
+    }
+
+    /// Writes the themes if they changed. A failure is tried again later.
+    fn save_themes(&mut self) {
+        let Some(p) = &mut self.profile else { return };
+        let Some(unsaved) = self.cfg.themes.unsaved() else {
+            return;
+        };
+        let written = self
+            .cfg
+            .themes
+            .write_images(&self.cfg.dir.join(disk::IMAGES), &unsaved)
+            .map_err(|e| e.to_string());
+        let written = written.and_then(|()| {
+            let snap = p.read().map_err(|e| e.to_string())?;
+            let mut t: ThemesSection = snap.typed(Section::Themes).map_err(|e| e.to_string())?;
+            t.custom = unsaved.entries;
+            let map = sections::encode(Section::Themes, &t).map_err(|e| e.to_string())?;
+            p.write(snap.revision, vec![(Section::Themes, map)])
+                .map_err(|e| e.to_string())
+        });
+        if let Err(e) = &written {
+            self.cfg.themes.not_saved();
+            self.not_saved(e);
         }
     }
 
     /// Sends the saved preferences to the desk.
     fn load(&mut self) {
+        // Before the preferences, which name the theme on the main output.
+        self.load_themes();
         let Some(p) = &self.profile else { return };
         let installed = self.cfg.real_bible.then_some(&self.installed[..]);
         let loaded = p.read().map_err(|e| e.to_string()).and_then(|snap| {
@@ -189,6 +271,7 @@ impl Actor {
                 if let Some(o) = outputs {
                     (self.emit)(DataEvent::Outputs(o));
                 }
+                (self.emit)(DataEvent::Options(l.options));
                 (self.emit)(DataEvent::Preferences(l.prefs));
                 if let Some(n) = network {
                     (self.emit)(DataEvent::Remote(n));
@@ -225,9 +308,16 @@ impl Actor {
 
     fn save(&mut self) {
         self.save_at = None;
+        // Until the first question is answered the profile must stay untouched.
+        if self.offered.is_some() {
+            return;
+        }
+        self.save_themes();
         self.save_outputs();
-        let (Some(profile), Some(new)) = (&mut self.profile, &self.latest) else { return };
-        if self.saved.as_ref() == Some(new) || self.offered.is_some() {
+        let (Some(profile), Some(new)) = (&mut self.profile, &self.latest) else {
+            return;
+        };
+        if self.saved.as_ref() == Some(new) {
             return;
         }
         let translation = self.cfg.real_bible && !self.choosing;
@@ -241,7 +331,7 @@ impl Actor {
     }
 
     fn save_outputs(&mut self) {
-        let (Some(profile), Some(new), None) = (&mut self.profile, &self.outputs, &self.offered) else { return };
+        let (Some(profile), Some(new)) = (&mut self.profile, &self.outputs) else { return };
         let written = profile.read().and_then(|snap| {
             let mut map = snap.get(Section::Outputs).cloned().unwrap_or_default();
             map.extend(sections::encode(Section::Outputs, new)?);
@@ -256,7 +346,7 @@ impl Actor {
         }
     }
 
-    fn not_saved(&mut self, e: &ProfileError) {
+    fn not_saved(&mut self, e: &dyn std::fmt::Display) {
         tracing::error!(target: "rhema::persist", "settings not saved: {e}");
         if !std::mem::replace(&mut self.save_failed, true) {
             self.tell(format!("Your settings could not be saved: {e}"));
@@ -276,9 +366,24 @@ impl Actor {
                 }
             }
             DataRequest::ImportOldApp { move_key } => self.import_old(move_key),
+            DataRequest::StartFresh if self.offered_later.take().is_some() => {}
+            DataRequest::OfferOldApp { ready } => match legacy::find(&self.cfg.old_app) {
+                _ if !ready.stopped => self.tell("Stop listening first"),
+                _ if !ready.off_air => self.tell("Go off air first"),
+                Some(f) if self.profile.is_some() => {
+                    (self.emit)(DataEvent::OfferImport {
+                        has_key: has_key(&f),
+                        later: true,
+                    });
+                    self.offered_later = Some(f);
+                }
+                Some(_) => self.tell("Reset your settings first"),
+                None => self.tell("The previous Rhema's settings are not on this computer"),
+            },
             DataRequest::StartFresh => {
                 self.offered = None;
                 self.mark_begun();
+                self.save_themes();
                 self.load();
             }
             DataRequest::ContinueSession => self.sessions.resume(),
@@ -314,7 +419,12 @@ impl Actor {
                         self.tell("Settings imported");
                     }
                     Ok(Imported::Themes(n)) => {
-                        self.tell(if n == 1 { "1 theme imported".into() } else { format!("{n} themes imported") });
+                        self.load_themes();
+                        self.tell(if n == 1 {
+                            "1 theme imported".into()
+                        } else {
+                            format!("{n} themes imported")
+                        });
                     }
                     Ok(Imported::NeedsPrimary(code)) => (self.emit)(DataEvent::ChooseTranslation {
                         reason: format!("The file uses {code}, which is not installed. Pick one to use instead."),
@@ -329,7 +439,13 @@ impl Actor {
                 self.save_at.get_or_insert(Instant::now() + COALESCE);
             }
             // Handled before they get here.
-            DataRequest::PreferencesArrived | DataRequest::ExportDiagnostics(_) => {}
+            DataRequest::PreferencesArrived
+            | DataRequest::ExportDiagnostics(_)
+            | DataRequest::NewRemoteCode
+            | DataRequest::Options { .. }
+            | DataRequest::Key(_)
+            | DataRequest::Microphones
+            | DataRequest::TestMicrophone(_) => {}
         }
     }
 
@@ -340,12 +456,76 @@ impl Actor {
         });
     }
 
-    fn import_old(&mut self, move_key: bool) {
-        let (Some(files), Some(profile)) = (&self.offered, &mut self.profile) else { return };
+    /// The same import into a profile that is in use. It runs on a new profile beside this one, and
+    /// what comes out replaces the settings here in one step.
+    fn import_old_later(&mut self, files: &LegacyFiles, move_key: bool) {
+        let Some(profile) = &mut self.profile else {
+            return;
+        };
+        let path = self.cfg.dir.join("import.sqlite3");
         let mics = (self.cfg.microphones)();
-        match old_app::import(files, profile, &self.installed, &mics, &self.cfg.keys, move_key) {
+        remove_profile(&path);
+        let done = match Profile::open(&path) {
+            OpenOutcome::Ready(mut side) | OpenOutcome::Created(mut side) => old_app::import(
+                files,
+                &mut side,
+                &self.installed,
+                &mics,
+                &self.cfg.keys.store,
+                move_key,
+            )
+            .map_err(|e| e.to_string())
+            .and_then(|lines| Ok((lines, side.read().map_err(|e| e.to_string())?))),
+            OpenOutcome::Unreadable(u) => Err(u.reason.to_string()),
+        };
+        remove_profile(&path);
+        let done = done.and_then(|(lines, from)| {
+            let rev = profile.revision().map_err(|e| e.to_string())?;
+            let changes = [Section::Settings, Section::Bible]
+                .into_iter()
+                .filter_map(|s| Some((s, from.get(s)?.clone())))
+                .collect();
+            profile.write(rev, changes).map_err(|e| e.to_string())?;
+            Ok(lines)
+        });
+        match done {
+            Ok(summary) => {
+                (self.emit)(DataEvent::Imported { summary });
+                self.reload();
+            }
+            Err(e) => {
+                tracing::error!(target: "rhema::persist", "import failed: {e}");
+                self.tell(format!("The import did not work: {e}"));
+            }
+        }
+    }
+
+    /// Loads what was just written, forgetting changes that were waiting to go over it.
+    fn reload(&mut self) {
+        (self.saved, self.latest, self.save_at) = (None, None, None);
+        self.load();
+    }
+
+    fn import_old(&mut self, move_key: bool) {
+        if let Some(files) = self.offered_later.take() {
+            self.save();
+            return self.import_old_later(&files, move_key);
+        }
+        let (Some(files), Some(profile)) = (&self.offered, &mut self.profile) else {
+            return;
+        };
+        let mics = (self.cfg.microphones)();
+        match old_app::import(
+            files,
+            profile,
+            &self.installed,
+            &mics,
+            &self.cfg.keys.store,
+            move_key,
+        ) {
             Ok(summary) => {
                 self.offered = None;
+                self.save_themes();
                 (self.emit)(DataEvent::Imported { summary });
                 self.load();
             }
@@ -353,7 +533,10 @@ impl Actor {
                 tracing::error!(target: "rhema::persist", "import failed: {e}");
                 let has_key = has_key(files);
                 self.tell(format!("The import did not work: {e}"));
-                (self.emit)(DataEvent::OfferImport { has_key });
+                (self.emit)(DataEvent::OfferImport {
+                    has_key,
+                    later: false,
+                });
             }
         }
     }
@@ -372,7 +555,20 @@ impl Actor {
     /// "Reset settings": the unreadable file is renamed, never deleted, and a new one takes over from
     /// what is on the desk.
     fn reset(&mut self) {
-        if self.profile.is_some() {
+        // Outputs stay, with a change made just now.
+        self.save_outputs();
+        if let Some(p) = &mut self.profile {
+            // Readable: empty sections mean the defaults. Themes, translations and outputs stay.
+            let empty = [Section::Settings, Section::Network]
+                .map(|s| (s, Map::new()))
+                .to_vec();
+            match p.revision().and_then(|rev| p.write(rev, empty)) {
+                Ok(_) => {
+                    self.reload();
+                    (self.emit)(DataEvent::SettingsReset);
+                }
+                Err(e) => self.tell(format!("The settings could not be reset: {e}")),
+            }
             return;
         }
         let path = self.profile_path();
@@ -392,6 +588,8 @@ impl Actor {
                         Err(e) => self.not_saved(&e),
                     }
                 }
+                self.save_themes();
+                self.save_outputs();
                 (self.emit)(DataEvent::SettingsReset);
             }
             OpenOutcome::Unreadable(u) => self.tell(format!("The settings could not be reset: {}", u.reason)),
@@ -414,7 +612,11 @@ impl Actor {
     fn diagnostics(&self, path: PathBuf, status: Value) {
         let mut out = vec![("status".to_owned(), status)];
         if let Some(Ok(snap)) = self.profile.as_ref().map(Profile::read) {
-            out.extend(snap.sections.into_iter().map(|(s, m)| (format!("settings/{s}"), Value::Object(m))));
+            out.extend(snap.sections.into_iter().map(|(s, mut m)| {
+                // Names people gave their microphones help nobody with a problem.
+                m.remove("device");
+                (format!("settings/{s}"), Value::Object(m))
+            }));
         }
         files::export_diagnostics(path, self.cfg.logs.clone(), self.cfg.keys.clone(), out, self.emit.clone());
     }
@@ -423,6 +625,14 @@ impl Actor {
 /// Settings that cannot be read are left alone, and the outputs start from the default.
 fn outputs_from(m: &Map<String, Value>) -> Option<OutputSettings> {
     sections::decode(Section::Outputs, m).inspect_err(|e| tracing::warn!(target: "rhema::persist", "outputs not loaded: {e}")).ok()
+}
+
+fn remove_profile(path: &std::path::Path) {
+    for end in ["", "-wal", "-shm", "-journal"] {
+        let mut file = path.as_os_str().to_owned();
+        file.push(end);
+        let _ = std::fs::remove_file(file);
+    }
 }
 
 fn has_key(f: &LegacyFiles) -> bool {
@@ -437,11 +647,19 @@ fn has_key(f: &LegacyFiles) -> bool {
 /// Anything missing or odd falls back to the safe default: off, this computer only.
 fn remote_from(m: &Map<String, Value>) -> RemoteSettings {
     let d = RemoteSettings::default();
-    let flag = |k: &str| m.get(k).and_then(Value::as_bool).unwrap_or(false);
-    let port = |k: &str, or: u16| m.get(k).and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok()).unwrap_or(or);
+    let on = |k: &str| m.get(k).and_then(Value::as_bool);
+    let flag = |k: &str| on(k).unwrap_or(false);
+    let port = |k: &str, or: u16| {
+        m.get(k)
+            .and_then(Value::as_u64)
+            .and_then(|p| u16::try_from(p).ok())
+            .unwrap_or(or)
+    };
     let from = m.get("osc_allowlist").and_then(Value::as_array);
     RemoteSettings {
-        on: flag("remote_enabled"),
+        // One switch covered both before each had its own.
+        http: on("http_enabled").unwrap_or(flag("remote_enabled")),
+        osc: on("osc_enabled").unwrap_or(flag("remote_enabled")),
         other_devices: flag("allow_other_devices"),
         http_port: port("http_port", d.http_port),
         osc_port: port("osc_port", d.osc_port),
@@ -450,7 +668,9 @@ fn remote_from(m: &Map<String, Value>) -> RemoteSettings {
 }
 
 fn remote_into(s: &RemoteSettings, m: &mut Map<String, Value>) {
-    m.insert("remote_enabled".into(), s.on.into());
+    m.remove("remote_enabled");
+    m.insert("http_enabled".into(), s.http.into());
+    m.insert("osc_enabled".into(), s.osc.into());
     m.insert("allow_other_devices".into(), s.other_devices.into());
     m.insert("http_port".into(), s.http_port.into());
     m.insert("osc_port".into(), s.osc_port.into());

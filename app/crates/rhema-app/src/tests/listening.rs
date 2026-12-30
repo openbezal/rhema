@@ -14,6 +14,7 @@ use rhema_stt::{
 };
 use rhema_ui::dispatch;
 use rhema_ui::listening::{Bar, Mic, Note};
+use rhema_ui::settings::{self, KeyCheck, MicTest};
 
 use super::*;
 use crate::services::listen::{Deps, Listen};
@@ -432,7 +433,7 @@ fn without_a_key_or_a_microphone_the_desk_says_so() {
     let mut r = rig_with(Arc::new(say([])), good_mic(), None, |_| {});
     r.until("the reason", |s| s.core.listen_blocked.is_some());
     assert_eq!(r.rt.state.core.listen_blocked.as_deref(), Some("Add a Deepgram key to start listening."));
-    r.toggle();
+    text_key(&mut r.rt, "s");
     r.quiet_moment();
     assert!(!r.rt.state.core.listening);
     assert_eq!(r.mic.open_count("a"), 0, "the microphone was never opened");
@@ -485,4 +486,67 @@ fn unplugging_the_microphone_moves_to_another_and_says_so() {
     r.until("sound again", |s| s.listening.mic == Mic::Good);
     assert!(r.rt.state.listening.notes[&Note::Switched].contains("Laptop mic"));
     assert!(r.rt.state.core.run.is_some(), "transcription carried on");
+}
+
+/// Settings' microphone side, on scripted devices.
+#[test]
+fn the_level_test_opens_the_chosen_microphone_and_gives_way_to_listening() {
+    let mic = ScriptedBackend::with(&[
+        ("a", "Pulpit mic", true, Behaviour::Deliver),
+        ("b", "Mixer", false, Behaviour::Deliver),
+        ("c", "Taken", false, Behaviour::Busy),
+    ]);
+    let mut r = rig_with(Arc::new(say([])), mic, Some("test"), |_| {});
+    r.rt.update(|s, _| settings::open(s, settings::Section::Listening));
+    r.until("the list", |s| matches!(&s.ui.settings.mics, Some(Ok(l)) if l.len() == 3));
+    let list = r.rt.state.ui.settings.mics.clone().unwrap().unwrap();
+    assert!(list[0].is_default && list[0].name == "Pulpit mic");
+
+    let pick = |r: &mut Rig, name: &str| {
+        let m = list.iter().find(|m| m.name == name).unwrap();
+        click(&mut r.rt, &format!("mic-{}", m.id));
+    };
+    pick(&mut r, "Mixer");
+    click(&mut r.rt, "mic-test");
+    r.until("the mixer's level", |s| {
+        s.ui.settings.test == MicTest::On("Mixer".into()) && s.ui.settings.meter.level() > 0.0
+    });
+    let before = r.rt.state.ui.settings.meter.level();
+    r.rt.update(|s, _| settings::set_number(s, settings::GAIN_ID, -24.0));
+    r.until("a lower level at once", |s| s.ui.settings.meter.level() < before);
+    assert_eq!((r.mic.open_count("a"), r.mic.open_count("b")), (0, 1), "the volume does not open it again");
+    assert!(!r.rt.state.core.listening, "a test never transcribes");
+
+    // Starting to listen takes the microphone over from the test.
+    r.act(Action::ListenToggle);
+    r.until("listening", |s| matches!(s.listening.bar, Bar::Listening { .. }));
+    r.until("the end of the test", |s| s.ui.settings.test == MicTest::Off);
+    assert_eq!((r.mic.open_count("b"), r.mic.open_streams()), (2, 1), "the same microphone, once");
+    r.act(Action::ListenToggle);
+    r.until_mic_closed();
+
+    // One that is in use says so, and closing Settings ends a test.
+    r.rt.update(|s, _| settings::set_mic(s, |m| m.auto_switch = false));
+    pick(&mut r, "Taken");
+    r.rt.update(|s, _| settings::test(s, true));
+    r.until("the trouble", |s| matches!(s.ui.settings.test, MicTest::Failed(_)));
+    pick(&mut r, "Mixer");
+    r.rt.update(|s, _| settings::test(s, true));
+    r.until("the test", |s| matches!(s.ui.settings.test, MicTest::On(_)));
+    press(&mut r.rt, Key::Escape, false);
+    r.until_mic_closed();
+}
+
+#[test]
+fn checking_the_key_tells_what_deepgram_said() {
+    for (provider, want) in [
+        (say([]), KeyCheck::Good),
+        (FakeProvider::failing(SttFailure::KeyRejected), KeyCheck::Bad("Deepgram does not accept this key.".into())),
+    ] {
+        let mut r = rig(provider);
+        r.rt.update(|s, _| settings::check_key(s));
+        r.until("an answer", |s| !matches!(s.ui.settings.key_check, KeyCheck::Asking));
+        assert_eq!(r.rt.state.ui.settings.key_check, want);
+        assert_eq!(r.mic.open_count("a"), 0);
+    }
 }

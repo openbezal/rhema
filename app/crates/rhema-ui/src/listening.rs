@@ -69,31 +69,44 @@ pub const METER_H: f32 = 14.0;
 /// The six-bar level meter. Bar heights are live values, written from the audio side about 15 times
 /// a second without rebuilding the desk (UI-39). Clones share the same bars.
 #[derive(Clone, Debug)]
-pub struct Meter(pub(crate) [Live<f32>; 6]);
+pub struct Meter {
+    pub(crate) bars: [Live<f32>; 6],
+    /// The same loudness as one value, 0–1, for the wide level in Settings.
+    pub(crate) level: Live<f32>,
+}
 
 impl Default for Meter {
     fn default() -> Self {
-        Self(std::array::from_fn(|_| Live::new(0.0)))
+        Self {
+            bars: std::array::from_fn(|_| Live::new(0.0)),
+            level: Live::new(0.0),
+        }
     }
 }
 
 impl Meter {
     /// Light the bars from the left for a loudness of 0–1.
     pub fn set(&self, level: f32) {
-        let lit = level.clamp(0.0, 1.0) * self.0.len() as f32;
+        self.level.set(level.clamp(0.0, 1.0));
+        let lit = level.clamp(0.0, 1.0) * self.bars.len() as f32;
         self.show(std::array::from_fn(|i| lit - i as f32));
     }
 
     /// Set every bar, 0–1.
     pub fn show(&self, bars: [f32; 6]) {
-        for (bar, v) in self.0.iter().zip(bars) {
+        for (bar, v) in self.bars.iter().zip(bars) {
             bar.set(v.clamp(0.0, 1.0) * METER_H);
         }
     }
 
+    /// The loudness last set, 0–1.
+    pub fn level(&self) -> f32 {
+        self.level.get()
+    }
+
     /// Every bar, 0–1.
     pub fn bars(&self) -> [f32; 6] {
-        std::array::from_fn(|i| self.0[i].get() / METER_H)
+        std::array::from_fn(|i| self.bars[i].get() / METER_H)
     }
 }
 

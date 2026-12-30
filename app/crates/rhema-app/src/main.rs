@@ -24,9 +24,11 @@ use rhema_ui::{AppState, BibleView, Services, keymap, theme, themes};
 use rune::credentials::Credentials;
 use rune::dirs::AppDirs;
 use rune::{App, AppHandle, AppSpec, Titlebar, Tx};
+use services::keys::{KeyStore, Keyring};
 use services::listen::{Deps, Listen, key};
 use services::outputs::{self, OutputsHandle, rune_screens::RuneScreens};
 use services::remote::Remote;
+use services::themes::disk::{DiskStore, Shelf};
 use services::themes::{Library, MemoryStore};
 use services::{Emit, persist};
 
@@ -96,8 +98,18 @@ fn state(setup: Setup, services: Option<(AppHandle<AppState>, Option<Listen>)>) 
         None if sample => Opened::sample(None),
         None => load_bible(),
     };
-    let mut runner =
-        effects::Runner { output: outputs.as_ref().map(OutputsHandle::sink), listen: None, persist: None, remote: None };
+    let themes: Box<dyn themes::ThemeLibrary> = match (&data, &services) {
+        (Some(d), Some(_)) => Box::new(Library::new(DiskStore(d.themes.clone()))),
+        // Demos and snapshots keep nothing.
+        _ => Box::new(Library::new(MemoryStore::default())),
+    };
+    let mut runner = effects::Runner {
+        output: outputs.as_ref().map(OutputsHandle::sink),
+        listen: None,
+        persist: None,
+        remote: None,
+        keys: None,
+    };
     if let Some((desk, listen)) = services {
         if let Some(l) = &listen {
             l.open(bible.clone(), search);
@@ -114,7 +126,7 @@ fn state(setup: Setup, services: Option<(AppHandle<AppState>, Option<Listen>)>) 
     let services = Services {
         bible,
         effects: Box::new(runner),
-        themes: Box::new(Library::new(MemoryStore::default())),
+        themes,
     };
     let mut s = AppState::new(Core::new(primary), services);
     themes::publish(&mut s, None);
@@ -142,9 +154,14 @@ fn start_saving(
     desk: &AppHandle<AppState>,
 ) -> std::io::Result<()> {
     let (to_desk, jobs) = (desk.clone(), desk.clone());
-    let emit: Emit = Arc::new(move |ev| to_desk.update(move |s, tx| rhema_ui::data::receive(s, ev, tx)));
-    let on_ui = Box::new(move |job: Box<dyn FnOnce(&mut AppState) + Send>| jobs.update(move |s, _| job(s)));
-    runner.remote = Some(Remote::start(on_ui, emit.clone(), cfg.keys.clone())?);
+    let emit: Emit =
+        Arc::new(move |ev| to_desk.update(move |s, tx| rhema_ui::data::receive(s, ev, tx)));
+    let on_ui =
+        Box::new(move |job: Box<dyn FnOnce(&mut AppState) + Send>| jobs.update(move |s, _| job(s)));
+    runner.remote = Some(Remote::start(on_ui, emit.clone(), cfg.keys.store.clone())?);
+    let listen = runner.listen.clone();
+    let look_again = move || listen.iter().for_each(Listen::check);
+    runner.keys = Some(Keyring::start(cfg.keys.clone(), emit.clone(), look_again)?);
     runner.persist = Some(persist::Persist::start(cfg, bible, emit)?);
     Ok(())
 }
@@ -246,8 +263,12 @@ fn data_config(with_demo: bool) -> Option<persist::Config> {
     Some(persist::Config {
         dir: dirs.data().to_owned(),
         logs: dirs.logs().to_owned(),
-        old_app: dirs.sibling(rhema_store::legacy::OLD_IDENTIFIER).data().to_owned(),
-        keys: Credentials::system(),
+        old_app: dirs
+            .sibling(rhema_store::legacy::OLD_IDENTIFIER)
+            .data()
+            .to_owned(),
+        keys: KeyStore::new(Credentials::system()),
+        themes: Shelf::default(),
         microphones,
         real_bible: true,
     })
@@ -256,9 +277,10 @@ fn data_config(with_demo: bool) -> Option<persist::Config> {
 fn main() {
     rhema_program::avoid_shader_cache_crash();
     let with_demo = std::env::args().any(|a| a == "--demo");
-    // `--scene demo` seeds the desk itself.
-    let scene = std::env::args().any(|a| a == "--scene");
-    let data = data_config(with_demo);
+    // A scene is a picture of made-up state: no saved data over it, no ports, no microphone, and
+    // no real outputs.
+    let scene = std::env::args().any(|a| a == "--scene" || a.starts_with("--scene="));
+    let data = data_config(with_demo || scene);
     // First, with its panic hook, so whatever goes wrong next is on record.
     let _log = data.as_ref().and_then(|d| {
         rhema_diag::init(&rhema_diag::LogConfig::new(&d.logs))
@@ -268,12 +290,12 @@ fn main() {
     rune::prewarm_gpu();
     // A demo keeps to the environment, like the rest of its data.
     let key = match &data {
-        Some(d) => key::from_environment_or(d.keys.clone()),
+        Some(d) => key::from(d.keys.clone()),
         None => key::from_environment(),
     };
     let deps = Deps { key, ..Deps::real() };
     let setup = Setup { with_demo, data, ..Setup::default() };
-    with_outputs(setup, with_demo || scene, |desk| Some(Listen::new(desk, deps))).run();
+    with_outputs(setup, with_demo || scene, |desk| (!scene).then(|| Listen::new(desk, deps))).run();
 }
 
 #[cfg(test)]

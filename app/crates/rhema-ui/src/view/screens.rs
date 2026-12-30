@@ -3,7 +3,7 @@
 //! The monitors show the compositor's own frames: Main output is the very picture the chosen
 //! output sends, and Preview is the staged verse drawn the same way.
 
-use rhema_core::{Action, LiveContent, OperatorVia, OutputState};
+use rhema_core::{Action, ClearMode, LiveContent, OperatorVia, OutputState};
 use rune::{El, Pixels, ScrollSpec, col, el, icon, row, text};
 
 use super::outputs::{picture, status_colour};
@@ -266,6 +266,7 @@ pub fn live_display(s: &AppState) -> El {
     } else {
         match &core.live.content {
             LiveContent::Cleared(_) if core.live.rev.0 == 0 => state_line("Nothing on screen"),
+            LiveContent::Cleared(ClearMode::Black) => state_line("Cleared to black"),
             LiveContent::Cleared(_) => state_line("Cleared — background only"),
             LiveContent::Scripture {
                 passage, verses, ..

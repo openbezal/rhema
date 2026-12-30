@@ -89,3 +89,64 @@ fn remote_control_sees_what_every_output_is_doing() {
         assert!(body.contains(want), "{want} not in {body}");
     }
 }
+
+/// The section `outputs` as it is on disk.
+fn on_disk(home: &Home) -> OutputSettings {
+    let map = home.profile().get(rhema_store::sections::Section::Outputs).unwrap().clone();
+    rhema_store::sections::decode(rhema_store::sections::Section::Outputs, &map).unwrap()
+}
+
+#[test]
+fn an_output_picks_up_its_saved_theme_when_the_themes_arrive() {
+    let home = Home::new();
+    let mut d = launch(&home);
+    d.update(|s| {
+        desk::load(s, with(vec![ndi(1, "Main", theme::CLASSIC_DARK), OutputSpec { see_through: true, ..ndi(2, "Stream", theme::LOWER_THIRDS) }]));
+    });
+    let own = d.own_theme("Easter", OutputId(2));
+    d.on_air();
+    d.act(Action::PresentPassage(john(16)));
+    d.all_show_live(&["Main", "Stream"]);
+    let with_own = d.net.last("Stream").unwrap().pixels;
+    d.rt.state.services.effects.closing();
+    drop(d);
+
+    let mut d = launch(&home);
+    assert_eq!(d.rt.state.outputs.settings.get(OutputId(2)).unwrap().theme, own.id);
+    assert_eq!(rhema_ui::themes::used_by(&d.rt.state, &own.id), ["Stream"]);
+    d.on_air();
+    d.act(Action::PresentPassage(john(16)));
+    d.all_show_live(&["Main", "Stream"]);
+    assert!(d.net.last("Stream").unwrap().pixels == with_own, "the same picture as before the restart");
+    d.rt.state.services.effects.closing();
+    drop(d);
+    assert_eq!(on_disk(&home).get(OutputId(2)).unwrap().theme, own.id);
+}
+
+#[test]
+fn a_theme_that_is_missing_is_never_replaced_in_the_saved_outputs() {
+    let home = Home::new();
+    let mut d = launch(&home);
+    d.update(|s| desk::load(s, with(vec![ndi(1, "Main", theme::CLASSIC_DARK)])));
+    let own = d.own_theme("Easter", OutputId(1));
+    d.rt.state.services.effects.closing();
+    drop(d);
+    let mut p = match rhema_store::Profile::open(&home.data().join(rhema_store::profile::PROFILE_FILE)) {
+        rhema_store::OpenOutcome::Ready(p) => p,
+        other => panic!("{other:?}"),
+    };
+    let rev = p.read().unwrap().revision;
+    p.write(rev, vec![(rhema_store::sections::Section::Themes, serde_json::Map::new())]).unwrap();
+    p.close().unwrap();
+
+    let mut d = launch(&home);
+    d.on_air();
+    d.act(Action::PresentPassage(john(16)));
+    d.all_show_live(&["Main"]);
+    // Another change is saved without touching it.
+    d.update(|s| desk::add(s, OutputKind::Ndi));
+    d.rt.state.services.effects.closing();
+    drop(d);
+    let saved = on_disk(&home);
+    assert_eq!((saved.outputs.len(), saved.main().unwrap().theme.as_str()), (2, own.id.as_str()));
+}

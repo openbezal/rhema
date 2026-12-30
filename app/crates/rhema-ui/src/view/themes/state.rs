@@ -32,6 +32,7 @@ pub struct OutputUse {
 pub enum Then {
     Gallery,
     Desk(Product),
+    Settings,
     CloseWindow,
     Quit,
 }

@@ -99,6 +99,12 @@ pub trait SttProvider: Send + Sync {
         events: SttTx,
         token: RunToken,
     ) -> BoxFuture<'_, Result<RunHandle, SttStartError>>;
+
+    /// Asks the service whether it accepts `key`, sending no audio (STT-34). Providers that need no
+    /// key accept any.
+    fn check_key(&self, _key: ApiKey) -> BoxFuture<'_, Result<(), SttFailure>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 /// How a stop ended.

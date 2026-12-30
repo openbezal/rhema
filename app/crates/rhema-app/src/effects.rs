@@ -7,8 +7,10 @@ use rhema_core::{Core, Effect, Millis, PresentRev, ProgramState};
 use rhema_ui::EffectSink;
 use rhema_ui::data::DataRequest;
 use rhema_ui::outputs::Outputs;
+use rhema_ui::settings::KeyRequest;
 use rhema_ui::themes::ThemesChanged;
 
+use crate::services::keys::Keyring;
 use crate::services::listen::Listen;
 use crate::services::persist::Persist;
 use crate::services::remote::Remote;
@@ -57,6 +59,8 @@ pub struct Runner<O: OutputSink> {
     /// Saved settings and the journal; `None` for demos and snapshots.
     pub persist: Option<Persist>,
     pub remote: Option<Remote>,
+    /// Looks after the Deepgram key.
+    pub keys: Option<Keyring>,
 }
 
 impl<O: OutputSink> EffectSink for Runner<O> {
@@ -108,6 +112,23 @@ impl<O: OutputSink> EffectSink for Runner<O> {
                 return;
             }
         }
+        match &req {
+            DataRequest::Options { options, .. } => {
+                if let Some(l) = &self.listen {
+                    l.set_mic(options.mic.clone());
+                }
+            }
+            DataRequest::NewRemoteCode => {
+                if let Some(r) = &self.remote {
+                    r.new_code();
+                }
+                return;
+            }
+            DataRequest::Key(k) => return self.key(k),
+            DataRequest::Microphones => return self.listen.iter().for_each(Listen::microphones),
+            DataRequest::TestMicrophone(on) => return self.listen.iter().for_each(|l| l.test(*on)),
+            _ => {}
+        }
         if let Some(p) = &mut self.persist {
             let remote = &self.remote;
             p.request(req, || {
@@ -130,6 +151,19 @@ impl<O: OutputSink> EffectSink for Runner<O> {
     }
 
     fn themes_changed(&mut self, t: ThemesChanged) {
+        if let Some(p) = &self.persist {
+            p.themes();
+        }
         self.output.themes(t);
+    }
+}
+
+impl<O: OutputSink> Runner<O> {
+    fn key(&self, k: &KeyRequest) {
+        match (k, &self.listen, &self.keys) {
+            (KeyRequest::Check, Some(l), _) => l.check_key(),
+            (k, _, Some(keys)) => keys.ask(k.clone()),
+            _ => {}
+        }
     }
 }

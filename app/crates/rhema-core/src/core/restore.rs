@@ -19,6 +19,7 @@ pub struct Preferences {
     /// Trusted as saved: the installed themes may not be known yet.
     pub main_theme: Option<Arc<str>>,
     pub limits: Option<ParaphraseLimits>,
+    pub clear_mode: Option<ClearMode>,
 }
 
 /// A detection as it was listed before the restart.
@@ -67,6 +68,9 @@ impl Core {
         }
         if let Some(l) = p.limits {
             self.feeds.limits = l;
+        }
+        if let Some(m) = p.clear_mode {
+            self.clear_mode = m;
         }
     }
 

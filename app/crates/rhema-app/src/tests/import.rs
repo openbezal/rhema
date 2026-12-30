@@ -43,7 +43,14 @@ fn import_with_the_key_ticked() {
     let before = plant(&home);
     let mut rt = home.open();
     until(&mut rt, "the offer", |s| dialog(s) == Some("import"));
-    assert!(matches!(rt.state.ui.data.dialog(), Some(Dialog::Import { has_key: true, move_key: false })));
+    assert!(matches!(
+        rt.state.ui.data.dialog(),
+        Some(Dialog::Import {
+            has_key: true,
+            move_key: false,
+            later: false
+        })
+    ));
     click(&mut rt, "move-key");
     click(&mut rt, "import-ok");
     until(&mut rt, "the summary", |s| dialog(s) == Some("summary"));
@@ -100,4 +107,35 @@ fn the_offer_returns_after_a_crash_and_goes_after_an_answer() {
     assert_eq!(dialog(&rt.state), None);
     assert_eq!(contents(&home), before);
     quit(rt);
+}
+
+#[test]
+fn the_import_can_wait_and_then_replaces_only_settings() {
+    let home = Home::new();
+    let mut rt = home.launch();
+    rt.update(|s, _| rhema_ui::settings::set_one_click(s, true));
+    quit(rt);
+    let before = plant(&home);
+
+    let mut rt = home.launch();
+    assert_eq!(dialog(&rt.state), None, "a profile in use is not offered it");
+    assert!(rt.state.ui.data.old_app);
+    for go in [false, true] {
+        rt.update(|s, _| rhema_ui::data::open_old_import(s));
+        until(&mut rt, "the offer", |s| dialog(s) == Some("import"));
+        assert!(rt.state.ui.one_click_live, "nothing happens before the answer");
+        if go {
+            click(&mut rt, "move-key");
+        }
+        click(&mut rt, if go { "import-ok" } else { "import-fresh" });
+    }
+    until(&mut rt, "the summary", |s| dialog(s) == Some("summary"));
+    assert_eq!(rt.state.core.detect_threshold, 850);
+    assert!(rt.state.core.auto);
+    assert_eq!(keys::read(&home.keys, keys::DEEPGRAM_KEY).unwrap().as_deref(), Some(SECRET));
+    click(&mut rt, "summary-ok");
+    quit(rt);
+    assert_eq!(contents(&home), before);
+    no_secret_on_disk(&home);
+    assert!(!home.data().join("import.sqlite3").exists());
 }
