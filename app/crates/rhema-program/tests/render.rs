@@ -241,3 +241,18 @@ fn paging_a_whole_chapter_is_cheap_with_real_shaping() {
         assert!(b.style.size >= 72.0 * 0.6 - 0.5, "page {page} shrank below the minimum: {}", b.style.size);
     }
 }
+
+/// A font a theme names must really be there: a missing one silently falls back to the sans.
+#[test]
+fn bundled_fonts_draw_as_themselves() {
+    let mut stage = Stage::new(960, 540, None).unwrap();
+    let st = state(scripture(vec![verse(1, 1, 1, GEN_1_1_YOR, None)], None), true, false);
+    let mut frames = Vec::new();
+    for family in [None, Some("Inter"), Some("Newsreader"), Some("Instrument Sans")] {
+        let mut t = Theme::modern_light();
+        t.primary.family = family.map(Into::into);
+        frames.push(render(&mut stage, &st, t, LookSpec::opaque(960, 540)).1.bytes);
+    }
+    assert!(frames[0] == frames[1], "a theme that names no font uses Inter");
+    assert!(frames[0] != frames[2] && frames[0] != frames[3] && frames[2] != frames[3], "each bundled font draws as itself");
+}

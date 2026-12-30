@@ -1131,6 +1131,7 @@ name = "rhema-ui"
 version = "0.1.0"
 dependencies = [
  "rhema-core",
+ "rhema-program",
  "rune",
 ]
 

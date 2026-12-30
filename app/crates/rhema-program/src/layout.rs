@@ -5,7 +5,7 @@
 use crate::fit::{self, PageText};
 use crate::measure::{Measurer, Resolved};
 use crate::scene::ProgramScene;
-use crate::theme::{DualArrangement, LayoutKind, Plate, RefPosition, TextSpec, Theme, VAlign};
+use crate::theme::{DualArrangement, FracRect, LayoutKind, Plate, RefPosition, TextSpec, Theme, VAlign};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
@@ -21,6 +21,10 @@ impl Rect {
     }
     pub fn deflate(self, d: f32) -> Rect {
         Rect::new(self.x + d, self.y + d, self.w - 2.0 * d, self.h - 2.0 * d)
+    }
+    /// `f` of a `w × h` frame, in pixels.
+    pub fn of_frame(f: FracRect, w: f32, h: f32) -> Rect {
+        Rect::new(f.x * w, f.y * h, f.w * w, f.h * h)
     }
     pub fn right(&self) -> f32 {
         self.x + self.w
@@ -59,6 +63,7 @@ impl Geometry {
                 let bh = safe.h * band_height.clamp(0.1, 1.0);
                 Rect::new(safe.x, safe.bottom() - bh, safe.w, bh)
             }
+            LayoutKind::Free(f) => Rect::of_frame(f.text_box, w, h),
         };
         let pad = theme.plate.map_or(0.0, |p| p.padding * scale);
         Geometry { width: w, height: h, scale, safe, block, inner: block.deflate(pad) }
@@ -74,6 +79,15 @@ pub struct Regions {
 }
 
 pub fn regions(theme: &Theme, geo: &Geometry, ref_h: f32, dual: bool) -> Regions {
+    if let LayoutKind::Free(f) = theme.layout {
+        let px = |r| Rect::of_frame(r, geo.width, geo.height);
+        let reference = px(f.reference);
+        return match f.second {
+            Some(s) if dual => Regions { reference, primary: px(f.verse), secondary: Some(px(s)) },
+            Some(s) => Regions { reference, primary: px(f.verse.union(s)), secondary: None },
+            None => split_body(theme, geo, reference, px(f.verse), dual),
+        };
+    }
     let inner = geo.inner;
     let gap = if ref_h > 0.0 { theme.reference_gap * geo.scale } else { 0.0 };
     let body_h = (inner.h - ref_h - gap).max(0.0);
@@ -81,6 +95,11 @@ pub fn regions(theme: &Theme, geo: &Geometry, ref_h: f32, dual: bool) -> Regions
         RefPosition::Above => (Rect::new(inner.x, inner.y, inner.w, ref_h), Rect::new(inner.x, inner.y + ref_h + gap, inner.w, body_h)),
         RefPosition::Below => (Rect::new(inner.x, inner.bottom() - ref_h, inner.w, ref_h), Rect::new(inner.x, inner.y, inner.w, body_h)),
     };
+    split_body(theme, geo, reference, body, dual)
+}
+
+/// Share `body` between the two languages, or give it all to one.
+fn split_body(theme: &Theme, geo: &Geometry, reference: Rect, body: Rect, dual: bool) -> Regions {
     if !dual {
         return Regions { reference, primary: body, secondary: None };
     }
@@ -104,23 +123,29 @@ pub fn min_size(theme: &Theme, geo: &Geometry, full: f32) -> f32 {
     (full * theme.min_font_pct).max(theme.floor_px * geo.scale).min(full)
 }
 
-/// The reference wraps to at most two lines, then shrinks to 70 % (OUT-05). Returns its style
-/// and measured height.
+/// The reference wraps to at most two lines, then shrinks to 70 % (OUT-05). A hand-placed box is
+/// a fixed height, so there it shrinks as far as the floor to stay inside. Returns its style and
+/// measured height.
 pub fn fit_reference(m: &dyn Measurer, reference: &str, theme: &Theme, geo: &Geometry) -> (Resolved, f32) {
     let base = Resolved::from_spec(&theme.reference, geo.scale, 1.0);
     if reference.is_empty() {
         return (base, 0.0);
     }
-    let w = geo.inner.w;
     let full = base.size;
+    let (w, max_h, min) = match theme.layout {
+        LayoutKind::Free(f) => (f.reference.w * geo.width, Some(f.reference.h * geo.height), (theme.floor_px * geo.scale).min(full * 0.7)),
+        // Never taller than a third of the block.
+        _ => (geo.inner.w, None, full * 0.7),
+    };
+    // Line heights are whole pixels, so a box sized at one output may be a hair short at another.
+    let too_tall = |size: f32| max_h.is_some_and(|h| m.measure(reference, &[], &base.at(size), w).1 > h * 1.02 + 1.0);
     let mut size = full;
-    while size > full * 0.7 && m.lines(reference, &base.at(size), w) > 2 {
-        size = (size - 0.5).max(full * 0.7);
+    while size > min && (m.lines(reference, &base.at(size), w) > 2 || too_tall(size)) {
+        size = (size - 0.5).max(min);
     }
     let style = base.at(size);
     let h = m.measure(reference, &[], &style, w).1;
-    // Never taller than a third of the block.
-    (style, h.min(geo.inner.h / 3.0))
+    (style, h.min(max_h.unwrap_or(geo.inner.h / 3.0)))
 }
 
 /// One positioned text.
@@ -189,7 +214,7 @@ pub fn layout(scene: &ProgramScene, m: &dyn Measurer) -> SceneLayout {
     });
     // Stacked dual language with centred text: pull the two languages together around the gap
     // instead of centring each in its half.
-    let stacked = text.secondary.is_some() && theme.dual.arrangement == DualArrangement::Stacked;
+    let stacked = theme.dual.arrangement == DualArrangement::Stacked && regions.secondary.is_some_and(|s| s.y >= regions.primary.bottom() - 1.0);
     let mut pspec = theme.primary.clone();
     let mut sspec = theme.secondary_spec();
     if stacked && pspec.valign == VAlign::Center {
@@ -213,6 +238,7 @@ mod tests {
     use super::*;
     use crate::measure::MonoMeasurer;
     use crate::scene::{Backdrop, SceneText};
+    use crate::theme::FreeBoxes;
 
     fn scene(theme: Theme, w: u32, h: u32, body: &str, secondary: Option<&str>) -> ProgramScene {
         ProgramScene {
@@ -278,6 +304,50 @@ mod tests {
         let (style, h) = fit_reference(&MonoMeasurer, long, &t, &geo);
         assert!(style.size >= 140.0 - 0.01 && style.size < 200.0, "{}", style.size);
         assert!(h <= geo.inner.h / 3.0 + 0.01);
+    }
+
+    /// Hand-placed boxes seeded from the automatic layout draw exactly the same picture.
+    #[test]
+    fn free_boxes_seeded_from_a_layout_move_nothing() {
+        for theme in Theme::builtins() {
+            for second in [None, Some("Nítorí Ọlọ́run fẹ́ aráyé.")] {
+                let before = layout(&scene(theme.clone(), 1920, 1080, "For God so loved the world.", second), &MonoMeasurer);
+                let frac = |r: Rect| FracRect::new(r.x / 1920.0, r.y / 1080.0, r.w / 1920.0, r.h / 1080.0);
+                let mut free = theme.clone();
+                free.layout = LayoutKind::Free(FreeBoxes {
+                    text_box: frac(before.geometry.block),
+                    reference: frac(before.reference.as_ref().unwrap().rect),
+                    verse: frac(before.primary.as_ref().unwrap().rect),
+                    second: before.secondary.as_ref().map(|b| frac(b.rect)),
+                });
+                let after = layout(&scene(free, 1920, 1080, "For God so loved the world.", second), &MonoMeasurer);
+                for (a, b) in [(&before.reference, &after.reference), (&before.primary, &after.primary), (&before.secondary, &after.secondary)] {
+                    let (Some(a), Some(b)) = (a, b) else {
+                        assert_eq!(a.is_some(), b.is_some());
+                        continue;
+                    };
+                    assert_eq!(a.style.size, b.style.size, "{}", theme.id);
+                    assert!((a.text_y() - b.text_y()).abs() < 0.1 && (a.rect.x - b.rect.x).abs() < 0.1, "{}", theme.id);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn one_language_uses_both_hand_placed_boxes() {
+        let mut t = Theme::classic_dark();
+        t.layout = LayoutKind::Free(FreeBoxes {
+            text_box: FracRect::new(0.1, 0.1, 0.8, 0.8),
+            reference: FracRect::new(0.1, 0.1, 0.8, 0.1),
+            verse: FracRect::new(0.1, 0.2, 0.8, 0.3),
+            second: Some(FracRect::new(0.1, 0.6, 0.8, 0.3)),
+        });
+        let l = layout(&scene(t.clone(), 1000, 1000, "aaa", None), &MonoMeasurer);
+        let both = Rect::new(100.0, 200.0, 800.0, 700.0);
+        let r = l.primary.unwrap().rect;
+        assert!(both.contains(&r) && r.contains(&both), "{r:?}");
+        let l = layout(&scene(t, 1000, 1000, "aaa", Some("bbb")), &MonoMeasurer);
+        assert!((l.secondary.unwrap().rect.y - 600.0).abs() < 0.01);
     }
 
     #[test]

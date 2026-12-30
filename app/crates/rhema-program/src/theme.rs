@@ -102,7 +102,7 @@ pub struct TextOutline {
 /// One text element's style (OUT-71).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TextSpec {
-    /// Font family name (or CSS family list); `None` is the app sans font.
+    /// Font family name (or CSS family list); `None` is [`crate::fonts::DEFAULT`].
     pub family: Option<String>,
     /// Size in px at 1080 lines (the maximum; fitting only shrinks).
     pub size: f32,
@@ -209,6 +209,42 @@ pub enum LayoutKind {
     FullScreen,
     /// A band along the bottom of the safe area, `band_height` of its height.
     LowerThird { band_height: f32 },
+    /// Every element placed by hand (OUT-72 `free`).
+    Free(FreeBoxes),
+}
+
+/// A box in fractions of the frame, so one theme serves every output size.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FracRect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl FracRect {
+    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> FracRect {
+        FracRect { x, y, w, h }
+    }
+    /// The smallest box holding both.
+    pub fn union(self, o: FracRect) -> FracRect {
+        let (x, y) = (self.x.min(o.x), self.y.min(o.y));
+        FracRect { x, y, w: (self.x + self.w).max(o.x + o.w) - x, h: (self.y + self.h).max(o.y + o.h) - y }
+    }
+}
+
+/// Where each element sits in a hand-placed layout. Plate padding does not apply: the verse and
+/// reference boxes are placed directly.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FreeBoxes {
+    /// The plate behind the text.
+    pub text_box: FracRect,
+    pub reference: FracRect,
+    pub verse: FracRect,
+    /// The second language's own box. Without one it shares `verse` as [`DualSpec`] says; with
+    /// one, a verse in a single language uses both boxes together.
+    #[serde(default)]
+    pub second: Option<FracRect>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -324,12 +360,9 @@ impl Theme {
         }
     }
 
-    /// Navy gradient, serif-ish body, reference above, centred.
+    /// Navy gradient, sans body, reference above, centred.
     pub fn classic_dark() -> Theme {
         let mut body = TextSpec::new(72.0, 500.0, Rgba::WHITE);
-        // Falls back to the app sans until Source Serif 4 is bundled (DS-06); system serifs such
-        // as Georgia mis-place Yoruba combining marks, so none is listed as a fallback.
-        body.family = Some("Source Serif 4".into());
         body.line_height = 1.3;
         body.shadow = Some(TextShadow { dx: 0.0, dy: 2.0, blur: 6.0, color: Rgba::rgba_hex(0x0000_0099) });
         let reference = TextSpec::new(40.0, 600.0, Rgba::rgb(0xc8d2ff));
@@ -376,21 +409,6 @@ impl Theme {
     pub fn secondary_spec(&self) -> TextSpec {
         self.secondary.resolve(&self.primary)
     }
-
-    /// Clamp user-editable numbers to their documented ranges.
-    pub fn sanitized(mut self) -> Theme {
-        self.dual.primary_share = self.dual.primary_share.clamp(0.1, 0.9);
-        self.min_font_pct = self.min_font_pct.clamp(0.2, 1.0);
-        self.floor_px = self.floor_px.clamp(8.0, 200.0);
-        if let Some(p) = &mut self.plate {
-            p.radius = p.radius.clamp(0.0, 80.0);
-            p.padding = p.padding.clamp(0.0, 120.0);
-        }
-        for s in [&mut self.primary, &mut self.reference] {
-            s.size = s.size.clamp(8.0, 400.0);
-        }
-        self
-    }
 }
 
 #[cfg(test)]
@@ -418,16 +436,5 @@ mod tests {
             let back: Theme = serde_json::from_str(&j).unwrap();
             assert_eq!(back, t);
         }
-    }
-
-    #[test]
-    fn sanitize_clamps_ranges() {
-        let mut t = Theme::lower_thirds();
-        t.dual.primary_share = 2.0;
-        t.plate = Some(Plate { color: Rgba::BLACK, radius: 500.0, padding: -3.0 });
-        let t = t.sanitized();
-        assert_eq!(t.dual.primary_share, 0.9);
-        assert_eq!(t.plate.unwrap().radius, 80.0);
-        assert_eq!(t.plate.unwrap().padding, 0.0);
     }
 }

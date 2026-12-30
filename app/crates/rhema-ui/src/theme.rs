@@ -8,13 +8,8 @@ use std::sync::LazyLock;
 use rune::Color;
 
 /// UI face (Instrument Sans, OFL) and scripture face (Newsreader, OFL), bundled so nothing loads
-/// over the network (DS-06).
-pub const FONT_UI: &[u8] = include_bytes!("../assets/fonts/InstrumentSans.ttf");
-pub const FONT_SCRIPTURE: &[u8] = include_bytes!("../assets/fonts/Newsreader.ttf");
-/// Pass to `AppSpec::fonts`.
-pub const FONTS: &[&[u8]] = &[FONT_UI, FONT_SCRIPTURE];
-/// Pass to `AppSpec::families`: Instrument Sans becomes the default sans family.
-pub const FAMILIES: (&str, &str) = ("Instrument Sans", "ui-monospace");
+/// over the network (DS-06). The outputs are drawn with the same files.
+pub use rhema_program::fonts::{FAMILIES, FONTS};
 pub const SCRIPTURE: Family = Family::Named("Newsreader");
 
 /// Every Nave colour token (DS-01). `live` is used only for the DS-02 list.
@@ -65,6 +60,12 @@ pub struct Tokens {
     pub screen_rose: Color,
     pub screen_blue: Color,
     pub screen_green: Color,
+    /// The squares behind a see-through theme, in the operator window only (OUT-81).
+    pub checker_a: Color,
+    pub checker_b: Color,
+    /// Alignment guides and safe-area lines over a theme being edited: visible on any theme.
+    pub guide: Color,
+    pub guide_edge: Color,
     /// Window atmosphere (`atmos`).
     pub atmos_rose: Color,
     pub atmos_blue: Color,
@@ -109,6 +110,10 @@ pub static NAVE: LazyLock<Tokens> = LazyLock::new(|| Tokens {
     screen_rose: hex(0x7a1f3aff),
     screen_blue: hex(0x1f3f7aff),
     screen_green: hex(0x1f6a52ff),
+    checker_a: hex(0x2a272eff),
+    checker_b: hex(0x34303aff),
+    guide: hex(0x7aa2ffff),
+    guide_edge: hex(0x0000008c),
     atmos_rose: hex(0x7a1f3a34),
     atmos_blue: hex(0x1f3f7a34),
     atmos_green: hex(0x1f6a522c),

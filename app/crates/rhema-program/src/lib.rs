@@ -5,8 +5,10 @@
 //! (headless offscreen render, straight-alpha RGBA).
 
 pub mod fit;
+pub mod fonts;
 pub mod layout;
 pub mod measure;
+pub mod sanitize;
 pub mod scene;
 pub mod stage;
 pub mod theme;
@@ -17,5 +19,5 @@ pub use layout::{Rect, SceneLayout, layout};
 pub use measure::{Measurer, MonoMeasurer, Resolved, RuneMeasurer};
 pub use scene::{Backdrop, BackgroundImage, KeyedBlack, LookSpec, Pagination, ProgramScene, SceneText};
 pub use stage::Stage;
-pub use theme::{Background, Rgba, Theme};
+pub use theme::{Background, FracRect, FreeBoxes, Rgba, Theme};
 pub use view::{decode_stamp, scene_el};
