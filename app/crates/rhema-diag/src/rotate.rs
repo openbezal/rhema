@@ -109,8 +109,11 @@ pub fn archives(dir: &Path, stem: &str) -> io::Result<Vec<PathBuf>> {
 
 impl Write for RotatingFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if self.len > 0 && self.len + buf.len() as u64 > self.max_bytes {
-            self.rotate()?;
+        if self.len > 0 && self.len + buf.len() as u64 > self.max_bytes && self.rotate().is_err() {
+            // Could not archive (directory not writable, file locked by a scanner …). Losing the
+            // record, and every one after it, would be worse than an oversized file: keep
+            // appending and try again after another `max_bytes`.
+            self.len = 0;
         }
         let file = match self.file.as_mut() {
             Some(f) => f,
@@ -174,5 +177,36 @@ mod tests {
             fs::metadata(dir.path().join("rhema.log")).unwrap().len(),
             50
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_rotation_does_not_drop_records() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut f = RotatingFile::open_with_clock(dir.path(), "rhema", 100, 10, tick).unwrap();
+        f.write_all(&[b'a'; 60]).unwrap();
+        // The live file stays writable, but nothing can be renamed or created in the directory.
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+        if fs::write(dir.path().join("probe"), b"").is_ok() {
+            // Running as root: permissions do not apply, nothing to test.
+            return;
+        }
+        for _ in 0..5 {
+            f.write_all(&[b'b'; 60])
+                .expect("a record must still be written when rotation fails");
+        }
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            fs::metadata(dir.path().join("rhema.log")).unwrap().len(),
+            360,
+            "all six records are in the live file"
+        );
+        // Once the directory is writable again, rotation resumes.
+        for _ in 0..3 {
+            f.write_all(&[b'c'; 60]).unwrap();
+        }
+        assert!(!archives(dir.path(), "rhema").unwrap().is_empty());
     }
 }
