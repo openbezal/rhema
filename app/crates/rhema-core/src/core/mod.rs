@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use crate::feeds::{CardKind, Feeds, Millis, RunId};
 use crate::ident::{Passage, PassageRef, TranslationCode};
+use crate::outputs::Pages;
 
 mod action;
 mod present;
@@ -153,6 +154,8 @@ pub struct Core {
     pub follow: bool,
     pub session: SessionRev,
     pub outputs_available: bool,
+    /// Page on screen; read it with [`Core::live_page`].
+    pub pages: Pages,
     pub feeds: Feeds,
     /// Thousandths; 1000 = fully visible.
     pub fade: u16,
@@ -197,6 +200,7 @@ impl Core {
             follow: false,
             session: SessionRev(0),
             outputs_available: false,
+            pages: Pages::default(),
             feeds: Feeds::default(),
             fade: 1000,
             main_theme: None,
@@ -330,6 +334,15 @@ impl Core {
             }
             Input::ThemesAvailable(t) => {
                 self.themes = t;
+                Outcome::Applied
+            }
+            Input::LivePages { rev, count } => {
+                if rev != self.live.rev {
+                    return (Outcome::NoOp("stale pages"), Vec::new());
+                }
+                let count = count.max(1);
+                let page = self.live_page().0.min(count - 1);
+                self.pages = Pages { rev, page, count };
                 Outcome::Applied
             }
             Input::ReadingActive(v) => {

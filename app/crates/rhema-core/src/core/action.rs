@@ -112,6 +112,8 @@ pub enum Input {
     /// Installed theme names, for `theme.set`.
     ThemesAvailable(Vec<Arc<str>>),
     ReadingActive(bool),
+    /// The compositor split what is Live at `rev` into `count` pages.
+    LivePages { rev: PresentRev, count: u16 },
     /// Time passed: expires old cards and undo windows when nothing else is happening.
     Tick,
 }
@@ -130,6 +132,8 @@ pub enum Outcome {
 pub enum Effect {
     /// Compose and send a new program frame from this Live state.
     Render(Arc<ProgramState>),
+    /// Show this 0-based page of what is Live at `rev` (OUT-08).
+    Page { rev: PresentRev, page: u16 },
     /// Master program opacity in thousandths.
     Fade(u16),
     MainTheme(Arc<str>),

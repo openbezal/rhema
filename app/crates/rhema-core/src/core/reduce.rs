@@ -64,6 +64,8 @@ impl Core {
                 None => Outcome::NoOp("nothing in Preview"),
             },
             PresentPassage(p) => self.present(p, op, bible),
+            // A spoken "next verse" means the verse, so only the operator steps through pages.
+            VerseNext | VersePrev if op && self.step_page(action == VerseNext) => Outcome::Applied,
             VerseNext | VersePrev => {
                 let from = self.live_passage().or(self.preview);
                 let Some(p) = from else { return Outcome::NoOp("nothing to step from") };

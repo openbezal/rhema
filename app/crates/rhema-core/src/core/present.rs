@@ -34,6 +34,31 @@ impl Core {
         if did { Outcome::Applied } else { Outcome::NoOp("Follow and Auto are off") }
     }
 
+    /// `(page, count)` of what is Live: 0-based, one page until the compositor has counted them.
+    pub fn live_page(&self) -> (u16, u16) {
+        if self.pages.rev == self.live.rev && self.live_passage().is_some() {
+            (self.pages.page, self.pages.count.max(1))
+        } else {
+            (0, 1)
+        }
+    }
+
+    /// Next / Previous go through the pages of a long verse before leaving it (OUT-08, UI-96).
+    /// `false` when there is no further page that way.
+    pub(super) fn step_page(&mut self, forward: bool) -> bool {
+        let (page, count) = self.live_page();
+        let to = if forward { page.checked_add(1).filter(|p| *p < count) } else { page.checked_sub(1) };
+        let Some(page) = to else { return false };
+        self.pages.page = page;
+        self.effects.push(Effect::Page { rev: self.live.rev, page });
+        true
+    }
+
+    /// What Preview would put on screen, for the Preview monitor. Never sent to an output.
+    pub fn preview_content(&self, bible: &dyn VerseLookup) -> Option<LiveContent> {
+        self.preview.and_then(|p| self.resolve(p, bible))
+    }
+
     /// Re-resolve Live after a translation change (bumps the rev either way). If the Live verse
     /// is missing in the new primary, the screen keeps the old text and the operator is told.
     pub(super) fn rerender_live(&mut self, bible: &dyn VerseLookup) {

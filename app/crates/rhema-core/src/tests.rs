@@ -577,3 +577,32 @@ fn time_alone_expires_paraphrases() {
     c.apply_at(Input::Tick, Millis(60_000), &b);
     assert!(c.feeds.paraphrases.is_empty());
 }
+
+#[test]
+fn next_and_previous_step_through_pages_before_verses() {
+    let (mut c, b) = (Core::new(kjv()), Fake::new());
+    act(&mut c, &b, Action::PresentPassage(j(3, 16)));
+    let rev = c.live.rev;
+    assert_eq!(c.live_page(), (0, 1), "one page until the compositor counts them");
+    c.apply(Input::LivePages { rev, count: 3 }, &b);
+    let (_, fx) = act(&mut c, &b, Action::VerseNext);
+    assert_eq!(fx, vec![Effect::Page { rev, page: 1 }], "the page changes, Live does not");
+    // A late report of the same count must not send the operator back to page 1.
+    c.apply(Input::LivePages { rev, count: 3 }, &b);
+    act(&mut c, &b, Action::VerseNext);
+    assert_eq!(c.live_page(), (2, 3));
+    act(&mut c, &b, Action::VersePrev);
+    assert_eq!(c.live_page(), (1, 3));
+    // Fewer pages after an output changed: never past the end.
+    act(&mut c, &b, Action::VerseNext);
+    c.apply(Input::LivePages { rev, count: 2 }, &b);
+    assert_eq!(c.live_page(), (1, 2));
+    act(&mut c, &b, Action::VerseNext);
+    assert_ne!(c.live.rev, rev, "after the last page comes the next verse");
+    assert_eq!(c.live_page(), (0, 1));
+    assert_eq!(c.apply(Input::LivePages { rev, count: 9 }, &b).0, Outcome::NoOp("stale pages"));
+    // Clear has no pages.
+    act(&mut c, &b, Action::Clear);
+    c.apply(Input::LivePages { rev: c.live.rev, count: 4 }, &b);
+    assert_eq!(c.live_page(), (0, 1));
+}
