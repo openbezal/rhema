@@ -126,6 +126,28 @@ fn nothing_typed_or_pressed_in_settings_reaches_the_screen() {
 }
 
 #[test]
+fn a_click_beside_the_panel_closes_settings_and_reaches_nothing_else() {
+    let home = Home::new();
+    let mut rt = home.launch();
+    let before = (rt.state.core.live.clone(), rt.state.core.preview);
+    for page in [Page::Listening, Page::About] {
+        show(&mut rt, page);
+        // Click tests aim at the middle of the panel, which is the gap between its two halves or
+        // plain text: nothing happens.
+        let (_, y) = rt.find("settings-panel").expect("the panel");
+        rt.click("settings-panel");
+        settle(&mut rt);
+        assert!(rt.state.ui.settings.is_open(), "a click in the panel keeps it");
+        rt.pointer_down(3.0, y);
+        rt.pointer_up(3.0, y);
+        settle(&mut rt);
+        assert!(!rt.state.ui.settings.is_open(), "a click beside it closes it");
+        assert_eq!((rt.state.core.live.clone(), rt.state.core.preview), before);
+    }
+    quit(rt);
+}
+
+#[test]
 fn a_key_is_stored_used_at_once_and_never_shown() {
     let home = Home::new();
     let mut rt = home.launch();

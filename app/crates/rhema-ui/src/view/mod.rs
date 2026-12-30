@@ -83,15 +83,13 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let banners = data::banners(s);
     let body_h = hgt - data::BANNER * banners.len() as f32;
     let body = match s.ui.product {
-        _ if s.ui.settings.is_open() => {
-            settings::screen(s, w, (body_h - sp::TOP_BAR - sp::S2).max(0.0))
-        }
         _ if s.themes.is_open() => themes::screen(s, w, (body_h - sp::TOP_BAR - sp::S2).max(0.0)),
         _ if s.outputs.open => outputs::screen(s, w, body_h),
         Product::Bible => desk_columns(s, w, body_h),
         Product::Songs => coming_soon("Songs"),
         Product::Streaming => coming_soon("Streaming"),
     };
+    let body = if s.ui.settings.is_open() { settings::over(s, body, w, (body_h - sp::TOP_BAR).max(0.0)) } else { body };
     let mut root = col()
         .key("desk")
         .w_full()

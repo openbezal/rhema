@@ -1,5 +1,5 @@
-//! The Settings screen: sections on the left, the chosen one beside them in full-height zones like
-//! the desk's. There is no Save button anywhere: a change applies and is kept at once.
+//! Settings: a panel over whatever was on screen, as large as its fullest section and no larger.
+//! Sections on the left, the chosen one beside them. There is no Save button anywhere: a change applies and is kept at once.
 
 mod about;
 mod files;
@@ -9,7 +9,7 @@ mod remote;
 mod shortcuts;
 mod verses;
 
-use rune::{El, Icon, col, icon, row, text};
+use rune::{El, Icon, col, el, icon, row, text};
 
 use super::themes::{self, Then};
 use super::widgets::{Size, Variant, button, grow, zone, zone_header};
@@ -18,6 +18,8 @@ use crate::theme::{NAVE, h, r, sp, ty};
 use crate::{AppState, icons};
 
 const NAV_W: f32 = 208.0;
+/// The panel keeps one size for every section, so nothing moves when changing between them.
+const PANEL: (f32, f32) = (1120.0, 696.0);
 
 /// The gear, and ⌘,.
 pub(crate) fn toggle(s: &mut AppState) {
@@ -30,8 +32,33 @@ pub(crate) fn toggle(s: &mut AppState) {
     }
 }
 
-/// The screen under the top bar.
-pub(super) fn screen(s: &AppState, w: f32, body_h: f32) -> El {
+/// The panel over `under`, which stays in sight but takes no clicks. The top bar stays free, so
+/// LIVE, Black and Clear are always at hand.
+pub(super) fn over(s: &AppState, under: El, w: f32, hgt: f32) -> El {
+    let t = &*NAVE;
+    let (pw, ph) = (PANEL.0.min(w - 2.0 * sp::S2), PANEL.1.min(hgt - sp::S2));
+    let panel = col()
+        .key("settings-panel")
+        .role("dialog")
+        .label("Settings")
+        .absolute(((w - pw) / 2.0).floor(), ((hgt - sp::S2 - ph) / 2.0).max(0.0).floor())
+        .size(pw, ph)
+        .pt(sp::S2)
+        .radius(r::ZONE + sp::S2)
+        .fill(t.bg)
+        // A click between the settings must not reach the dimmed desk, which closes the panel.
+        .on_press(|_: &mut AppState| {})
+        .child(screen(s, pw, ph - 2.0 * sp::S2));
+    let shade = el()
+        .key("settings-shade")
+        .absolute(0.0, 0.0)
+        .size(w, hgt)
+        .fill(t.scrim)
+        .on_press(settings::close);
+    col().w(w).h(hgt).child(col().w(w).h(hgt).inert().child(under)).child(shade).child(panel)
+}
+
+fn screen(s: &AppState, w: f32, body_h: f32) -> El {
     let section = s.ui.settings.open.unwrap_or_default();
     let room = w - 2.0 * sp::S2 - NAV_W - sp::S2;
     let page = match section {
