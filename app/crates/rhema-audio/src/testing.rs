@@ -92,6 +92,13 @@ impl ScriptedBackend {
         }
     }
 
+    /// The OS reports that it missed a moment of sound; the device stays.
+    pub fn glitch(&self, id: &str) {
+        if let Some((sink, _)) = self.state.lock().unwrap().sinks.get(id) {
+            sink.glitch("a buffer overrun".into());
+        }
+    }
+
     /// Times device `id` was opened.
     pub fn open_count(&self, id: &str) -> usize {
         self.state

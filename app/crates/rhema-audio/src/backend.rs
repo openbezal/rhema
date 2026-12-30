@@ -50,6 +50,8 @@ pub(crate) enum StreamMsg {
     Data { generation: u64, samples: Vec<f32> },
     /// The OS error callback fired.
     Error { generation: u64, detail: String },
+    /// Some sound was missed, but the stream carries on.
+    Glitch { generation: u64, detail: String },
 }
 
 /// Where a backend stream delivers audio. Cheap to clone; never blocks (a full queue drops the
@@ -94,6 +96,23 @@ impl RawSink {
                 detail,
             }));
     }
+
+    /// Reports that the OS missed a moment of sound, as a busy computer does. The stream is still
+    /// open and must be left alone: opening it again would lose far more. If it does go quiet, the
+    /// watchdog notices (STT-07).
+    pub fn glitch(&self, detail: String) {
+        let _ = self
+            .tx
+            .try_send(crate::capture::Msg::Stream(StreamMsg::Glitch {
+                generation: self.generation,
+                detail,
+            }));
+    }
+}
+
+/// Whether a stream that reported `kind` keeps delivering.
+fn carries_on(kind: cpal::ErrorKind) -> bool {
+    matches!(kind, cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied)
 }
 
 /// OS audio access.
@@ -193,7 +212,9 @@ where
         .build_input_stream::<T, _, _>(
             config,
             move |data: &[T], _info| sink.send(data.iter().map(|s| s.to_sample::<f32>()).collect()),
-            move |e| err_sink.error(e.to_string()),
+            move |e| {
+                if carries_on(e.kind()) { err_sink.glitch(e.to_string()) } else { err_sink.error(e.to_string()) }
+            },
             None,
         )
         .map_err(map_error)
@@ -223,5 +244,19 @@ mod tests {
         assert!((max24 - 1.0).abs() < 1e-6);
         assert_eq!(cpal::I24::new(0).unwrap().to_sample::<f32>(), 0.0);
         assert_eq!(0.25f32.to_sample::<f32>(), 0.25);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::carries_on;
+    use cpal::ErrorKind;
+
+    #[test]
+    fn only_a_missed_moment_of_sound_leaves_the_stream_open() {
+        assert!(carries_on(ErrorKind::Xrun) && carries_on(ErrorKind::RealtimeDenied));
+        for gone in [ErrorKind::DeviceNotAvailable, ErrorKind::StreamInvalidated, ErrorKind::DeviceBusy, ErrorKind::BackendError, ErrorKind::Other] {
+            assert!(!carries_on(gone), "{gone:?}");
+        }
     }
 }

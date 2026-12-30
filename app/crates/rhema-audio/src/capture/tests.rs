@@ -198,6 +198,28 @@ fn name_only_match_is_announced() {
     );
 }
 
+/// A busy computer misses a moment of sound now and then. That is not an unplugged microphone.
+#[test]
+fn a_glitch_leaves_the_microphone_open() {
+    let fake = Fake::with(&[("a", "Shure MV7", true, Behaviour::Deliver)]);
+    let _feed = Feeder::new(&fake);
+    let handle = Capturer::new(fake.clone()).start(cfg(Some(info("a", "Shure MV7", true).key))).unwrap();
+    let (events, frames) = (handle.events(), handle.frames());
+    let first = frames.recv_timeout(Duration::from_secs(1)).unwrap();
+    for _ in 0..50 {
+        fake.glitch("a");
+    }
+    let lost = wait_for(&events, Duration::from_millis(300), |e| matches!(e, CaptureEvent::SourceLost { .. }));
+    assert_eq!(lost, None);
+    assert_eq!((fake.open_count("a"), fake.open_streams()), (1, 1), "never opened again");
+    let mut last = first;
+    while let Ok(f) = frames.try_recv() {
+        assert_eq!(f.seq, last.seq + 1, "no sound was dropped");
+        last = f;
+    }
+    assert!(last.seq > 5, "sound kept coming");
+}
+
 /// STT-05 / A3: unplug mid-run → retry, switch with a banner naming both; replug → switch back.
 #[test]
 fn lost_device_switches_and_returns() {

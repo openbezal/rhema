@@ -48,6 +48,26 @@ pub(super) struct Actor<B: Backend> {
     pub(super) behind_base: (u64, u64),
     pub(super) behind_on: bool,
     pub(super) scratch: Vec<Frame>,
+    pub(super) glitches: Glitches,
+}
+
+/// Moments of sound the OS missed, logged without filling the log when there are many.
+#[derive(Default)]
+pub(super) struct Glitches {
+    pub(super) total: u64,
+    logged_at: Option<Instant>,
+}
+
+impl Glitches {
+    const LOG_EVERY: Duration = Duration::from_secs(30);
+
+    fn note(&mut self, now: Instant, device: &str, detail: &str) {
+        self.total += 1;
+        if self.logged_at.is_none_or(|t| now.saturating_duration_since(t) >= Self::LOG_EVERY) {
+            self.logged_at = Some(now);
+            tracing::warn!(target: "audio", "{device} missed a moment of sound and carries on ({} so far): {detail}", self.total);
+        }
+    }
 }
 
 impl<B: Backend> Actor<B> {
@@ -88,6 +108,7 @@ impl<B: Backend> Actor<B> {
             behind_base: (0, 0),
             behind_on: false,
             scratch: Vec::new(),
+            glitches: Glitches::default(),
         }
     }
 
@@ -280,6 +301,11 @@ impl<B: Backend> Actor<B> {
                         .is_some_and(|a| a.generation == generation)
                     {
                         self.stall(detail);
+                    }
+                }
+                Ok(Msg::Stream(StreamMsg::Glitch { generation, detail })) => {
+                    if let Some(a) = self.active.as_ref().filter(|a| a.generation == generation) {
+                        self.glitches.note(Instant::now(), a.info.name(), &detail);
                     }
                 }
                 Err(flume::RecvTimeoutError::Timeout) => {}
