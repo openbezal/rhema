@@ -8,7 +8,7 @@ use rhema_core::{
     Action, CardIn, Input, Millis, OperatorVia, Passage, PassageRef, QueueOrigin, RunId, Score, Segment,
     TranslationCode, VerseLookup,
 };
-use rhema_ui::listening::{Bar, Mark};
+use rhema_ui::listening::{Bar, Mark, Mic, Note};
 use rhema_ui::{AppState, BibleView, dispatch, queue_passage};
 
 /// KJV (1769, public domain): Genesis 1, Psalm 23, Isaiah 40, John 3, Romans 8, Ephesians 2,
@@ -104,6 +104,25 @@ enum Event {
     Queued(Passage, QueueOrigin),
 }
 
+/// The demo desk with a silent microphone and a lost connection.
+pub fn trouble(s: &mut AppState) {
+    seed(s);
+    s.listening.mic = Mic::Silent;
+    s.listening.notes = BTreeMap::from([
+        (Note::Connection, "No connection to Deepgram. Trying again every 10 seconds.".to_owned()),
+        (
+            Note::Mic,
+            "Rhema is getting silence from Pulpit mic. Check that it is on and that Rhema may use the microphone.".to_owned(),
+        ),
+    ]);
+    s.listening.meter.set(0.0);
+}
+
+/// An empty desk that cannot listen yet.
+pub fn blocked(s: &mut AppState) {
+    rhema_ui::apply(s, Input::ListenBlocked(Some("Add a Deepgram key to start listening.".into())));
+}
+
 /// Fills the desk as the approved mockup shows it: a running transcript, three direct references
 /// and three paraphrases, four queued verses, Genesis 1:9 on air and 1:10 staged. Everything goes
 /// in through `Core`'s inputs, in the order it happened.
@@ -115,7 +134,7 @@ pub fn seed(s: &mut AppState) {
     s.ui.clock_offset = DEMO_CLOCK;
     s.listening.latency_ms = Some(180);
     s.listening.bar = Bar::Listening { since: Millis(0) };
-    s.listening.level = [0.35, 0.65, 0.95, 0.55, 0.0, 0.0];
+    s.listening.meter.set(0.62);
     // The longest retention Settings allows, so the older demo paraphrases are still listed.
     s.core.feeds.limits.retain_ms = 300_000;
 

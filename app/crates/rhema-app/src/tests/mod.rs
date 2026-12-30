@@ -4,7 +4,9 @@ use rhema_core::{CardIn, Input, LiveContent, Passage, PassageRef, Score};
 use rhema_ui::AppState;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
+mod holding;
 mod keyboard;
+mod listening;
 mod paraphrases;
 
 fn v(book: u8, chapter: u16, verse: u16) -> Passage {
@@ -12,7 +14,7 @@ fn v(book: u8, chapter: u16, verse: u16) -> Passage {
 }
 
 fn desk(with_demo: bool) -> Runtime<AppState> {
-    let mut rt = super::app(with_demo).headless_runtime((1512.0, 945.0), Env::new(true, 1.0));
+    let mut rt = super::app(with_demo, |_| None).headless_runtime((1512.0, 945.0), Env::new(true, 1.0));
     settle(&mut rt);
     rt
 }

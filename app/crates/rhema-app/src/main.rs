@@ -10,46 +10,68 @@
 mod bible;
 mod demo;
 mod effects;
+mod services;
 
 use std::sync::Arc;
 
-use rhema_core::Core;
+use rhema_core::{Core, TranslationCode};
+use rhema_detect::PassageSearch;
 use rhema_ui::{AppState, BibleView, Services, keymap, theme};
-use rune::{App, AppSpec, Titlebar};
+use rune::{App, AppHandle, AppSpec, Titlebar};
+use services::listen::{Deps, Listen};
 
-/// The real Bible if it can be found and opened, else the built-in sample and the reason.
-fn load_bible() -> (Arc<dyn BibleView + Send + Sync>, rhema_core::TranslationCode, Option<String>) {
-    let sample = || -> (Arc<dyn BibleView + Send + Sync>, _) { (Arc::new(demo::DemoBible::kjv()), demo::kjv_code()) };
-    let Some(path) = bible::locate() else {
-        let (b, c) = sample();
-        return (b, c, Some("Bible not found: using a small KJV sample. Run bible-build.".into()));
-    };
-    match bible::RealBible::open(&path) {
-        Ok(real) => match real.default_primary() {
-            Some(code) => (Arc::new(real), code, None),
-            None => {
-                let (b, c) = sample();
-                (b, c, Some("The Bible has no translations: using a small KJV sample.".into()))
-            }
-        },
-        Err(e) => {
-            eprintln!("rhema: cannot open {}: {e}", path.display());
-            let (b, c) = sample();
-            (b, c, Some(format!("{}: using a small KJV sample.", rhema_bible::DAMAGED_MESSAGE)))
-        }
+/// The Bible the desk opens on.
+struct Opened {
+    bible: Arc<dyn BibleView + Send + Sync>,
+    primary: TranslationCode,
+    /// Finds quoted verses; the sample has no search index.
+    search: Option<Box<dyn PassageSearch>>,
+    problem: Option<String>,
+}
+
+impl Opened {
+    fn sample(problem: Option<String>) -> Self {
+        Self { bible: Arc::new(demo::DemoBible::kjv()), primary: demo::kjv_code(), search: None, problem }
     }
 }
 
-fn state(with_demo: bool) -> AppState {
-    let (bible, primary, problem) = if std::env::var_os("RHEMA_SAMPLE_BIBLE").is_some() {
-        (Arc::new(demo::DemoBible::kjv()) as Arc<dyn BibleView + Send + Sync>, demo::kjv_code(), None)
-    } else {
-        load_bible()
+/// The real Bible if it can be found and opened, else the built-in sample and the reason.
+fn load_bible() -> Opened {
+    let Some(path) = bible::locate() else {
+        return Opened::sample(Some("Bible not found: using a small KJV sample. Run bible-build.".into()));
     };
+    let real = match bible::RealBible::open(&path) {
+        Ok(real) => real,
+        Err(e) => {
+            eprintln!("rhema: cannot open {}: {e}", path.display());
+            let why = format!("{}: using a small KJV sample.", rhema_bible::DAMAGED_MESSAGE);
+            return Opened::sample(Some(why));
+        }
+    };
+    let Some(primary) = real.default_primary() else {
+        return Opened::sample(Some("The Bible has no translations: using a small KJV sample.".into()));
+    };
+    let search = match real.search() {
+        Ok(s) => Some(Box::new(s) as Box<dyn PassageSearch>),
+        Err(e) => {
+            eprintln!("rhema: paraphrase search is off: {e}");
+            None
+        }
+    };
+    Opened { bible: Arc::new(real), primary, search, problem: None }
+}
+
+fn state(with_demo: bool, listen: Option<Listen>) -> AppState {
+    let sample = std::env::var_os("RHEMA_SAMPLE_BIBLE").is_some();
+    let Opened { bible, primary, search, problem } = if sample { Opened::sample(None) } else { load_bible() };
+    if let Some(l) = &listen {
+        l.open(bible.clone(), search);
+    }
     let services = Services {
         bible,
         effects: Box::new(effects::Runner {
             output: effects::StubSink::default(),
+            listen,
         }),
     };
     let mut s = AppState::new(Core::new(primary), services);
@@ -63,19 +85,28 @@ fn state(with_demo: bool) -> AppState {
 }
 
 fn init() -> AppState {
-    state(false)
+    state(false, None)
 }
 
-pub fn app(with_demo: bool) -> App<AppState> {
+/// The desk. `listen` starts the listening service; without it Start does nothing (tests).
+pub fn app(with_demo: bool, listen: impl FnOnce(AppHandle<AppState>) -> Option<Listen>) -> App<AppState> {
     let spec = AppSpec {
         min_size: Some((1280.0, 800.0)),
         fonts: theme::FONTS,
         families: theme::FAMILIES,
         poll: Some(rhema_ui::poll),
-        scenes: &[("demo", demo::seed)],
+        scenes: &[("demo", demo::seed), ("trouble", demo::trouble), ("blocked", demo::blocked)],
         ..AppSpec::new("Rhema", (1512.0, 945.0), init, rhema_ui::desk)
     };
-    App::new_with(spec, move || state(with_demo))
+    let app = App::new(spec);
+    let listen = listen(app.handle());
+    let ready = listen.clone();
+    app.init(move || state(with_demo, listen))
+        .on_ready(move |_| {
+            if let Some(l) = &ready {
+                l.check();
+            }
+        })
         .on_key_capture(keymap::on_key)
         .titlebar(Titlebar::new(56.0))
 }
@@ -83,7 +114,7 @@ pub fn app(with_demo: bool) -> App<AppState> {
 fn main() {
     rune::prewarm_gpu();
     let with_demo = std::env::args().any(|a| a == "--demo");
-    app(with_demo).run();
+    app(with_demo, |desk| Some(Listen::new(desk, Deps::real()))).run();
 }
 
 #[cfg(test)]

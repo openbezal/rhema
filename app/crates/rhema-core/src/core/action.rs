@@ -51,6 +51,10 @@ pub enum Action {
     SuggestionsApply,
     /// The Paraphrases list is being looked at (UI-60); unfreezing applies pending updates.
     ParaphrasesFreeze(bool),
+    /// Show the direct references that arrived while the list was held (UI-55).
+    DirectApply,
+    /// The Direct references list is being looked at (UI-55); unfreezing applies pending updates.
+    DirectFreeze(bool),
     ListenToggle,
     /// Main output theme by name, matched case-insensitively.
     ThemeSet(String),
@@ -81,6 +85,7 @@ impl Action {
             QueueAddPassage(..) => "queue.add", DetectionsClear(_) => "detections.clear",
             DetectionsUndoClear(_) => "detections.undo_clear", DetectionsDismiss(_) => "detections.dismiss",
             SuggestionsApply => "suggestions.apply", ParaphrasesFreeze(_) => "suggestions.freeze",
+            DirectApply => "detections.apply", DirectFreeze(_) => "detections.freeze",
             ListenToggle => "listen.toggle", ThemeSet(_) => "theme.set",
             DetectThreshold(_) => "detect.threshold", ReadingStop => "reading.stop", SessionNew => "session.new",
         }
@@ -107,6 +112,8 @@ pub enum Input {
     /// Transcription confirmed live under `run` / ended.
     RunStarted(RunId),
     RunEnded(RunId),
+    /// A start that never became a run (no mic, bad key, no network).
+    StartFailed,
     /// Why Listen cannot start (no input device, no key), or `None` when it can.
     ListenBlocked(Option<String>),
     /// Installed theme names, for `theme.set`.
