@@ -15,7 +15,7 @@ pub mod service;
 pub mod sink;
 pub mod slot;
 
-pub use compositor::{Fault, Health, Limits, LookKey, OnChange, PartLook, Parts, Problem, initial_state};
+pub use compositor::{Fault, Health, Limits, LookKey, OnChange, PartLook, Parts, Problem, WordEnds, initial_state};
 pub use rhema_core::OutputId;
 pub use rhema_ndi::LoadOptions;
 pub use frame::{Frame, FrameRev, LookId, metadata_attr};

@@ -251,6 +251,69 @@ pub fn preview(s: &AppState, col_w: f32) -> El {
     )
 }
 
+/// The scrolling text of Live display, and the part on air in it.
+pub const LIVE_LIST_KEY: &str = "live-display-scroll";
+pub const ON_AIR_PART_KEY: &str = "on-air-part";
+
+const PART_MARK: f32 = 96.0;
+
+/// Goes through one language's verses and tells apart the words on air from the other parts.
+struct PartMarks<'a> {
+    /// Where each part ends, in words; `None` = everything is on air.
+    ends: Option<&'a [usize]>,
+    page: usize,
+    word: usize,
+    keyed: bool,
+}
+
+impl<'a> PartMarks<'a> {
+    fn new(ends: Option<&'a [usize]>, page: usize) -> Self {
+        Self { ends, page, word: 0, keyed: false }
+    }
+
+    /// The pieces of one verse, and whether each is on air.
+    fn pieces<'t>(&mut self, verse: &'t str) -> Vec<(&'t str, bool)> {
+        let Some(ends) = self.ends else { return vec![(verse, true)] };
+        let last = ends.len().saturating_sub(1);
+        let on_air = self.page.min(last);
+        let mut out: Vec<(&str, bool)> = Vec::new();
+        let (mut from, mut part) = (0, None);
+        for word in verse.split_whitespace() {
+            // `word` is a piece of `verse`, so this is where it starts.
+            let at = word.as_ptr() as usize - verse.as_ptr() as usize;
+            let now = ends.iter().position(|e| self.word < *e).unwrap_or(last);
+            if let Some(was) = part.filter(|p| *p != now) {
+                out.push((verse[from..at].trim(), was == on_air));
+                from = at;
+            }
+            part = Some(now);
+            self.word += 1;
+        }
+        out.push((verse[from..].trim(), part.is_none_or(|p| p == on_air)));
+        out
+    }
+
+    fn lines(&mut self, verse: &str, number: Option<u16>, color: rune::Color) -> Vec<El> {
+        let pieces = self.pieces(verse);
+        let line = |(i, (words, on)): (usize, (&str, bool))| {
+            let words = match number.filter(|_| i == 0) {
+                Some(n) => format!("{n}  {words}"),
+                None => words.to_owned(),
+            };
+            let l = text(words).font(ty::SCRIPTURE_LIVE).color(if on { color } else { NAVE.mute }).wrap();
+            if on && self.ends.is_some() && !std::mem::replace(&mut self.keyed, true) {
+                // Centring this short mark, not the whole part, keeps the part's first words in
+                // sight however small the panel is.
+                let mark = el().key(ON_AIR_PART_KEY).absolute(0.0, 0.0).size(1.0, PART_MARK);
+                col().child(l).child(mark)
+            } else {
+                l
+            }
+        };
+        pieces.into_iter().enumerate().map(line).collect()
+    }
+}
+
 pub fn live_display(s: &AppState) -> El {
     let t = &*NAVE;
     let core = &s.core;
@@ -300,21 +363,17 @@ pub fn live_display(s: &AppState) -> El {
                                 None => el(),
                             }),
                     );
+                let split = s.outputs.split_of(core.live.rev);
+                let page = usize::from(core.live_page().0);
+                let mut first = PartMarks::new(split.map(|e| &*e.primary), page);
+                let mut second = PartMarks::new(split.and_then(|e| e.secondary.as_deref()), page);
+                // One place to scroll to is enough: the first language's.
+                second.keyed = true;
                 for v in verses {
-                    let mut line = col().gap(2.0);
-                    let body = if many {
-                        format!("{}  {}", v.verse.verse, v.primary)
-                    } else {
-                        v.primary.to_string()
-                    };
-                    line = line.child(text(body).font(ty::SCRIPTURE_LIVE).color(t.ink).wrap());
+                    let number = many.then_some(v.verse.verse);
+                    let mut line = col().gap(2.0).children(first.lines(&v.primary, number, t.ink));
                     if let Some(sec) = &v.secondary {
-                        line = line.child(
-                            text(sec.to_string())
-                                .font(ty::SCRIPTURE_LIVE)
-                                .color(t.soft)
-                                .wrap(),
-                        );
+                        line = line.children(second.lines(sec, None, t.soft));
                     }
                     block = block.child(line.mb(if many { 6.0 } else { 0.0 }));
                 }
@@ -327,7 +386,7 @@ pub fn live_display(s: &AppState) -> El {
                     );
                 }
                 col()
-                    .key("live-display-scroll")
+                    .key(LIVE_LIST_KEY)
                     .grow(1.0)
                     .min_h(0.0)
                     .pb(sp::S2)
@@ -341,4 +400,23 @@ pub fn live_display(s: &AppState) -> El {
         .flex_basis(0.0)
         .child(header)
         .child(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PartMarks;
+
+    #[test]
+    fn the_part_on_air_is_told_apart_across_verses() {
+        let ends = [3, 7];
+        let of = |page| {
+            let mut m = PartMarks::new(Some(&ends), page);
+            [m.pieces("In the beginning God"), m.pieces("said, Let light")]
+        };
+        assert_eq!(of(0), [vec![("In the beginning", true), ("God", false)], vec![("said, Let light", false)]]);
+        assert_eq!(of(1), [vec![("In the beginning", false), ("God", true)], vec![("said, Let light", true)]]);
+        // An output with fewer parts stays on its last.
+        assert_eq!(of(5), of(1));
+        assert_eq!(PartMarks::new(None, 0).pieces("Jesus wept."), [("Jesus wept.", true)]);
+    }
 }

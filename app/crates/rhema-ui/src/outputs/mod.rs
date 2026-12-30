@@ -26,6 +26,10 @@ pub trait OutputsControl {
     /// step, so it is never out of date; it measures a verse the first time only.
     fn parts(&self, of: &[OutputId]) -> (PresentRev, Parts);
     fn preview_parts(&self, of: &[OutputId]) -> Parts;
+    /// Where this output splits what is Live right now.
+    fn word_ends(&self, _id: OutputId) -> Option<(PresentRev, WordEnds)> {
+        None
+    }
     /// What happened since the last call.
     fn poll(&mut self) -> Vec<OutputEvent>;
     /// A display was connected, removed or changed.
@@ -105,6 +109,13 @@ impl Parts {
     }
 }
 
+/// Where each part of what is Live ends, as a count of words from the first verse's start.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WordEnds {
+    pub primary: Vec<usize>,
+    pub secondary: Option<Vec<usize>>,
+}
+
 /// What is known about the staged verse.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PreviewInfo {
@@ -149,6 +160,10 @@ pub struct Outputs {
     pub preview_info: PreviewInfo,
     /// How what is Live is split.
     pub parts: Parts,
+    /// Where the output with the most parts splits it, to mark the part on air (UI-92).
+    pub ends: Option<(PresentRev, WordEnds)>,
+    /// The part Live display was last scrolled to.
+    marked: Option<(PresentRev, u16)>,
     pub control: Option<Box<dyn OutputsControl>>,
 
     // The Outputs screen.
@@ -245,6 +260,19 @@ impl Outputs {
             Some(o) => format!("{}: part {} of {count}", o.name, step + 1),
             None => format!("Part {} of {count}", step + 1),
         })
+    }
+
+    /// Where the parts of what is Live end, if it has more than one.
+    pub fn split_of(&self, live: PresentRev) -> Option<&WordEnds> {
+        self.ends.as_ref().filter(|(rev, e)| *rev == live && e.primary.len() > 1).map(|(_, e)| e)
+    }
+
+    /// A part has come on air that Live display has not been scrolled to yet.
+    pub(crate) fn take_new_part(&mut self, live: PresentRev, step: u16) -> bool {
+        let now = self.split_of(live).map(|_| (live, step));
+        let new = now.is_some() && now != self.marked;
+        self.marked = now;
+        new
     }
 
     /// "2 parts" the staged verse will have, or "Lower Thirds: 2 parts".
@@ -373,6 +401,10 @@ pub(crate) fn count_live(s: &mut AppState) {
     let of = s.outputs.counted();
     let Some((rev, parts)) = s.outputs.control.as_ref().map(|c| c.parts(&of)) else { return };
     let count = parts.count();
+    // The same output the "Part 1 of 2" line speaks of.
+    let shown = s.outputs.settings.monitored().map(|o| o.id);
+    let by = if count > 1 { parts.split_by(shown).or(shown) } else { None };
+    s.outputs.ends = by.and_then(|id| s.outputs.control.as_ref()?.word_ends(id));
     s.outputs.parts = parts;
     if (s.core.pages.rev, s.core.pages.count) != (rev, count) {
         crate::apply(s, Input::LivePages { rev, count });

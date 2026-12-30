@@ -37,6 +37,13 @@ pub struct Health {
     pub cut_off: Vec<OutputId>,
 }
 
+/// Where each part of the verses on screen ends, as a count of words from their start.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WordEnds {
+    pub primary: Vec<usize>,
+    pub secondary: Option<Vec<usize>>,
+}
+
 /// How many parts each output needs for the content at `rev`, by its own theme and size.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Parts {

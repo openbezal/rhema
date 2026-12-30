@@ -428,6 +428,10 @@ pub fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
         }
         None => {}
     }
+    let (live, (step, _)) = (s.core.live.rev, s.core.live_page());
+    if s.outputs.take_new_part(live, step) {
+        tx.scroll_center_in_instant(view::LIVE_LIST_KEY, view::ON_AIR_PART_KEY);
+    }
     let busy = s.listening.bar.is_running()
         || s.ui.toast.is_some()
         || !s.core.feeds.paraphrases.is_empty();

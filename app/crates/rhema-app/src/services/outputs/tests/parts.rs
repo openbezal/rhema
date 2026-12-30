@@ -103,6 +103,12 @@ fn esther_8_9_splits_on_the_lower_third_while_the_full_screen_keeps_it_whole() {
     d.all_show_live(&["Full", "Lower Thirds"]);
     assert_eq!((d.of(1), d.step()), (1, (0, n)), "the full screen shows it whole");
     assert_eq!(d.line(), format!("Lower Thirds: part 1 of {n}"));
+    // Live display marks the same words the lower third shows.
+    let ends = d.rt.state.outputs.split_of(d.rt.state.core.live.rev).cloned().expect("split");
+    assert_eq!(ends.primary.len(), usize::from(n));
+    let LiveContent::Scripture { verses, .. } = &d.rt.state.core.live.content else { panic!("a verse") };
+    let primary = verses[0].primary.clone();
+    assert_eq!(ends.primary.last(), Some(&primary.split_whitespace().count()), "every word belongs to a part");
     let part = d.net.last("Lower Thirds").unwrap();
     let whole = d.net.last("Full").unwrap();
     let (rev, drawn) = (d.rev(), d.svc.compositor().renders);
@@ -112,6 +118,12 @@ fn esther_8_9_splits_on_the_lower_third_while_the_full_screen_keeps_it_whole() {
         d.key(Key::Right);
         assert_eq!((d.step(), d.rev(), d.line()), ((p, n), rev, format!("Lower Thirds: part {} of {n}", p + 1)));
         d.shows("Lower Thirds", p);
+        d.rt.frame(0.005);
+        let (_, part) = d.rt.find("on-air-part").expect("the part on air is marked");
+        let (_, list) = d.rt.find("live-display-scroll").expect("Live display");
+        // Both are middles. The list reaches down to the window's edge, 8 px from the bottom.
+        let half = 945.0 - 8.0 - list;
+        assert!((part - list).abs() < half / 2.0, "part {} starts in view: {part}, list {list} ± {half}", p + 1);
     }
     d.run_for(Duration::from_millis(200));
     assert!(d.net.last("Lower Thirds").unwrap().pixels != part.pixels);

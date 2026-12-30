@@ -18,7 +18,7 @@ use rhema_core::{OutputId, PresentRev, ProgramState};
 use rhema_ndi::{FrameRate, LoadOptions, NdiRuntime};
 use rhema_program::{KeyedBlack, Theme};
 
-use crate::compositor::{self, Binding, Fault, Health, Limits, OnChange, PartLook, Parts, Shared, builtin_themes};
+use crate::compositor::{self, Binding, Fault, Health, Limits, OnChange, PartLook, Parts, Shared, WordEnds, builtin_themes};
 use crate::ndi_out::NdiOut;
 use crate::paced::{self, OutFactory, VideoOut};
 use crate::pixels_sink::{PixelsSink, TapSink};
@@ -163,6 +163,11 @@ impl OutputService {
     /// answer is the one they are drawn with, also when nothing has been drawn yet.
     pub fn count_now(&self, looks: &[(OutputId, PartLook)]) -> Parts {
         self.shared.count_now(looks)
+    }
+
+    /// Where an output that looks like this splits what was last submitted, in words.
+    pub fn word_ends_now(&self, look: &PartLook) -> Option<(PresentRev, WordEnds)> {
+        self.shared.word_ends_now(look)
     }
 
     /// How many parts each output needed for what was last drawn.

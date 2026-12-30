@@ -2,7 +2,7 @@
 //! `rhema --scene recovery --snap recovery.png --size 1512x945`.
 
 use crate::services::themes::demo as demo_themes;
-use rhema_core::{OutputId, Passage};
+use rhema_core::{Action, OperatorVia, OutputId, Passage};
 use rhema_ui::AppState;
 use rhema_ui::data::{
     self, Dialog, NewSession, RemoteCommand, RemoteSettings, RemoteState, Secret, SessionCounts, SessionFormat,
@@ -31,6 +31,11 @@ pub const SCENES: &[Scene] = &[
         demo::seed(s);
         let esther = Passage { book: 17, chapter: 8, start: 9, end: 9 };
         rhema_ui::present(s, esther);
+    }),
+    ("long-verse-end", |s| {
+        demo::seed(s);
+        rhema_ui::present(s, Passage { book: 17, chapter: 8, start: 9, end: 9 });
+        rhema_ui::dispatch(s, Action::VerseNext, OperatorVia::Ui);
     }),
     ("settings", |s| settings(s, Section::Listening)),
     ("settings-no-key", |s| {

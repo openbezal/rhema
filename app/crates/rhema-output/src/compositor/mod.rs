@@ -26,7 +26,7 @@ mod mailbox;
 mod picture;
 mod watchdog;
 
-pub use health::{Health, Parts, Problem};
+pub use health::{Health, Parts, Problem, WordEnds};
 pub use mailbox::Fault;
 pub use watchdog::Limits;
 pub(crate) use mailbox::{Binding, Desired, Mailbox};
@@ -124,6 +124,15 @@ impl Shared {
     /// drawn yet.
     pub fn count_now(&self, looks: &[(OutputId, PartLook)]) -> Parts {
         self.count(&self.mail.latest(), looks)
+    }
+
+    /// Where an output that looks like this splits what is Live right now, in words.
+    pub fn word_ends_now(&self, look: &PartLook) -> Option<(PresentRev, WordEnds)> {
+        let want = self.mail.latest();
+        let theme = self.theme(&want, &look.theme);
+        let split = catch_unwind(AssertUnwindSafe(|| self.split(&want.state, &theme, look.width, look.height))).ok().flatten()?;
+        let (primary, secondary) = split.word_ends();
+        Some((want.state.live.rev, WordEnds { primary, secondary }))
     }
 
     fn count(&self, want: &Desired, looks: &[(OutputId, PartLook)]) -> Parts {

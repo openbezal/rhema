@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use rhema_core::{OutputId, OutputKind, OutputSettings, OutputSpec, PresentRev, ProgramState};
 use rhema_output::{SinkState, AlphaMode, FrameRate, KeyedBlack, LoadOptions, OutputConfig, OutputKind as Transport, OutputService, PacedFactory, PartLook, ServiceOptions};
-use rhema_ui::outputs::{DisplayChoice, OutputEvent, OutputsControl, Parts};
+use rhema_ui::outputs::{DisplayChoice, OutputEvent, OutputsControl, Parts, WordEnds};
 use rhema_ui::themes::ThemesChanged;
 use rune::Pixels;
 
@@ -344,6 +344,12 @@ impl OutputsControl for OutputsHandle {
     fn parts(&self, of: &[OutputId]) -> (PresentRev, Parts) {
         let p = self.live.count_now(&self.part_looks(of));
         (p.rev, Parts(p.by_output.into_iter().collect()))
+    }
+
+    fn word_ends(&self, id: OutputId) -> Option<(PresentRev, WordEnds)> {
+        let (_, look) = self.part_looks(&[id]).pop()?;
+        let (rev, w) = self.live.word_ends_now(&look)?;
+        Some((rev, WordEnds { primary: w.primary, secondary: w.secondary }))
     }
 
     fn preview_parts(&self, of: &[OutputId]) -> Parts {

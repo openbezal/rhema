@@ -114,6 +114,22 @@ impl Pagination {
         self.primary.len().max(1)
     }
 
+    /// Where each page ends, as a count of the words of the verses up to there. Verse numbers are
+    /// not counted. It lets the desk mark a page in its own copy of the text, whatever the theme
+    /// does to the letters.
+    pub fn word_ends(&self) -> (Vec<usize>, Option<Vec<usize>>) {
+        let ends = |pages: &[PageText]| {
+            pages
+                .iter()
+                .scan(0, |sum, p| {
+                    *sum += p.text.split_whitespace().count().saturating_sub(p.marks.len());
+                    Some(*sum)
+                })
+                .collect()
+        };
+        (ends(&self.primary), self.secondary.as_deref().map(ends))
+    }
+
     /// Split the verses of `content` for `theme` at `width × height`, so that every page fits at
     /// or above the theme's "Shrink down to" size. `None` for Cleared.
     pub fn compute(content: &LiveContent, theme: &Theme, width: u32, height: u32, m: &dyn Measurer) -> Option<Pagination> {
