@@ -119,11 +119,13 @@ pub fn build(scene: &ProgramScene, l: &SceneLayout) -> El {
 
 /// Decode a probe stamp from RGBA rows (`stride` bytes per row) of a `height`-line frame.
 pub fn decode_stamp(rgba: &[u8], stride: usize, height: u32) -> Option<u16> {
-    let block = (STAMP_BLOCK * height as f32 / 1080.0) as usize;
-    let y = block / 2;
+    // Block centres in fractional pixels, exactly as drawn: truncating the block size first
+    // drifts off the block for the high bits when it is not a whole number of pixels.
+    let block = STAMP_BLOCK * height as f32 / 1080.0;
+    let y = (block / 2.0) as usize;
     let mut v = 0u16;
     for bit in 0..STAMP_BITS {
-        let x = bit * block + block / 2;
+        let x = ((bit as f32 + 0.5) * block) as usize;
         let i = y * stride + x * 4;
         let px = rgba.get(i..i + 3)?;
         let luma = (px[0] as u32 + px[1] as u32 + px[2] as u32) / 3;

@@ -187,11 +187,57 @@ fn lower_third_keys_over_transparency() {
 
 #[test]
 fn probe_stamp_round_trips() {
-    let mut stage = Stage::new(1280, 720, None).unwrap();
-    for v in [0u16, 1, 0xBEEF, 0xFFFF] {
-        let mut scene = ProgramScene::compose(&state(LiveContent::Cleared(ClearMode::Black), true, false), &Arc::new(Theme::classic_dark()), &LookSpec::opaque(1280, 720), 0, &RuneMeasurer);
-        scene.stamp = Some(v);
-        let f = stage.render(Arc::new(scene)).unwrap();
-        assert_eq!(decode_stamp(&f.bytes, 1280 * 4, 720), Some(v));
+    // Heights where a block is not a whole number of pixels used to decode the wrong block for
+    // the high bits (the decoder truncated the block size before multiplying).
+    for (w, h) in [(1280u32, 720u32), (854, 480), (640, 360), (1366, 768), (1920, 1080)] {
+        let mut stage = Stage::new(w, h, None).unwrap();
+        for v in [0u16, 1, 0xBEEF, 0xFFFF, 0x8000, 0x5555, 0xAAAA] {
+            let mut scene = ProgramScene::compose(&state(LiveContent::Cleared(ClearMode::Black), true, false), &Arc::new(Theme::classic_dark()), &LookSpec::opaque(w, h), 0, &RuneMeasurer);
+            scene.stamp = Some(v);
+            let f = stage.render(Arc::new(scene)).unwrap();
+            assert_eq!(decode_stamp(&f.bytes, w as usize * 4, h), Some(v), "{w}x{h} stamp {v:#06x}");
+        }
+    }
+}
+
+/// Counts the text handed to Rune's shaper.
+struct CountingRune(std::cell::Cell<usize>);
+
+impl rhema_program::Measurer for CountingRune {
+    fn measure(&self, text: &str, marks: &[std::ops::Range<usize>], style: &rhema_program::Resolved, max_width: f32) -> (f32, f32) {
+        self.0.set(self.0.get() + text.len());
+        RuneMeasurer.measure(text, marks, style, max_width)
+    }
+    fn lines(&self, text: &str, style: &rhema_program::Resolved, max_width: f32) -> usize {
+        self.0.set(self.0.get() + text.len());
+        RuneMeasurer.lines(text, style, max_width)
+    }
+}
+
+/// Paging runs on the compositor thread: while it runs, a Clear or Black for every output waits.
+/// A whole chapter used to take 20 s (release) because every word re-shaped the rest of the
+/// text; with real shaping the wrap model must hold, so the work stays a few passes over it.
+#[test]
+fn paging_a_whole_chapter_is_cheap_with_real_shaping() {
+    let theme = Theme::classic_dark();
+    let verses: Vec<LiveVerse> = (1..=176).map(|v| verse(19, 119, v, "Blessed are the undefiled in the way, who walk in the law of the LORD.", None)).collect();
+    let content = scripture(verses, None);
+    let m = CountingRune(std::cell::Cell::new(0));
+    let p = Pagination::compute(&content, &theme, 1920, 1080, &m).unwrap();
+    let total: usize = p.primary.iter().map(|pg| pg.text.len()).sum();
+    assert!(p.pages() >= 8, "a chapter needs many pages, got {}", p.pages());
+    assert!(m.0.get() <= 10 * total, "shaped {} bytes to page {total} bytes", m.0.get());
+    let words: usize = p.primary.iter().map(|pg| pg.text.split_ascii_whitespace().count()).sum();
+    assert_eq!(words, 176 * 15, "every word exactly once");
+    // Every page still fits at or above the theme minimum on the output it was paged for.
+    let theme = Arc::new(theme);
+    let st = state(content, true, false);
+    for page in 0..p.pages() {
+        let scene = ProgramScene::derive(&st, &theme, &LookSpec::opaque(1920, 1080), Some(&p), page);
+        let l = layout(&scene, &RuneMeasurer);
+        let b = l.primary.unwrap();
+        assert!(b.fits, "page {page} must fit");
+        // (Sizes are searched on a half-pixel grid, so a page that just fits at 43.2 shows at 43.)
+        assert!(b.style.size >= 72.0 * 0.6 - 0.5, "page {page} shrank below the minimum: {}", b.style.size);
     }
 }

@@ -57,8 +57,7 @@ fn main() {
             match self_test(rt, &st) {
                 Ok(r) => {
                     println!("{r}");
-                    let ok = r.received == r.measured && r.final_is_clear && r.stale_after_clear == 0 && r.bad_rate_frames == 0;
-                    std::process::exit(if ok { 0 } else { 1 });
+                    std::process::exit(if r.passed() { 0 } else { 1 });
                 }
                 Err(e) => {
                     eprintln!("self-test failed: {e}");

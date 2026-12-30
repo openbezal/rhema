@@ -148,10 +148,14 @@ fn paced_output_ends_on_the_last_revision_at_exact_cadence() {
     let log = log.lock().unwrap().clone();
     assert!(log.windows(2).all(|w| w[1].1 >= w[0].1), "frame revisions never go backwards");
     assert_eq!(log.last().unwrap().2, 101, "the final frame is the Clear");
-    // Cadence: after warm-up, intervals are ~16.7 ms and never a burst.
+    // Cadence: after warm-up, intervals are ~16.7 ms and never a burst. A single interval can
+    // be short on a busy machine (a send that went out late is followed by one on the original
+    // grid, and a wake-up more than a period late by one immediate send), so the burst check
+    // counts sends per 100 ms: 6 fit at 60 fps, and a catch-up burst would be many more.
+    let times: Vec<Instant> = log.iter().skip(5).map(|e| e.0).collect();
+    let most = (0..times.len()).map(|i| times[i..].iter().take_while(|t| **t - times[i] < Duration::from_millis(100)).count()).max().unwrap_or(0);
+    assert!(most <= 8, "no catch-up burst: {most} sends within 100 ms");
     let iv: Vec<f64> = log.windows(2).skip(5).map(|w| (w[1].0 - w[0].0).as_secs_f64() * 1e3).collect();
-    let min = iv.iter().cloned().fold(f64::MAX, f64::min);
-    assert!(min > 12.0, "no catch-up burst: min interval {min:.2} ms");
     let mean = iv.iter().sum::<f64>() / iv.len() as f64;
     assert!((mean - 16.667).abs() < 1.5, "mean interval {mean:.2} ms");
     let st = &svc.status()[0];
@@ -262,5 +266,150 @@ fn projector_pixels_receive_the_frame() {
     wait_for(Duration::from_secs(20), || (svc.status()[0].stats.sent >= 1).then_some(()));
     assert_eq!(px.size(), (640, 360), "the compositor published straight into the shared Pixels");
     assert!(svc.has_audience());
+    svc.shutdown();
+}
+
+#[test]
+fn operator_monitor_taps_are_not_an_audience() {
+    // OUT-60: only a projector window or an active NDI sender is an audience. The desk's Live
+    // monitor is a tap; if it counted, the "go live with no audience?" question could never fire.
+    let svc = service();
+    svc.configure(OutputId(1), OutputConfig { main: true, ..tap(AlphaMode::None, theme::CLASSIC_DARK) }).unwrap();
+    svc.submit(john(1));
+    frame_for(&svc, OutputId(1), 1);
+    assert_eq!(svc.status()[0].state, SinkState::Live, "the tap itself is running");
+    assert!(!svc.has_audience(), "a monitor tap must not count as an audience");
+    let log: Arc<Mutex<Vec<(Instant, u64, u64)>>> = Arc::default();
+    let kind = OutputKind::Paced { name: "rec".into(), rate: FrameRate::Fps30, factory: Arc::new(move || Ok(Box::new(Recorder(log.clone())) as Box<dyn VideoOut>)) };
+    svc.configure(OutputId(2), OutputConfig { kind, ..OutputConfig::tap(640, 360, AlphaMode::Straight) }).unwrap();
+    wait_for(Duration::from_secs(5), || svc.has_audience().then_some(()));
+    svc.stop(OutputId(2));
+    assert!(!svc.has_audience(), "stopping the only sender leaves no audience");
+    svc.shutdown();
+}
+
+/// Counts transports alive at once for one output.
+struct Counted(Arc<std::sync::atomic::AtomicI64>);
+impl VideoOut for Counted {
+    fn send(&mut self, _f: &Frame) -> Result<(), String> {
+        Ok(())
+    }
+}
+impl Drop for Counted {
+    fn drop(&mut self) {
+        std::thread::sleep(Duration::from_millis(2)); // an SDK destroy takes a moment
+        self.0.fetch_sub(1, Relaxed);
+    }
+}
+
+#[test]
+fn concurrent_operations_on_one_output_are_serialised() {
+    // OUT-63 / OUT-35: operations on one output run one at a time. They used to interleave: one
+    // caller detached and was still destroying the old sender while another already created the
+    // next one, so two senders with the same NDI name were alive and NDI renamed the new one
+    // "Name (2)" — the source the vision mixer is cued to disappears.
+    let svc = Arc::new(service());
+    let alive = Arc::new(std::sync::atomic::AtomicI64::new(0));
+    let most = Arc::new(std::sync::atomic::AtomicI64::new(0));
+    let cfg = || {
+        let (alive, most) = (alive.clone(), most.clone());
+        let kind = OutputKind::Paced {
+            name: "Rhema".into(),
+            rate: FrameRate::Fps60,
+            factory: Arc::new(move || {
+                most.fetch_max(alive.fetch_add(1, Relaxed) + 1, Relaxed);
+                Ok(Box::new(Counted(alive.clone())) as Box<dyn VideoOut>)
+            }),
+        };
+        OutputConfig { kind, ..OutputConfig::tap(64, 36, AlphaMode::None) }
+    };
+    // (A bounded number of rounds: these threads are busy, and other tests here measure timing.)
+    let workers: Vec<_> = (0..3)
+        .map(|t| {
+            let (svc, cfg) = (svc.clone(), cfg());
+            std::thread::spawn(move || {
+                let mut last = None;
+                for n in 1..=40u32 {
+                    let generation = svc.configure(OutputId(1), cfg.clone()).unwrap();
+                    assert!(last.is_none_or(|l| generation > l), "generations only grow");
+                    last = Some(generation);
+                    if t == 0 && n.is_multiple_of(7) {
+                        svc.stop(OutputId(1));
+                    }
+                }
+            })
+        })
+        .collect();
+    for w in workers {
+        w.join().unwrap();
+    }
+    assert_eq!(most.load(Relaxed), 1, "never two transports for one output at once");
+    let final_gen = svc.configure(OutputId(1), cfg()).unwrap();
+    assert_eq!(svc.status()[0].generation, final_gen, "the last operation owns the output");
+    wait_for(Duration::from_secs(5), || (svc.status()[0].state == SinkState::Live).then_some(()));
+    Arc::try_unwrap(svc).ok().expect("workers are done").shutdown();
+    assert_eq!(alive.load(Relaxed), 0, "no orphan transport");
+}
+
+#[test]
+fn an_ndi_name_is_reserved_while_its_output_is_still_starting() {
+    // OUT-41: NDI source names are unique. The duplicate check used to skip an output whose
+    // sender was not installed yet, so two outputs started at the same moment could both take
+    // one name (and NDI would rename one of them "Name (2)").
+    let opts = ServiceOptions { ndi: rhema_ndi::LoadOptions { explicit: Some("/nonexistent/libndi.dylib".into()), ..Default::default() } };
+    let svc = Arc::new(OutputService::start(opts).unwrap());
+    let clashes = Arc::new(AtomicU64::new(0));
+    let workers: Vec<_> = [1u32, 2]
+        .into_iter()
+        .map(|id| {
+            let (svc, clashes) = (svc.clone(), clashes.clone());
+            std::thread::spawn(move || {
+                for _ in 0..300 {
+                    if svc.configure(OutputId(id), OutputConfig::ndi("Rhema Clash Test", FrameRate::Fps30, 64, 36)).is_ok() {
+                        // This output holds the name now; the other must not be registered with it.
+                        if svc.status().len() > 1 {
+                            clashes.fetch_add(1, Relaxed);
+                        }
+                        svc.stop(OutputId(id));
+                    }
+                }
+            })
+        })
+        .collect();
+    for w in workers {
+        w.join().unwrap();
+    }
+    assert_eq!(clashes.load(Relaxed), 0, "two outputs held the same NDI name at once");
+    Arc::try_unwrap(svc).ok().expect("workers are done").shutdown();
+}
+
+#[test]
+fn a_lower_third_beside_a_full_screen_main_output_is_never_clipped() {
+    // OUT-07: the page split is shared by every output. It used to be made for the main output
+    // alone: eight ordinary verses were one page on a full-screen projector, and the lower-third
+    // NDI output showing that same page cut off its last lines.
+    let svc = service();
+    svc.configure(OutputId(1), OutputConfig { main: true, theme: theme::CLASSIC_DARK.into(), ..OutputConfig::tap(640, 360, AlphaMode::None) }).unwrap();
+    let text = "For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life.";
+    let first = PassageRef::new(43, 3, 1).unwrap();
+    let verses: Vec<LiveVerse> = (1..=8).map(|v| LiveVerse { verse: PassageRef::new(43, 3, v).unwrap(), primary: text.into(), secondary: None }).collect();
+    let content = LiveContent::Scripture { passage: Passage::range(first, 8).unwrap(), primary: TranslationCode::new("KJV").unwrap(), secondary: None, verses };
+    svc.submit(Arc::new(ProgramState { live: Live { rev: PresentRev(1), content, by_operator: true }, on_air: true, black: false }));
+    assert_eq!(frame_for(&svc, OutputId(1), 1).pages, 1, "alone, the projector shows it on one page");
+    // Add the lower third: the picture on air is re-paged at once, identically on both outputs.
+    svc.configure(OutputId(2), OutputConfig { theme: theme::LOWER_THIRDS.into(), ..OutputConfig::tap(640, 360, AlphaMode::Straight) }).unwrap();
+    let lower = frame_for(&svc, OutputId(2), 1);
+    let main = wait_for(Duration::from_secs(20), || svc.latest_frame(OutputId(1)).filter(|f| f.pages > 1));
+    assert!(lower.pages >= 2, "the lower third cannot hold eight verses on one page");
+    assert_eq!(main.pages, lower.pages, "every output shows the same page split");
+    // Nothing spills out of the lower third's band on any page: above the band the keyed frame
+    // stays transparent, and so does the margin below it.
+    for page in 0..lower.pages {
+        svc.set_page(PresentRev(1), page as usize);
+        let f = if page == 0 { lower.clone() } else { wait_for(Duration::from_secs(10), || svc.latest_frame(OutputId(2)).filter(|f| f.page == page)) };
+        assert_eq!(f.pages, lower.pages);
+        assert_eq!(f.pixel(320, 359), Some([0, 0, 0, 0]), "page {page}");
+        assert_eq!(f.pixel(320, 100), Some([0, 0, 0, 0]), "page {page}");
+    }
     svc.shutdown();
 }

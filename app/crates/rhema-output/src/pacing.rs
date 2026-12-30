@@ -11,15 +11,59 @@ pub trait Clock: Send + 'static {
 }
 
 /// Real clock: sleep until shortly before the deadline, then spin the rest (spike S2), so a
-/// 60 fps deadline is met despite OS sleep granularity.
+/// 60 fps deadline is met despite OS sleep granularity. The spin window starts at `spin` and
+/// widens while sleeps return late (a loaded machine), up to half a 60 fps period.
 #[derive(Debug, Clone, Copy)]
 pub struct SystemClock {
+    /// The smallest spin window.
     pub spin: Duration,
+    /// How early to wake, learned from how late recent sleeps returned.
+    margin: Duration,
 }
 
 impl Default for SystemClock {
     fn default() -> Self {
-        SystemClock { spin: Duration::from_micros(1500) }
+        SystemClock::new(Duration::from_micros(1500))
+    }
+}
+
+impl SystemClock {
+    pub fn new(spin: Duration) -> Self {
+        SystemClock { spin, margin: spin }
+    }
+
+    /// The widest spin window: half a 60 fps period, so a stalled scheduler cannot make a
+    /// sender thread burn a whole core.
+    const MAX_MARGIN: Duration = Duration::from_millis(8);
+
+    /// The current spin window.
+    pub fn margin(&self) -> Duration {
+        self.margin.max(self.spin)
+    }
+
+    /// `sleep_until` over an injectable clock and sleeper.
+    fn sleep_until_with(&mut self, t: Instant, now: impl Fn() -> Instant, sleep: impl FnOnce(Duration)) {
+        let start = now();
+        if t <= start {
+            return;
+        }
+        let left = t - start;
+        let margin = self.margin();
+        if left > margin {
+            let wake = t - margin;
+            sleep(left - margin);
+            // A busy machine returns from sleep late, often by more than the minimum spin
+            // window. Cover what was just seen with headroom at once; shrink back slowly.
+            let overslept = now().saturating_duration_since(wake);
+            let wanted = (overslept + overslept / 2).clamp(self.spin, Self::MAX_MARGIN);
+            self.margin = if wanted >= margin { wanted } else { margin - (margin - wanted) / 16 };
+            if self.margin - self.spin < Duration::from_micros(20) {
+                self.margin = self.spin;
+            }
+        }
+        while now() < t {
+            std::hint::spin_loop();
+        }
     }
 }
 
@@ -28,17 +72,7 @@ impl Clock for SystemClock {
         Instant::now()
     }
     fn sleep_until(&mut self, t: Instant) {
-        let now = Instant::now();
-        if t <= now {
-            return;
-        }
-        let left = t - now;
-        if left > self.spin {
-            std::thread::sleep(left - self.spin);
-        }
-        while Instant::now() < t {
-            std::hint::spin_loop();
-        }
+        self.sleep_until_with(t, Instant::now, std::thread::sleep);
     }
 }
 
@@ -129,5 +163,41 @@ mod tests {
         c.sleep_until(t);
         let late = Instant::now() - t;
         assert!(late < Duration::from_millis(3), "late by {late:?}");
+    }
+
+    /// A busy machine returns from `sleep` milliseconds late (2–4 ms was typical, 10 ms seen,
+    /// on a loaded Mac). With a fixed 1.5 ms spin window every such frame went out late and the
+    /// next one early: several ms of cadence jitter on air. The clock must learn how late its
+    /// sleeps return and wake early enough to spin up to the deadline.
+    #[test]
+    fn system_clock_learns_how_late_its_sleeps_return() {
+        use std::cell::Cell;
+        let oversleep = Duration::from_millis(3);
+        let time = Cell::new(Instant::now());
+        let now = || {
+            time.set(time.get() + Duration::from_micros(5)); // reading the clock takes time
+            time.get()
+        };
+        let sleep = |d: Duration| time.set(time.get() + d + oversleep);
+        let mut c = SystemClock::default();
+        let period = Duration::from_nanos(16_666_667);
+        let mut deadline = time.get();
+        let mut late = Vec::new();
+        for _ in 0..20 {
+            deadline += period;
+            c.sleep_until_with(deadline, now, sleep);
+            late.push(time.get().saturating_duration_since(deadline));
+        }
+        assert!(late[0] > Duration::from_millis(1), "the first sleep is caught out: {:?}", late[0]);
+        for (i, l) in late.iter().enumerate().skip(1) {
+            assert!(*l < Duration::from_micros(100), "frame {i} went out {l:?} late");
+        }
+        // Once sleeps are punctual again the spin window shrinks back, so no CPU is wasted.
+        let punctual = |d: Duration| time.set(time.get() + d);
+        for _ in 0..600 {
+            deadline += period;
+            c.sleep_until_with(deadline, now, punctual);
+        }
+        assert_eq!(c.margin(), c.spin, "back to the minimum spin window");
     }
 }

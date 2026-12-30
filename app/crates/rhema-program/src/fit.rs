@@ -133,23 +133,58 @@ fn boundary_after(word: &str) -> Boundary {
 /// size). Breaks prefer sentence, then clause, then word boundaries; never mid-word; never a
 /// one-word last page. Returns byte ranges into `text.text`.
 pub fn paginate(m: &dyn Measurer, text: &PageText, style: &Resolved, w: f32, h: f32) -> Vec<Range<usize>> {
+    paginate_min(m, text, style, w, h, 1)
+}
+
+/// Like [`paginate`], but with at least `min_pages` pages (as far as there are words), for
+/// when another output showing the same pages has less room than this one.
+pub fn paginate_min(m: &dyn Measurer, text: &PageText, style: &Resolved, w: f32, h: f32, min_pages: usize) -> Vec<Range<usize>> {
     let ws = words(&text.text);
     let n = ws.len();
     let whole = 0..text.text.len();
     if n == 0 {
         return vec![whole];
     }
+    let min_pages = min_pages.clamp(1, n);
     let span = |i: usize, j: usize| ws[i].start..ws[j - 1].end;
     let page_fits = |i: usize, j: usize| {
         let r = span(i, j);
         let sub = text.slice(r);
         fits(m, &sub.text, &sub.marks, style, w, h)
     };
-    if page_fits(0, n) {
+    let all_fits = page_fits(0, n);
+    if all_fits && min_pages == 1 {
         return vec![whole];
     }
-    // max_end[i]: the furthest j such that words i..j fit (at least i+1: a single word always
-    // gets its own page even if it overflows).
+    let chars: Vec<usize> = ws.iter().map(|r| text.text.get(r.clone()).map_or(0, |s| s.chars().count())).collect();
+    let mut prefix = vec![0usize; n + 1];
+    for k in 0..n {
+        prefix[k + 1] = prefix[k] + chars[k] + 1;
+    }
+    let bounds: Vec<Boundary> = ws.iter().map(|r| boundary_after(text.text.get(r.clone()).unwrap_or_default())).collect();
+    let ranges = |pages: &[(usize, usize)]| pages.iter().map(|&(i, j)| span(i, j)).collect::<Vec<_>>();
+    if all_fits {
+        // Everything fits one page; it is split only because `min_pages` asks for more.
+        return ranges(&split_pages(n, &vec![n; n], &prefix, &bounds, min_pages));
+    }
+
+    // Fast path: this runs on the compositor thread, where a Clear or Black waits behind it, so
+    // the text is shaped once (word by word) and page capacities come from a wrap model instead
+    // of re-measuring the rest of the text for every word. The model is only a guess, so every
+    // page it yields is checked with the real measurer; a miss retries with a line to spare.
+    if let Some(model) = WrapModel::new(m, text, &ws, style, w, h) {
+        for spare in 0..2 {
+            let Some(max_end) = model.max_end(spare) else { break };
+            let pages = split_pages(n, &max_end, &prefix, &bounds, min_pages);
+            // A single word gets its own page even if it overflows: nothing to verify.
+            if pages.iter().all(|&(i, j)| j - i == 1 || page_fits(i, j)) {
+                return ranges(&pages);
+            }
+        }
+    }
+
+    // Exact path: max_end[i] is the furthest j such that words i..j fit (at least i+1: a single
+    // word always gets its own page even if it overflows).
     let mut max_end = vec![0usize; n];
     for (i, slot) in max_end.iter_mut().enumerate() {
         let (mut lo, mut hi) = (i + 1, n);
@@ -163,25 +198,25 @@ pub fn paginate(m: &dyn Measurer, text: &PageText, style: &Resolved, w: f32, h: 
         }
         *slot = lo;
     }
+    ranges(&split_pages(n, &max_end, &prefix, &bounds, min_pages))
+}
+
+/// Pages as `(first word, end word)` given how far a page starting at each word may reach:
+/// the fewest pages (but at least `min_pages`), balanced, breaking at the best boundaries.
+fn split_pages(n: usize, max_end: &[usize], prefix: &[usize], bounds: &[Boundary], min_pages: usize) -> Vec<(usize, usize)> {
     let mut greedy = 0usize;
     let mut i = 0usize;
     while i < n {
         i = max_end[i];
         greedy += 1;
     }
-    let chars: Vec<usize> = ws.iter().map(|r| text.text.get(r.clone()).map_or(0, |s| s.chars().count())).collect();
-    let mut prefix = vec![0usize; n + 1];
-    for k in 0..n {
-        prefix[k + 1] = prefix[k] + chars[k] + 1;
-    }
-    let bounds: Vec<Boundary> = ws.iter().map(|r| boundary_after(text.text.get(r.clone()).unwrap_or_default())).collect();
-
-    for pages in greedy..=(greedy + 2).min(n) {
-        if let Some(breaks) = balanced(n, pages, &max_end, &prefix, &bounds) {
+    let fewest = greedy.max(min_pages).min(n);
+    for pages in fewest..=(fewest + 2).min(n) {
+        if let Some(breaks) = balanced(n, pages, max_end, prefix, bounds) {
             let mut out = Vec::with_capacity(pages);
             let mut start = 0usize;
             for &end in &breaks {
-                out.push(span(start, end));
+                out.push((start, end));
                 start = end;
             }
             return out;
@@ -192,10 +227,94 @@ pub fn paginate(m: &dyn Measurer, text: &PageText, style: &Resolved, w: f32, h: 
     let mut i = 0usize;
     while i < n {
         let j = max_end[i];
-        out.push(span(i, j));
+        out.push((i, j));
         i = j;
     }
     out
+}
+
+/// A cheap model of the text wrapper: each distinct word is measured once, lines are filled
+/// greedily from those widths, and a page holds as many lines as the measured line height
+/// allows. Used to guess page capacities; [`paginate`] verifies every page it produces.
+struct WrapModel {
+    /// `next[i]`: the first word of the following line when a line starts at word `i`.
+    next: Vec<usize>,
+    /// Lines that fit in one page.
+    lines: usize,
+}
+
+impl WrapModel {
+    fn new(m: &dyn Measurer, text: &PageText, ws: &[Range<usize>], style: &Resolved, w: f32, h: f32) -> Option<WrapModel> {
+        // Wide enough that nothing wraps: a word's natural width.
+        const UNWRAPPED: f32 = 1.0e7;
+        let n = ws.len();
+        let mut seen: std::collections::HashMap<&str, f32> = std::collections::HashMap::new();
+        let mut widths = Vec::with_capacity(n);
+        for r in ws {
+            let word = text.text.get(r.clone())?;
+            // A word carrying a verse number is measured with its mark (smaller size).
+            let width = if text.marks.iter().any(|mk| mk.start < r.end && mk.end > r.start) {
+                let sub = text.slice(r.clone());
+                m.measure(&sub.text, &sub.marks, style, UNWRAPPED).0
+            } else if let Some(&known) = seen.get(word) {
+                known
+            } else {
+                let width = m.measure(word, &[], style, UNWRAPPED).0;
+                seen.insert(word, width);
+                width
+            };
+            widths.push(width);
+        }
+        let space = (m.measure("x x", &[], style, UNWRAPPED).0 - 2.0 * m.measure("x", &[], style, UNWRAPPED).0).max(0.0);
+        let mut next = vec![n; n];
+        for (i, slot) in next.iter_mut().enumerate() {
+            let mut used = widths[i];
+            let mut k = i + 1;
+            while k < n && used + space + widths[k] <= w + 0.01 {
+                used += space + widths[k];
+                k += 1;
+            }
+            *slot = k;
+        }
+        // Line height from the real measurer: the whole text's height over its modelled lines.
+        let mut total_lines = 0usize;
+        let mut i = 0usize;
+        while i < n {
+            i = next[i];
+            total_lines += 1;
+        }
+        let total_h = m.measure(&text.text, &text.marks, style, w).1;
+        let line_h = total_h / total_lines as f32;
+        if !(line_h.is_finite() && line_h > 0.0) {
+            return None;
+        }
+        let lines = ((h + 0.5) / line_h).floor();
+        Some(WrapModel { next, lines: if lines.is_finite() && lines > 0.0 { lines as usize } else { 0 } })
+    }
+
+    /// How far a page starting at each word reaches with `spare` lines left unused. `None`
+    /// when sparing lines leaves no room at all.
+    fn max_end(&self, spare: usize) -> Option<Vec<usize>> {
+        if spare > 0 && self.lines <= spare {
+            return None;
+        }
+        let lines = self.lines - spare.min(self.lines);
+        let n = self.next.len();
+        Some(
+            (0..n)
+                .map(|i| {
+                    let mut j = i;
+                    for _ in 0..lines {
+                        if j >= n {
+                            break;
+                        }
+                        j = self.next[j];
+                    }
+                    j.max(i + 1)
+                })
+                .collect(),
+        )
+    }
 }
 
 /// DP over word boundaries for exactly `pages` pages. Returns page end indices.
@@ -379,6 +498,72 @@ mod tests {
             for m in &p.marks {
                 assert!(p.text[m.clone()].chars().all(|c| c.is_ascii_digit()));
             }
+        }
+    }
+
+    /// Counts how much text a paging run asks the measurer to shape.
+    struct Counting<M> {
+        inner: M,
+        bytes: std::cell::Cell<usize>,
+    }
+
+    impl<M: Measurer> Measurer for Counting<M> {
+        fn measure(&self, text: &str, marks: &[Range<usize>], style: &Resolved, max_width: f32) -> (f32, f32) {
+            self.bytes.set(self.bytes.get() + text.len());
+            self.inner.measure(text, marks, style, max_width)
+        }
+        fn lines(&self, text: &str, style: &Resolved, max_width: f32) -> usize {
+            self.bytes.set(self.bytes.get() + text.len());
+            self.inner.lines(text, style, max_width)
+        }
+    }
+
+    /// Paging runs on the compositor thread, so its cost is time a Clear or Black waits behind.
+    /// It used to shape the rest of the text for every word (quadratic): a whole chapter took
+    /// 20 s with the real text system. The work must stay proportional to the text.
+    #[test]
+    fn paging_a_whole_chapter_shapes_a_bounded_amount_of_text() {
+        let verses: Vec<String> = (1..=176).map(|v| format!("Blessed are the undefiled in the way, who walk in the law of the LORD, verse {v}.")).collect();
+        let t = PageText::from_verses(verses.iter().enumerate().map(|(i, s)| (i as u16 + 1, s.as_str())), true);
+        let st = style(40.0);
+        let (w, h) = (1600.0, 400.0);
+        let m = Counting { inner: MonoMeasurer, bytes: std::cell::Cell::new(0) };
+        let pages = paginate(&m, &t, &st, w, h);
+        let shaped = m.bytes.get();
+        assert!(pages.len() > 10, "{}", pages.len());
+        let joined: Vec<&str> = pages.iter().flat_map(|r| t.text[r.clone()].split_ascii_whitespace()).collect();
+        assert_eq!(joined, t.text.split_ascii_whitespace().collect::<Vec<_>>(), "every word exactly once, in order");
+        for (k, r) in pages.iter().enumerate() {
+            let p = t.slice(r.clone());
+            assert!(fits(&MonoMeasurer, &p.text, &p.marks, &st, w, h), "page {k} overflows");
+        }
+        assert!(shaped <= 8 * t.text.len(), "shaped {shaped} bytes to page {} bytes of text", t.text.len());
+    }
+
+    /// The fast wrap model is only a guess: a page it gets wrong must be caught and re-split,
+    /// never put on air overflowing. This measurer wraps earlier than its word widths suggest.
+    #[test]
+    fn pages_are_verified_against_the_real_measurer() {
+        struct Tight;
+        impl Measurer for Tight {
+            fn measure(&self, text: &str, marks: &[Range<usize>], style: &Resolved, max_width: f32) -> (f32, f32) {
+                // Lines hold 30 % less than the advertised width.
+                let wrap_at = if max_width > 1.0e6 { max_width } else { max_width * 0.7 };
+                MonoMeasurer.measure(text, marks, style, wrap_at)
+            }
+            fn lines(&self, text: &str, style: &Resolved, max_width: f32) -> usize {
+                MonoMeasurer.lines(text, style, max_width * 0.7)
+            }
+        }
+        let t = PageText::plain(ESTHER_8_9);
+        let st = style(40.0);
+        let (w, h) = (1600.0, 260.0);
+        let pages = paginate(&Tight, &t, &st, w, h);
+        assert!(pages.len() >= 2);
+        let joined: Vec<&str> = pages.iter().flat_map(|r| t.text[r.clone()].split_ascii_whitespace()).collect();
+        assert_eq!(joined, t.text.split_ascii_whitespace().collect::<Vec<_>>());
+        for (k, r) in pages.iter().enumerate() {
+            assert!(fits(&Tight, &t.text[r.clone()], &[], &st, w, h), "page {k} overflows: {}", &t.text[r.clone()]);
         }
     }
 

@@ -3,15 +3,18 @@
 //!
 //! Lock rules: the registry lock is held only to bump a generation and swap an entry; sink
 //! stop + join (and so `NDIlib_send_destroy`) and channel sends happen after it is released.
+//! Operations on one output run one at a time (OUT-63): each waits its turn at a per-output
+//! gate (a flag, not a lock held across the SDK calls), so the old sender is always destroyed
+//! before the next one with its name is created. Different outputs never wait for each other.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use rhema_core::{PresentRev, ProgramState};
 use rhema_ndi::{AlphaMode, FrameRate, LoadOptions, NdiRuntime};
 use rhema_program::{KeyedBlack, Theme};
@@ -162,6 +165,19 @@ type SinkParts = (Arc<dyn Sink>, Option<JoinHandle<()>>);
 /// A registry row copied out for status, so sinks are read after the lock is released.
 type StatusRow = (OutputId, OutputGen, bool, Option<Arc<dyn Sink>>);
 
+/// One caller's turn on an output; the next waiting caller is woken when it drops.
+struct Turn<'a> {
+    svc: &'a OutputService,
+    id: OutputId,
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.svc.busy.lock().remove(&self.id);
+        self.svc.busy_cv.notify_all();
+    }
+}
+
 /// Options for [`OutputService::start`].
 #[derive(Clone, Debug, Default)]
 pub struct ServiceOptions {
@@ -173,6 +189,9 @@ pub struct ServiceOptions {
 pub struct OutputService {
     tx: SyncSender<Cmd>,
     registry: Mutex<HashMap<OutputId, Entry>>,
+    /// Outputs with a configure/stop in flight, and the wake-up for callers waiting their turn.
+    busy: Mutex<HashSet<OutputId>>,
+    busy_cv: Condvar,
     next_gen: AtomicU64,
     next_trace: AtomicU64,
     compositor: Option<JoinHandle<()>>,
@@ -199,6 +218,8 @@ impl OutputService {
         Ok(OutputService {
             tx,
             registry: Mutex::new(HashMap::new()),
+            busy: Mutex::new(HashSet::new()),
+            busy_cv: Condvar::new(),
             next_gen: AtomicU64::new(1),
             next_trace: AtomicU64::new(1),
             compositor: Some(compositor),
@@ -265,12 +286,24 @@ impl OutputService {
             if name.trim().is_empty() {
                 return Err(OutputError::EmptyName);
             }
-            let taken = map.iter().any(|(oid, e)| *oid != id && e.sink.is_some() && e.cfg.ndi_name().is_some_and(|n| n.eq_ignore_ascii_case(name)));
+            // Every registered output counts, including one whose sender is still being
+            // created: the name is reserved from the moment its configure is accepted.
+            let taken = map.iter().any(|(oid, e)| *oid != id && e.cfg.ndi_name().is_some_and(|n| n.eq_ignore_ascii_case(name)));
             if taken {
                 return Err(OutputError::DuplicateName(name.into()));
             }
         }
         Ok(())
+    }
+
+    /// Wait until no other operation is in flight on `id`, then hold the turn until dropped.
+    fn turn(&self, id: OutputId) -> Turn<'_> {
+        let mut busy = self.busy.lock();
+        while busy.contains(&id) {
+            self.busy_cv.wait(&mut busy);
+        }
+        busy.insert(id);
+        Turn { svc: self, id }
     }
 
     fn ndi_runtime(&self) -> Result<&'static NdiRuntime, String> {
@@ -288,6 +321,7 @@ impl OutputService {
     /// stopped and joined — destroying its NDI sender — before the new one is created, so the
     /// NDI name is never auto-suffixed (OUT-35). Returns the new generation.
     pub fn configure(&self, id: OutputId, cfg: OutputConfig) -> Result<OutputGen, OutputError> {
+        let _turn = self.turn(id);
         let generation = OutputGen(self.next_gen.fetch_add(1, Relaxed));
         // 1. Under the lock: validate, bump generation, detach the old session.
         let (old_sink, old_join, current) = {
@@ -358,6 +392,7 @@ impl OutputService {
     /// Stop and remove an output. Joins its thread outside the registry lock. Returns the
     /// generation that stopped it.
     pub fn stop(&self, id: OutputId) -> Option<OutputGen> {
+        let _turn = self.turn(id);
         let generation = OutputGen(self.next_gen.fetch_add(1, Relaxed));
         let removed = {
             let mut map = self.registry.lock();
@@ -407,10 +442,15 @@ impl OutputService {
         out
     }
 
-    /// Whether any output is an audience (OUT-60): a live projector/monitor or an NDI sender
-    /// that is live. Unknown state does not count.
+    /// Whether any output is an audience (OUT-60): a live projector `Pixels` output or a paced
+    /// sender (NDI) that is live. Unknown state does not count, and neither does a `Tap`: taps
+    /// feed operator monitors, which nobody in the room or downstream sees.
     pub fn has_audience(&self) -> bool {
-        self.status().iter().any(|s| s.state == SinkState::Live)
+        let sinks: Vec<Arc<dyn Sink>> = {
+            let map = self.registry.lock();
+            map.values().filter(|e| !matches!(e.cfg.kind, OutputKind::Tap)).filter_map(|e| e.sink.clone()).collect()
+        };
+        sinks.iter().any(|s| s.state() == SinkState::Live)
     }
 
     /// The newest frame of a `Tap` output since the last call (Live monitor / tests).
@@ -438,8 +478,12 @@ impl OutputService {
         self.dropped.load(Relaxed)
     }
 
-    /// The last NDI runtime load error, if loading failed.
+    /// Why the NDI runtime could not be loaded, while it still is not. Once the runtime is
+    /// loaded (the operator installed NDI and retried) an earlier failure is no longer reported.
     pub fn ndi_error(&self) -> Option<&str> {
+        if rhema_ndi::loader::get().is_some() {
+            return None;
+        }
         self.ndi_error.get().map(String::as_str)
     }
 

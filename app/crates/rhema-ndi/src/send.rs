@@ -80,6 +80,28 @@ pub struct VideoFrame<'a> {
     pub metadata: Option<&'a std::ffi::CStr>,
 }
 
+impl VideoFrame<'_> {
+    /// The line stride the SDK will be given, after checking that the frame geometry is sane
+    /// and that `data` really holds `stride * height` bytes. The SDK reads exactly that much
+    /// from `data`, so this check is what makes [`Sender::send`] sound.
+    fn checked_stride(&self) -> Result<i32, NdiError> {
+        if self.width == 0 || self.height == 0 || self.width > 16384 || self.height > 16384 {
+            return Err(NdiError::BadGeometry { width: self.width, height: self.height });
+        }
+        let stride = if self.stride == 0 { self.width * 4 } else { self.stride };
+        // The SDK's stride is a C `int`: a larger value would wrap negative and make it read
+        // *backwards* from `data`, out of bounds.
+        let Ok(c_stride) = i32::try_from(stride) else {
+            return Err(NdiError::BadGeometry { width: self.width, height: self.height });
+        };
+        let need = stride as usize * self.height as usize;
+        if self.data.len() < need || stride < self.width * 4 {
+            return Err(NdiError::BufferTooSmall { have: self.data.len(), need });
+        }
+        Ok(c_stride)
+    }
+}
+
 /// An `NDIlib_send_instance_t`.
 pub struct Sender {
     rt: &'static NdiRuntime,
@@ -125,14 +147,7 @@ impl Sender {
 
     /// Send one frame synchronously; the buffer only needs to live for this call.
     pub fn send(&mut self, frame: &VideoFrame<'_>) -> Result<(), NdiError> {
-        if frame.width == 0 || frame.height == 0 || frame.width > 16384 || frame.height > 16384 {
-            return Err(NdiError::BadGeometry { width: frame.width, height: frame.height });
-        }
-        let stride = if frame.stride == 0 { frame.width * 4 } else { frame.stride };
-        let need = stride as usize * frame.height as usize;
-        if frame.data.len() < need || stride < frame.width * 4 {
-            return Err(NdiError::BufferTooSmall { have: frame.data.len(), need });
-        }
+        let stride = frame.checked_stride()?;
         let (n, d) = frame.rate.ratio();
         let vf = ffi::VideoFrameV2 {
             xres: frame.width as i32,
@@ -145,7 +160,7 @@ impl Sender {
             timecode: ffi::TIMECODE_SYNTHESIZE,
             // The SDK takes `uint8_t*` but does not write through it for sends.
             p_data: frame.data.as_ptr().cast_mut(),
-            line_stride_in_bytes: stride as i32,
+            line_stride_in_bytes: stride,
             p_metadata: frame.metadata.map_or(std::ptr::null(), |m| m.as_ptr()),
             timestamp: 0,
         };
@@ -192,5 +207,34 @@ mod tests {
         assert_eq!(FrameRate::Fps60.period_ns(), 16_666_667);
         assert_eq!(FrameRate::Fps25.period_ns(), 40_000_000);
         assert_eq!(FrameRate::from_fps(29), None);
+    }
+
+    fn frame(width: u32, height: u32, stride: u32, data: &[u8]) -> VideoFrame<'_> {
+        VideoFrame { width, height, format: PixelFormat::Rgba, rate: FrameRate::Fps30, data, stride, metadata: None }
+    }
+
+    #[test]
+    fn frames_are_checked_before_the_sdk_sees_them() {
+        let px = [0u8; 16];
+        assert_eq!(frame(2, 2, 0, &px).checked_stride(), Ok(8));
+        assert_eq!(frame(1, 2, 8, &px).checked_stride(), Ok(8), "padded rows are fine");
+        assert!(matches!(frame(0, 0, 0, &px).checked_stride(), Err(NdiError::BadGeometry { .. })));
+        assert!(matches!(frame(0, 2, 0, &px).checked_stride(), Err(NdiError::BadGeometry { .. })));
+        assert!(matches!(frame(20000, 1, 0, &px).checked_stride(), Err(NdiError::BadGeometry { .. })));
+        assert!(matches!(frame(2, 3, 0, &px).checked_stride(), Err(NdiError::BufferTooSmall { have: 16, need: 24 })));
+        assert!(matches!(frame(2, 2, 4, &px).checked_stride(), Err(NdiError::BufferTooSmall { .. })), "stride below one row");
+        assert!(matches!(frame(2, 2, 0, &[]).checked_stride(), Err(NdiError::BufferTooSmall { .. })));
+    }
+
+    /// A stride above `i32::MAX` used to be cast to a negative C `int`, which makes the SDK
+    /// walk backwards out of the buffer. The buffer must really be that big for the old length
+    /// check to pass, so this uses a lazily-zeroed 2 GiB allocation that is never touched.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn a_stride_that_overflows_a_c_int_is_refused() {
+        let stride = i32::MAX as u32 + 1;
+        let big = vec![0u8; stride as usize];
+        let f = frame(1, 1, stride, &big);
+        assert!(matches!(f.checked_stride(), Err(NdiError::BadGeometry { .. })), "got {:?}", f.checked_stride());
     }
 }
