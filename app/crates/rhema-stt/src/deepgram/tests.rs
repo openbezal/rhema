@@ -765,3 +765,72 @@ async fn dropping_the_handle_cancels_the_run() {
     settle().await;
     assert_eq!(texts(&server.sent()), vec![r#"{"type":"CloseStream"}"#]);
 }
+
+/// A silently dead path (no EOF) is detected: audio sent, nothing back for 10 s → reconnect.
+#[tokio::test(start_paused = true)]
+async fn silent_dead_socket_is_treated_as_a_drop() {
+    let h = harness(vec![accept(), accept()]);
+    let (handle, _server) = h.live().await;
+    h.events();
+    let t = Instant::now();
+    for _ in 0..120 {
+        h.frames(5).await;
+        sleep(Duration::from_millis(100)).await;
+        if h.connects() == 2 {
+            break;
+        }
+    }
+    assert_eq!(h.connects(), 2, "reconnected");
+    let e = t.elapsed();
+    assert!(
+        e >= Duration::from_secs(10) && e < Duration::from_secs(11),
+        "{e:?}"
+    );
+    assert!(h.statuses().contains(&SttStatus::Reconnecting {
+        attempt: 1,
+        next_in_ms: 0
+    }));
+    handle.stop().await;
+}
+
+/// Replay audio survives a socket that fails while the replay is being sent.
+#[tokio::test(start_paused = true)]
+async fn replay_survives_a_socket_failing_mid_replay() {
+    let h = harness(vec![
+        accept(),
+        Script::Fail(SttFailure::Network("down".into())),
+        accept(),
+        accept(),
+    ]);
+    let (handle, server) = h.live().await;
+    h.frames(50).await;
+    server.say(&results(0.0, 0.6, "in the beginning", true));
+    settle().await;
+    server.close(1006, "");
+    settle().await;
+    h.frames(25).await; // held while waiting for attempt 2
+    let server2 = h.server().await;
+    drop(server2); // every send on socket 2 fails
+    let server3 = h.server().await;
+    settle().await;
+    assert_eq!(
+        audio_bytes(&server3.sent()),
+        vec![3_200; 9],
+        "the full 600..1500 ms replay"
+    );
+    handle.stop().await;
+}
+
+/// Dropping the `start` future before confirmation cancels the run (STT-44).
+#[tokio::test(start_paused = true)]
+async fn dropping_start_cancels_the_run() {
+    let h = harness(vec![accept(), accept()]);
+    let start = h.spawn_start(RunToken::new(RunId(1)));
+    let server = h.server().await;
+    start.abort();
+    let _ = start.await;
+    settle().await;
+    assert_eq!(texts(&server.sent()), vec![r#"{"type":"CloseStream"}"#]);
+    sleep(Duration::from_secs(30)).await;
+    assert_eq!(h.connects(), 1);
+}

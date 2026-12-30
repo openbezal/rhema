@@ -117,6 +117,16 @@ impl Timeline {
         self.last_final_end_ms = self.last_final_end_ms.max(end_ms);
     }
 
+    /// Puts frames that were taken for replay but never sent back in front of the held audio.
+    pub fn requeue(&mut self, frames: &[(u64, Frame)]) {
+        for item in frames.iter().rev() {
+            self.pending.push_front(*item);
+        }
+        while self.pending.len() > self.replay_frames {
+            self.pending.pop_front();
+        }
+    }
+
     /// Frames currently held for replay.
     pub fn held(&self) -> usize {
         self.pending.len()

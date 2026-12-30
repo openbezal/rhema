@@ -46,6 +46,11 @@ pub struct DeepgramTimings {
     pub join: Duration,
     /// Replay buffer length (STT-29).
     pub replay: Duration,
+    /// Audio sent but no server message for this long: the socket is dead (no EOF on a
+    /// silently dropped path), so treat it as a drop.
+    pub response_timeout: Duration,
+    /// A single send blocked this long (kernel buffer full on a dead path) is a drop.
+    pub send_timeout: Duration,
 }
 
 impl Default for DeepgramTimings {
@@ -59,6 +64,8 @@ impl Default for DeepgramTimings {
             drain: Duration::from_secs(2),
             join: Duration::from_secs(3),
             replay: Duration::from_secs(10),
+            response_timeout: Duration::from_secs(10),
+            send_timeout: Duration::from_secs(5),
         }
     }
 }
@@ -224,11 +231,12 @@ impl DeepgramProvider {
             malformed: 0,
         };
         let join = tokio::spawn(run.run(conn));
+        // Built before awaiting, so dropping this future cancels the run (STT-44).
+        let handle = RunHandle::new(token, join, self.timings.join, "deepgram");
         let confirmed = tokio::select! {
             r = confirm_rx => r,
             _ = sleep(self.timings.start_confirm) => Ok(Ok(())),
         };
-        let handle = RunHandle::new(token, join, self.timings.join, "deepgram");
         match confirmed {
             Ok(Ok(())) => Ok(handle),
             Ok(Err(f)) => {
@@ -279,6 +287,22 @@ enum SessionEnd {
     Dropped { reason: String, stable: bool },
     /// Do not retry.
     Fatal(SttFailure),
+}
+
+/// A send that did not go through.
+enum SendEnd {
+    /// Stop was requested while sending; the socket is not drained.
+    Stopped,
+    Failed(String),
+}
+
+impl SendEnd {
+    fn into_session_end(self, run: &Run, got_results: bool, opened: Instant) -> SessionEnd {
+        match self {
+            Self::Stopped => SessionEnd::Stopped,
+            Self::Failed(reason) => run.dropped(reason, got_results, opened),
+        }
+    }
 }
 
 /// Groups 20 ms frames into 100 ms linear16 chunks.
@@ -384,25 +408,41 @@ impl Run {
         let mut got_results = false;
         let mut chunk = Chunker::default();
         let mut last_audio = Instant::now();
+        // First audio sent since the last server message (liveness check).
+        let mut unanswered_since: Option<Instant> = None;
 
-        for (ms, frame) in self.timeline.connected(first_socket) {
-            if let Some(bytes) = chunk.push(&frame)
-                && let Err(e) = socket.send(Outgoing::Audio(bytes)).await
-            {
-                return self.dropped(format!("send failed: {e}"), false, opened);
-            }
+        let replay = self.timeline.connected(first_socket);
+        for (i, (ms, frame)) in replay.iter().copied().enumerate() {
+            // Recorded before sending: on failure, `disconnected()` puts sent-but-unconfirmed
+            // frames back, and the rest are requeued, so no replay audio is lost.
             self.timeline.sent(ms, frame);
+            if let Some(bytes) = chunk.push(&frame) {
+                match self.send(&mut *socket, Outgoing::Audio(bytes)).await {
+                    Ok(()) => {
+                        unanswered_since.get_or_insert_with(Instant::now);
+                    }
+                    Err(end) => {
+                        self.timeline.requeue(&replay[i + 1..]);
+                        return end.into_session_end(self, false, opened);
+                    }
+                }
+            }
         }
 
         loop {
             let keepalive_at = last_audio + self.timings.keepalive_after;
+            let dead_at = unanswered_since.map(|t| t + self.timings.response_timeout);
             tokio::select! {
                 biased;
                 _ = self.token.cancelled() => {
                     self.drain(&mut *socket, &mut chunk).await;
                     return SessionEnd::Stopped;
                 }
-                msg = socket.recv() => match msg {
+                msg = socket.recv() => {
+                if matches!(msg, Some(Ok(_))) {
+                    unanswered_since = None;
+                }
+                match msg {
                     None => return self.dropped("connection closed (EOF)".into(), got_results, opened),
                     Some(Err(e)) => return self.dropped(format!("socket error: {e}"), got_results, opened),
                     Some(Ok(Incoming::Closed { code, reason })) => {
@@ -425,16 +465,18 @@ impl Run {
                             }
                         }
                     }
+                }
                 },
                 frame = self.audio.recv_async(), if self.audio_open => match frame {
                     Ok(frame) => {
                         let ms = self.timeline.stamp();
                         self.timeline.sent(ms, frame);
                         if let Some(bytes) = chunk.push(&frame) {
-                            if let Err(e) = socket.send(Outgoing::Audio(bytes)).await {
-                                return self.dropped(format!("send failed: {e}"), got_results, opened);
+                            if let Err(end) = self.send(&mut *socket, Outgoing::Audio(bytes)).await {
+                                return end.into_session_end(self, got_results, opened);
                             }
                             last_audio = Instant::now();
+                            unanswered_since.get_or_insert(last_audio);
                             tracing::debug!(target: "lat", "[LAT] audio_chunk_sent run={} at={}", self.token.run.0, epoch_ms());
                         }
                     }
@@ -443,14 +485,31 @@ impl Run {
                         self.audio_open = false;
                     }
                 },
+                _ = sleep_until(dead_at.unwrap_or(keepalive_at)), if dead_at.is_some() => {
+                    let secs = self.timings.response_timeout.as_secs();
+                    return self.dropped(format!("no response from Deepgram for {secs} s"), got_results, opened);
+                }
                 _ = sleep_until(keepalive_at) => {
-                    if let Err(e) = socket.send(Outgoing::Text(KEEPALIVE.into())).await {
-                        return self.dropped(format!("keepalive failed: {e}"), got_results, opened);
+                    if let Err(end) = self.send(&mut *socket, Outgoing::Text(KEEPALIVE.into())).await {
+                        return end.into_session_end(self, got_results, opened);
                     }
                     last_audio = Instant::now();
                     tracing::debug!(target: "stt", "keepalive sent");
                 }
             }
+        }
+    }
+
+    /// Sends with a timeout, racing stop; a wedged socket never blocks the run.
+    async fn send(&self, socket: &mut dyn Socket, msg: Outgoing) -> Result<(), SendEnd> {
+        tokio::select! {
+            biased;
+            _ = self.token.cancelled() => Err(SendEnd::Stopped),
+            r = timeout(self.timings.send_timeout, socket.send(msg)) => match r {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(e)) => Err(SendEnd::Failed(format!("send failed: {e}"))),
+                Err(_) => Err(SendEnd::Failed(format!("send blocked for {:?}", self.timings.send_timeout))),
+            },
         }
     }
 
@@ -463,10 +522,11 @@ impl Run {
 
     /// STT-43: flush, CloseStream, admit trailing finals for up to `drain`, close.
     async fn drain(&mut self, socket: &mut dyn Socket, chunk: &mut Chunker) {
+        let limit = self.timings.send_timeout.min(self.timings.drain);
         if let Some(bytes) = chunk.flush() {
-            let _ = socket.send(Outgoing::Audio(bytes)).await;
+            let _ = timeout(limit, socket.send(Outgoing::Audio(bytes))).await;
         }
-        let _ = socket.send(Outgoing::Text(CLOSE_STREAM.into())).await;
+        let _ = timeout(limit, socket.send(Outgoing::Text(CLOSE_STREAM.into()))).await;
         let deadline = Instant::now() + self.timings.drain;
         loop {
             tokio::select! {
