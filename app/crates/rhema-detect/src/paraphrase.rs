@@ -5,8 +5,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use rhema_core::{PassageRef, TranslationCode, VerseLookup};
+use rhema_core::{PassageRef, SessionRev, TranslationCode, VerseLookup};
 
+use crate::detector::RunId;
 use crate::text;
 
 /// RRF constant (§3).
@@ -311,6 +312,10 @@ pub struct ParaphraseCard {
 /// A paraphrase search request produced by the actor for its search worker.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParaphraseJob {
+    /// The revision the job was made under (DET-02): the search worker tags its cards with these
+    /// so a result that lands after New session or a transcription restart is dropped.
+    pub session: SessionRev,
+    pub run: RunId,
     pub utterance: u64,
     pub text: String,
     pub primary: TranslationCode,

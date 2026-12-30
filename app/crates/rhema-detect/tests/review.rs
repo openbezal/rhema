@@ -104,3 +104,19 @@ fn spoken_one_oh_five_without_hyphens_is_105() {
         vec!["PSA 119:105"]
     );
 }
+
+#[test]
+fn paraphrase_jobs_carry_the_revision_they_were_made_under() {
+    use rhema_detect::{Input, Transcript};
+    let mut s = Session::kjv();
+    let out = s.detector.handle(Input::Transcript(Transcript {
+        session: SessionRev(4),
+        run: RunId(9),
+        utterance: 1,
+        seq: 0,
+        text: "the Lord is my shepherd".into(),
+        is_final: true,
+    }));
+    let job = out.paraphrase.expect("a paraphrase job");
+    assert_eq!((job.session, job.run), (SessionRev(4), RunId(9)));
+}
