@@ -321,7 +321,7 @@ fn desk_columns(s: &AppState, w: f32, hgt: f32) -> El {
         .child(
             column(c2)
                 .child(detections::direct(s))
-                .child(detections::paraphrases(s, c2, body_h)),
+                .child(detections::paraphrases(s, c2)),
         )
         .child(column(c3).child(bible::panel(s, c3)))
         .child(

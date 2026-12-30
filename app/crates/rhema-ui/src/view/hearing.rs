@@ -68,7 +68,7 @@ pub fn transcript(s: &AppState, col_h: f32) -> El {
 
     zone("transcript")
         .flex_basis(0.0)
-        .grow(0.48)
+        .grow(1.0)
         .min_h(180.0_f32.min(col_h * 0.3))
         .child(header)
         .child(body)
@@ -301,7 +301,7 @@ pub fn queue(s: &AppState, col_h: f32) -> El {
     };
     zone("queue")
         .flex_basis(0.0)
-        .grow(0.52)
+        .grow(1.0)
         .min_h((col_h * 0.2).min(160.0))
         .child(header)
         .child(body)

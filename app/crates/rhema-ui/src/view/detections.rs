@@ -37,7 +37,7 @@ pub fn direct(s: &AppState) -> El {
         .child(items(s, CardKind::Direct, &empty))
 }
 
-pub fn paraphrases(s: &AppState, width: f32, col_h: f32) -> El {
+pub fn paraphrases(s: &AppState, width: f32) -> El {
     let list = &s.core.feeds.paraphrases;
     let waiting = s.core.feeds.pending_count();
     // Beside the pill a narrow column has no room for the list count, then for the full label.
@@ -66,7 +66,8 @@ pub fn paraphrases(s: &AppState, width: f32, col_h: f32) -> El {
     }
     let empty = "When the preacher quotes or paraphrases scripture without saying the reference, likely verses show up here.";
     zone("paraphrases")
-        .h(((col_h - sp::S2) * 0.44).floor())
+        .grow(1.0)
+        .flex_basis(0.0)
         .child(header)
         .child(items(s, CardKind::Paraphrase, empty))
         .on_hover_change(|s: &mut AppState, on: bool, _: &mut Tx| {
@@ -105,25 +106,24 @@ fn items(s: &AppState, section: CardKind, empty: &str) -> El {
         .pb(sp::S2)
         .scroll(ScrollSpec::default())
         .scroll_anchor()
-        .children(
-            list.iter()
-                .enumerate()
-                .map(|(i, d)| item(s, section, d, i == 0)),
-        );
+        .children(list.iter().map(|d| item(s, section, d)));
     if section == CardKind::Paraphrase {
         // Scrolling by hand also holds the list, wherever the pointer is.
-        scroller = scroller.on_scroll_offset_state(|s: &mut AppState, at: ScrollPos, tx: &mut Tx| {
-            if matches!(at.source, ScrollSource::Direct | ScrollSource::Momentum) {
-                freeze::note(s, |_| {});
-            } else {
-                tx.live_only();
-            }
-        });
+        scroller =
+            scroller.on_scroll_offset_state(|s: &mut AppState, at: ScrollPos, tx: &mut Tx| {
+                if matches!(at.source, ScrollSource::Direct | ScrollSource::Momentum) {
+                    freeze::note(s, |_| {});
+                } else {
+                    tx.live_only();
+                }
+            });
     }
     scroller
 }
 
-fn item(s: &AppState, section: CardKind, d: &Card, newest: bool) -> El {
+/// Every card looks and works the same, whatever its place in the list (UI-49). Only state adds a
+/// tint: on air, or staged in Preview, as in the Queue.
+fn item(s: &AppState, section: CardKind, d: &Card) -> El {
     let t = &*NAVE;
     let p = d.passage;
     let id = d.id;
@@ -155,52 +155,14 @@ fn item(s: &AppState, section: CardKind, d: &Card, newest: bool) -> El {
         CardKind::Paraphrase => ("paraphrase", QueueOrigin::Paraphrase),
     };
 
-    let actions = || {
-        row()
-            .gap(6.0)
-            .child(
-                button(
-                    Some("Present"),
-                    Some(&icons::PLAY),
-                    Variant::Primary,
-                    Size::Small,
-                )
-                .key(format!("{prefix}-{id}-present"))
-                .help("Show on screen")
-                .on_press(move |s: &mut AppState| present(s, p)),
-            )
-            .child(
-                button(
-                    Some("Queue"),
-                    Some(&icons::PLUS),
-                    Variant::Neutral,
-                    Size::Small,
-                )
-                .key(format!("{prefix}-{id}-queue"))
-                .help("Add to the Queue")
-                .on_press(move |s: &mut AppState| queue_passage(s, p, origin)),
-            )
-    };
-    // Older items: compact icon actions over the time, so nothing moves (UI-49, DS-15).
-    let hover_actions = || {
-        row()
-            .gap(2.0)
-            .mr(-4.0)
-            .child(
-                button(None, Some(&icons::PLAY), Variant::Quiet, Size::Small)
-                    .key(format!("{prefix}-{id}-present"))
-                    .label("Show on screen")
-                    .help("Show on screen")
-                    .on_press(move |s: &mut AppState| present(s, p)),
-            )
-            .child(
-                button(None, Some(&icons::PLUS), Variant::Quiet, Size::Small)
-                    .key(format!("{prefix}-{id}-queue"))
-                    .label("Add to the Queue")
-                    .help("Add to the Queue")
-                    .on_press(move |s: &mut AppState| queue_passage(s, p, origin)),
-            )
-            .child(
+    let hovered = s.ui.hovered.as_deref() == Some(&format!("{prefix}-{id}"));
+    // Dismiss takes the time's place on hover, so nothing moves (DS-15).
+    let mut status = row()
+        .items_center()
+        .child(when.opacity(if hovered { 0.0 } else { 1.0 }));
+    if hovered {
+        status = status.child(
+            row().absolute(0.0, -5.0).w_full().justify_end().child(
                 button(None, Some(&icons::X), Variant::Quiet, Size::Small)
                     .key(format!("{prefix}-{id}-dismiss"))
                     .label("Dismiss")
@@ -208,11 +170,28 @@ fn item(s: &AppState, section: CardKind, d: &Card, newest: bool) -> El {
                     .on_press(move |s: &mut AppState| {
                         dispatch(s, Action::DetectionsDismiss(id), OperatorVia::Ui);
                     }),
-            )
-    };
-
-    let hovered = s.ui.hovered.as_deref() == Some(&format!("{prefix}-{id}"));
-    let mut head = row()
+            ),
+        );
+    }
+    let actions = row()
+        .gap(2.0)
+        .mr(-4.0)
+        .my(-5.0)
+        .child(
+            button(None, Some(&icons::PLAY), Variant::Quiet, Size::Small)
+                .key(format!("{prefix}-{id}-present"))
+                .label("Show on screen")
+                .help("Show on screen")
+                .on_press(move |s: &mut AppState| present(s, p)),
+        )
+        .child(
+            button(None, Some(&icons::PLUS), Variant::Quiet, Size::Small)
+                .key(format!("{prefix}-{id}-queue"))
+                .label("Add to the Queue")
+                .help("Add to the Queue")
+                .on_press(move |s: &mut AppState| queue_passage(s, p, origin)),
+        );
+    let head = row()
         .items_center()
         .gap(7.0)
         .child(text(pct).font(ty::CONFIDENCE).color(pct_c))
@@ -223,17 +202,8 @@ fn item(s: &AppState, section: CardKind, d: &Card, newest: bool) -> El {
                 .truncate(),
         )
         .child(grow())
-        .child(when.opacity(if hovered && !newest { 0.0 } else { 1.0 }));
-    // Older items reveal their actions over the time on hover, so nothing moves (DS-15).
-    if hovered && !newest {
-        head = head.child(
-            row()
-                .absolute(0.0, -5.0)
-                .w_full()
-                .justify_end()
-                .child(hover_actions()),
-        );
-    }
+        .child(status)
+        .child(actions);
     let mut c = col()
         .key(format!("{prefix}-{id}"))
         .role("listitem")
@@ -259,12 +229,9 @@ fn item(s: &AppState, section: CardKind, d: &Card, newest: bool) -> El {
                 .truncate(),
         );
     }
-    if newest {
-        c = c.child(actions().mt(6.0));
-    }
     c = if on_air {
         c.fill(t.live_tint)
-    } else if newest {
+    } else if s.core.preview.is_some_and(|v| v.same_as(&p)) {
         c.fill(t.sel)
     } else {
         c.hover_fill(t.zone2)
