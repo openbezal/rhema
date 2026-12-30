@@ -7,25 +7,12 @@
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
-/// The fixed transcript-search stop-word list (06-data §4.5). It deliberately keeps negations,
-/// quantifiers, question words, modals and scripture adverbs (DATA-23).
-pub const STOP_WORDS: &[&str] = &[
-    "a", "an", "the", "and", "or", "but", "in", "on", "at", "to", "for", "of", "with", "by", "from",
-    "is", "it", "be", "are", "was", "were", "been", "has", "have", "had", "do", "does", "did", "that",
-    "this", "these", "those", "he", "she", "we", "they", "you", "i", "me", "him", "her", "us", "them",
-    "my", "his", "its", "our", "your", "their", "so", "if", "as", "am", "about", "into", "than",
-    "just", "also", "very", "like", "even",
-];
+pub use rhema_core::stopwords::{STOP_WORDS, is_stop_word};
 
 /// Maximum tokens in the transcript AND tier (DATA-21).
 pub const AND_MAX_TOKENS: usize = 12;
 /// Maximum tokens in the transcript OR tier (DATA-21).
 pub const OR_MAX_TOKENS: usize = 10;
-
-pub fn is_stop_word(word: &str) -> bool {
-    let lower = word.to_lowercase();
-    STOP_WORDS.contains(&lower.as_str())
-}
 
 /// One FTS5 string literal: `"tok"` with `"` doubled.
 pub fn quote(token: &str) -> String {

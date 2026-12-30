@@ -7,7 +7,7 @@ use rhema_core::{PassageRef, TranslationCode, VerseRef};
 use rusqlite::types::Value;
 use serde::{Deserialize, Serialize};
 
-use crate::query::{transcript_queries, typed_match};
+use crate::query::{quote, transcript_queries, typed_match};
 use crate::{BibleDb, BibleError};
 
 /// What a result's `score` means (DATA-25). An FTS rank is a raw bm25 value (lower is better,
@@ -92,6 +92,28 @@ impl BibleDb {
             }
         }
         Ok(out)
+    }
+
+    /// One transcript-search tier over words the caller already chose (detection builds its own
+    /// queries, DET-61). Every word is quoted. Unique per canonical verse, best first.
+    pub fn search_terms(
+        &self,
+        tier: Tier,
+        terms: &[String],
+        translations: &[TranslationCode],
+        limit: usize,
+    ) -> Result<Vec<SearchHit>, BibleError> {
+        let terms: Vec<&String> = terms.iter().filter(|t| t.chars().any(char::is_alphanumeric)).collect();
+        if terms.is_empty() || translations.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let quoted = |sep: &str| terms.iter().map(|t| quote(t)).collect::<Vec<_>>().join(sep);
+        let expr = match tier {
+            Tier::Phrase => quote(&terms.iter().map(|t| t.as_str()).collect::<Vec<_>>().join(" ")),
+            Tier::Any => quoted(" OR "),
+            Tier::All | Tier::Typed => quoted(" "),
+        };
+        self.fts(&expr, translations, limit, tier)
     }
 
     /// One FTS query: `limit × fanout` rows in a materialised CTE, then one row per canonical
