@@ -164,6 +164,8 @@ pub struct Core {
     pub run: Option<RunId>,
     /// Listening was asked for (desired state; `run` is the observed one).
     pub listening: bool,
+    /// Listening was asked for again while the previous run is still finishing.
+    restart: bool,
     pub listen_blocked: Option<String>,
     pub reading: bool,
     /// Time of the last `apply_at`.
@@ -204,6 +206,7 @@ impl Core {
             detect_threshold: DEFAULT_THRESHOLD,
             run: None,
             listening: false,
+            restart: false,
             listen_blocked: None,
             reading: false,
             now: Millis(0),
@@ -248,7 +251,8 @@ impl Core {
                 action: Action::DetectionsClear(_)
                     | Action::DetectionsUndoClear(_)
                     | Action::DetectionsDismiss(_)
-                    | Action::SuggestionsApply,
+                    | Action::SuggestionsApply
+                    | Action::DirectApply,
                 source: Source::Operator(_),
             }
         );
@@ -317,11 +321,21 @@ impl Core {
             Input::RunEnded(run) => {
                 if self.run == Some(run) {
                     self.run = None;
-                    self.listening = false;
+                    // Stop, then Start before the old run finished: the new start still stands.
+                    self.listening = self.listening && self.restart;
+                    self.restart = false;
                     self.feeds.transcript.partial = None;
                     Outcome::Applied
                 } else {
                     Outcome::NoOp("stale run")
+                }
+            }
+            Input::StartFailed => {
+                if self.run.is_some() || !self.listening {
+                    Outcome::NoOp("nothing was starting")
+                } else {
+                    self.listening = false;
+                    Outcome::Applied
                 }
             }
             Input::ListenBlocked(b) => {

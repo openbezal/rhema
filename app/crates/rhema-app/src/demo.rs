@@ -115,7 +115,7 @@ pub fn seed(s: &mut AppState) {
     s.ui.clock_offset = DEMO_CLOCK;
     s.listening.latency_ms = Some(180);
     s.listening.bar = Bar::Listening { since: Millis(0) };
-    s.listening.level = [0.35, 0.65, 0.95, 0.55, 0.0, 0.0];
+    s.listening.meter.set(0.62);
     // The longest retention Settings allows, so the older demo paraphrases are still listed.
     s.core.feeds.limits.retain_ms = 300_000;
 

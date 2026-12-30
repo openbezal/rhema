@@ -209,12 +209,26 @@ impl Core {
                 }
                 Outcome::Applied
             }
+            DirectApply => {
+                if self.feeds.apply_direct() { Outcome::Applied } else { Outcome::NoOp("no updates") }
+            }
+            DirectFreeze(v) => {
+                if self.feeds.direct_frozen == v {
+                    return Outcome::NoOp("already set");
+                }
+                self.feeds.direct_frozen = v;
+                if !v {
+                    self.feeds.apply_direct();
+                }
+                Outcome::Applied
+            }
             ListenToggle => {
                 if !self.listening
                     && let Some(why) = &self.listen_blocked {
                         return Outcome::Rejected(why.clone());
                     }
                 self.listening = !self.listening;
+                self.restart = self.listening && self.run.is_some();
                 self.effects.push(Effect::Listen(self.listening));
                 Outcome::Applied
             }

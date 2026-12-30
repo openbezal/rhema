@@ -315,12 +315,12 @@ fn desk_columns(s: &AppState, w: f32, hgt: f32) -> El {
         .min_h(0.0)
         .child(
             column(c1)
-                .child(hearing::transcript(s, body_h))
+                .child(hearing::transcript(s, c1, body_h))
                 .child(hearing::queue(s, body_h)),
         )
         .child(
             column(c2)
-                .child(detections::direct(s))
+                .child(detections::direct(s, c2))
                 .child(detections::paraphrases(s, c2, body_h)),
         )
         .child(column(c3).child(bible::panel(s, c3)))

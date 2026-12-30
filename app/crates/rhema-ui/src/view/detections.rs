@@ -8,10 +8,31 @@ use crate::listening::{Bar, ago};
 use crate::theme::{NAVE, r, sp, ty};
 use crate::{AppState, clear_section, dispatch, freeze, icons, pick, present, queue_passage};
 
-pub fn direct(s: &AppState) -> El {
+/// The button that brings a held list up to date (UI-55, UI-61).
+fn apply_button(key: &'static str, waiting: usize, short: bool, action: Action) -> El {
+    let full = format!("Apply updates ({waiting})");
+    let short = short.then(|| format!("Apply ({waiting})"));
+    button(Some(short.as_ref().unwrap_or(&full)), None, Variant::Neutral, Size::Small)
+        .key(key)
+        .label(full)
+        .help("The list holds still while you use it. Show the new verses now.")
+        .on_press(move |s: &mut AppState| {
+            dispatch(s, action.clone(), OperatorVia::Ui);
+        })
+}
+
+pub fn direct(s: &AppState, width: f32) -> El {
     let list = &s.core.feeds.direct;
     let auto = s.core.auto;
-    let mut header = zone_header("Direct references", Some(list.len()))
+    let waiting = s.core.feeds.direct_pending_count();
+    // The update button takes room from the title, never from Auto or Clear: those stay put.
+    let title = if waiting > 0 && width < 400.0 { "Direct" } else { "Direct references" };
+    let count = (width >= 400.0 || (waiting == 0 && width >= 300.0)).then_some(list.len());
+    let mut header = zone_header(title, count);
+    if waiting > 0 {
+        header = header.child(apply_button("direct-apply", waiting, width < 440.0, Action::DirectApply));
+    }
+    header = header
         .child(grow())
         .child(
             switch("auto", "Auto", auto)
@@ -35,6 +56,7 @@ pub fn direct(s: &AppState) -> El {
         .flex_basis(0.0)
         .child(header)
         .child(items(s, CardKind::Direct, &empty))
+        .holds(CardKind::Direct)
 }
 
 pub fn paraphrases(s: &AppState, width: f32, col_h: f32) -> El {
@@ -44,22 +66,7 @@ pub fn paraphrases(s: &AppState, width: f32, col_h: f32) -> El {
     let count = (waiting == 0 || width >= 340.0).then_some(list.len());
     let mut header = zone_header("Paraphrases", count).child(grow());
     if waiting > 0 {
-        let full = format!("Apply updates ({waiting})");
-        let short = format!("Apply ({waiting})");
-        header = header.child(
-            button(
-                Some(if width >= 300.0 { &full } else { &short }),
-                None,
-                Variant::Neutral,
-                Size::Small,
-            )
-            .key("paraphrase-apply")
-            .label(full)
-            .help("The list holds still while you use it. Show the new verses now.")
-            .on_press(|s: &mut AppState| {
-                dispatch(s, Action::SuggestionsApply, OperatorVia::Ui);
-            }),
-        );
+        header = header.child(apply_button("paraphrase-apply", waiting, width < 300.0, Action::SuggestionsApply));
     }
     if !list.is_empty() {
         header = header.child(clear_button("paraphrase-clear", CardKind::Paraphrase));
@@ -69,12 +76,23 @@ pub fn paraphrases(s: &AppState, width: f32, col_h: f32) -> El {
         .h(((col_h - sp::S2) * 0.44).floor())
         .child(header)
         .child(items(s, CardKind::Paraphrase, empty))
-        .on_hover_change(|s: &mut AppState, on: bool, _: &mut Tx| {
-            freeze::note(s, |a| a.pointer = on)
+        .holds(CardKind::Paraphrase)
+}
+
+/// Using the section holds its list still (UI-55, UI-60).
+trait Holds {
+    fn holds(self, section: CardKind) -> El;
+}
+
+impl Holds for El {
+    fn holds(self, section: CardKind) -> El {
+        self.on_hover_change(move |s: &mut AppState, on: bool, _: &mut Tx| {
+            freeze::note(s, section, |a| a.pointer = on)
         })
-        .on_focus_within_change(|s: &mut AppState, on: bool, _: &mut Tx| {
-            freeze::note(s, |a| a.focus = on)
+        .on_focus_within_change(move |s: &mut AppState, on: bool, _: &mut Tx| {
+            freeze::note(s, section, |a| a.focus = on)
         })
+    }
 }
 
 fn clear_button(key: &'static str, section: CardKind) -> El {
@@ -97,7 +115,7 @@ fn items(s: &AppState, section: CardKind, empty: &str) -> El {
     } else {
         "paraphrase-list"
     };
-    let mut scroller = col()
+    col()
         .key(key)
         .grow(1.0)
         .min_h(0.0)
@@ -109,18 +127,15 @@ fn items(s: &AppState, section: CardKind, empty: &str) -> El {
             list.iter()
                 .enumerate()
                 .map(|(i, d)| item(s, section, d, i == 0)),
-        );
-    if section == CardKind::Paraphrase {
+        )
         // Scrolling by hand also holds the list, wherever the pointer is.
-        scroller = scroller.on_scroll_offset_state(|s: &mut AppState, at: ScrollPos, tx: &mut Tx| {
+        .on_scroll_offset_state(move |s: &mut AppState, at: ScrollPos, tx: &mut Tx| {
             if matches!(at.source, ScrollSource::Direct | ScrollSource::Momentum) {
-                freeze::note(s, |_| {});
+                freeze::note(s, section, |_| {});
             } else {
                 tx.live_only();
             }
-        });
-    }
-    scroller
+        })
 }
 
 fn item(s: &AppState, section: CardKind, d: &Card, newest: bool) -> El {
@@ -270,12 +285,8 @@ fn item(s: &AppState, section: CardKind, d: &Card, newest: bool) -> El {
         c.hover_fill(t.zone2)
     };
     let hover_key = format!("{prefix}-{id}");
-    if section == CardKind::Paraphrase {
-        c = c.on_pressing_change(|s: &mut AppState, on: bool, _: &mut Tx| {
-            freeze::note(s, |a| a.pressing = on)
-        });
-    }
-    c.on_press(move |s: &mut AppState| pick(s, p))
+    c.on_pressing_change(move |s: &mut AppState, on: bool, _: &mut Tx| freeze::note(s, section, |a| a.pressing = on))
+        .on_press(move |s: &mut AppState| pick(s, p))
         .on_double_press(move |s: &mut AppState| present(s, p))
         .on_hover_change(move |s: &mut AppState, on: bool, _: &mut Tx| {
             super::set_hover(s, &hover_key, on)

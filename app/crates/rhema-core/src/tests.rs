@@ -577,3 +577,108 @@ fn time_alone_expires_paraphrases() {
     c.apply_at(Input::Tick, Millis(60_000), &b);
     assert!(c.feeds.paraphrases.is_empty());
 }
+
+// ---- holding Direct references, and listening ----
+
+fn listed(c: &Core) -> Vec<Passage> { c.feeds.direct.iter().map(|d| d.passage).collect() }
+fn withdrawn(c: &mut Core, b: &Fake, p: Passage) -> Outcome { let s = c.session; c.apply(Input::DirectWithdrawn { passage: p, session: s }, b).0 }
+
+#[test]
+fn a_held_direct_list_does_not_change_until_it_is_released() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    direct(&mut c, &b, 0, j(3, 16));
+    direct(&mut c, &b, 1, j(4, 1));
+    act(&mut c, &b, Action::DirectFreeze(true));
+    let before = c.feeds.direct.clone();
+    direct(&mut c, &b, 10, j(21, 1));
+    direct(&mut c, &b, 11, j(3, 16));
+    direct(&mut c, &b, 12, j(21, 2));
+    assert_eq!(c.feeds.direct, before, "nothing added, moved or refreshed");
+    assert_eq!(c.feeds.direct_pending_count(), 2, "3:16 is already listed");
+    assert_eq!(act(&mut c, &b, Action::DirectApply).0, Outcome::Applied);
+    assert_eq!(listed(&c), [j(21, 2), j(3, 16), j(21, 1), j(4, 1)], "as if it had never been held");
+    assert_eq!(c.feeds.direct[1].id, before[1].id, "a repeat is still the same card");
+    assert_eq!(c.feeds.direct[0].first_at, Millis(12), "when it was heard, not when it was shown");
+    assert_eq!(act(&mut c, &b, Action::DirectApply).0, Outcome::NoOp("no updates"));
+    direct(&mut c, &b, 20, j(4, 2));
+    act(&mut c, &b, Action::DirectFreeze(false));
+    assert_eq!(listed(&c)[0], j(4, 2), "leaving applies the rest");
+}
+
+#[test]
+fn a_card_withdrawn_while_held_goes_when_released() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    direct(&mut c, &b, 0, j(3, 1));
+    direct(&mut c, &b, 1, j(4, 1));
+    act(&mut c, &b, Action::DirectFreeze(true));
+    withdrawn(&mut c, &b, j(4, 1));
+    assert_eq!(listed(&c), [j(4, 1), j(3, 1)], "still in place under the pointer");
+    direct(&mut c, &b, 2, j(21, 1));
+    withdrawn(&mut c, &b, j(21, 1));
+    assert_eq!(c.feeds.direct_pending_count(), 0);
+    act(&mut c, &b, Action::DirectFreeze(false));
+    assert_eq!(listed(&c), [j(3, 1)]);
+    // Withdrawn, then really cited: it stays.
+    act(&mut c, &b, Action::DirectFreeze(true));
+    withdrawn(&mut c, &b, j(3, 1));
+    direct(&mut c, &b, 3, j(3, 1));
+    act(&mut c, &b, Action::DirectFreeze(false));
+    assert_eq!(listed(&c), [j(3, 1)]);
+}
+
+#[test]
+fn auto_presents_while_the_direct_list_is_held() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    act(&mut c, &b, Action::AutoSet(true));
+    direct(&mut c, &b, 0, j(3, 1));
+    act(&mut c, &b, Action::DirectFreeze(true));
+    let (session, seen) = (c.session, c.seen());
+    direct(&mut c, &b, 1, j(3, 16));
+    c.apply(Input::Detected { passage: j(3, 16), kind: AutoKind::Detection, session, seen }, &b);
+    assert_eq!(c.live_passage(), Some(j(3, 16)));
+    assert_eq!(listed(&c), [j(3, 1)]);
+    // It was on screen, so its final cannot take it out of the list.
+    withdrawn(&mut c, &b, j(3, 16));
+    act(&mut c, &b, Action::DirectFreeze(false));
+    assert_eq!(listed(&c), [j(3, 16), j(3, 1)]);
+    assert!(c.feeds.direct[0].presented);
+}
+
+#[test]
+fn an_empty_list_is_never_held_and_clear_takes_what_was_waiting() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    act(&mut c, &b, Action::DirectFreeze(true));
+    act(&mut c, &b, Action::ParaphrasesFreeze(true));
+    direct(&mut c, &b, 0, j(3, 1));
+    paras(&mut c, &b, 0, &[j(4, 1)]);
+    assert_eq!((c.feeds.direct.len(), c.feeds.paraphrases.len()), (1, 1));
+    direct(&mut c, &b, 1, j(3, 2));
+    act(&mut c, &b, Action::DetectionsClear(Some(CardKind::Direct)));
+    assert_eq!((c.feeds.direct.len(), c.feeds.direct_pending_count()), (0, 0));
+    act(&mut c, &b, Action::DetectionsUndoClear(Some(CardKind::Direct)));
+    assert_eq!(listed(&c), [j(3, 2), j(3, 1)]);
+    // Dismissing a listed card also drops its waiting repeat.
+    direct(&mut c, &b, 2, j(3, 1));
+    let id = c.feeds.direct[1].id;
+    act(&mut c, &b, Action::DetectionsDismiss(id));
+    act(&mut c, &b, Action::DirectFreeze(false));
+    assert_eq!(listed(&c), [j(3, 2)]);
+}
+
+#[test]
+fn a_failed_start_and_a_quick_restart_leave_listening_right() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    act(&mut c, &b, Action::ListenToggle);
+    assert_eq!(c.apply(Input::StartFailed, &b).0, Outcome::Applied);
+    assert!(!c.listening);
+    act(&mut c, &b, Action::ListenToggle);
+    c.apply(Input::RunStarted(RunId(1)), &b);
+    act(&mut c, &b, Action::ListenToggle);
+    assert!(!c.listening && c.run.is_some(), "the last words are still coming in");
+    act(&mut c, &b, Action::ListenToggle);
+    c.apply(Input::RunEnded(RunId(1)), &b);
+    assert!(c.listening, "the old run ending does not cancel the new start");
+    c.apply(Input::RunStarted(RunId(2)), &b);
+    c.apply(Input::RunEnded(RunId(2)), &b);
+    assert!(!c.listening, "a run that ends by itself does");
+}

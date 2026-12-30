@@ -5,16 +5,19 @@ use rune::{El, InlineBox, ScrollSpec, Span, col, el, rich, row, text};
 
 use super::widgets::{Size, Variant, button, dot, grow, header_sub, zone, zone_header};
 use crate::keymap;
-use crate::listening::{Bar, Mark, ago, clock, since};
+use crate::listening::{Bar, METER_H, Mark, Mic, Note, ago, clock, since};
 use crate::theme::{NAVE, r, sp, ty};
 use crate::{AppState, dispatch, icons, pick, present, toggle_listening};
 
-pub fn transcript(s: &AppState, col_h: f32) -> El {
+/// Below this column width the listening bar and header leave out what can be spared.
+const NARROW: f32 = 300.0;
+
+pub fn transcript(s: &AppState, width: f32, col_h: f32) -> El {
     let t = &*NAVE;
     let f = &s.listening;
     let heard = &s.core.feeds.transcript;
     let sub = match f.latency_ms {
-        Some(ms) if f.bar.is_running() => format!("{} · {ms} ms", f.provider),
+        Some(ms) if f.bar.is_running() && width >= NARROW => format!("{} · {ms} ms", f.provider),
         _ => f.provider.clone(),
     };
     let header = zone_header("Live transcript", None)
@@ -28,9 +31,11 @@ pub fn transcript(s: &AppState, col_h: f32) -> El {
                 .on_press(|s: &mut AppState| s.toast("The transcript window is not built yet")),
         );
 
-    let body = if heard.finals.is_empty() && heard.partial.is_none() {
-        let msg = match &f.bar {
-            Bar::Error(why) => why.clone(),
+    let empty = heard.finals.is_empty() && heard.partial.is_none();
+    let body = if empty {
+        let msg = match (&f.bar, &s.core.listen_blocked) {
+            (Bar::Error(why), _) => why.clone(),
+            (bar, Some(why)) if !bar.is_running() => why.clone(),
             _ => "Rhema listens to the preacher and marks every Bible reference it hears. Press Start or S to begin.".to_owned(),
         };
         col()
@@ -72,7 +77,8 @@ pub fn transcript(s: &AppState, col_h: f32) -> El {
         .min_h(180.0_f32.min(col_h * 0.3))
         .child(header)
         .child(body)
-        .child(listening_bar(s))
+        .child(notes(s, empty))
+        .child(listening_bar(s, width))
 }
 
 /// One transcript line; detected phrases carry the `mark` tint (UI-35).
@@ -110,65 +116,59 @@ fn line(l: &Segment, marks: &[Mark], partial: bool) -> El {
     }
 }
 
-fn listening_bar(s: &AppState) -> El {
+/// What is wrong and what to do about it, just above the listening bar (UI-37). The reason
+/// listening stopped is in the body while there is no transcript.
+fn notes(s: &AppState, empty: bool) -> El {
     let t = &*NAVE;
     let f = &s.listening;
-    let (dot_c, word, time, running) = match &f.bar {
-        Bar::Idle => (t.mute, "Not listening".to_owned(), None, false),
-        Bar::Connecting => (t.warn, "Connecting…".to_owned(), None, true),
-        Bar::Listening { since: at } => (
-            t.ok,
-            "Listening".to_owned(),
-            Some(clock(since(s.now, *at))),
-            true,
-        ),
-        Bar::QuietMic { since: at } => (
-            t.warn,
-            "Mic is very quiet".to_owned(),
-            Some(clock(since(s.now, *at))),
-            true,
-        ),
-        Bar::Reconnecting { since: at } => (
-            t.warn,
-            "Reconnecting…".to_owned(),
-            Some(clock(since(s.now, *at))),
-            true,
-        ),
-        Bar::Error(_) => (t.live_text, "Not transcribing".to_owned(), None, false),
-        Bar::Stopped { ms } => (t.mute, format!("Stopped · {}", clock(*ms)), None, false),
+    let stopped = match &f.bar {
+        Bar::Error(why) if !empty => Some(why),
+        _ => None,
     };
-    let listening = matches!(f.bar, Bar::Listening { .. });
-    let meter = row()
-        .gap(2.0)
-        .h(14.0)
-        .items_end()
-        .children(f.level.iter().map(|&v| {
-            let on = listening && v > 0.05;
-            el().w(3.0)
-                .h(if on {
-                    (v * 14.0).clamp(3.0, 14.0)
-                } else {
-                    14.0
-                })
-                .radius(1.0)
-                .fill(if on { t.ok } else { t.meter_off })
-        }));
+    let lines = stopped.map(|w| (Note::Connection, w)).into_iter().chain(f.notes.iter().map(|(k, w)| (*k, w)));
+    col().px(sp::S4).gap(sp::S1).pb(sp::S2).children(lines.map(|(kind, why)| {
+        text(why.clone())
+            .key(format!("listen-note-{kind:?}").to_lowercase())
+            .font(ty::META)
+            .color(if kind == Note::Switched { t.soft } else { t.warn })
+            .wrap()
+    }))
+}
+
+fn listening_bar(s: &AppState, width: f32) -> El {
+    let t = &*NAVE;
+    let f = &s.listening;
+    let narrow = width < NARROW;
+    let (dot_c, word) = match (&f.bar, f.mic) {
+        (Bar::Idle, _) => (t.mute, "Not listening".to_owned()),
+        (Bar::Connecting, _) => (t.warn, "Connecting…".to_owned()),
+        (Bar::Reconnecting { .. }, _) => (t.warn, "Reconnecting…".to_owned()),
+        (Bar::Listening { .. }, Mic::Good) => (t.ok, "Listening".to_owned()),
+        (Bar::Listening { .. }, Mic::Quiet) => (t.warn, "Mic is very quiet".to_owned()),
+        (Bar::Listening { .. }, Mic::Silent) => (t.live_text, "No sound from mic".to_owned()),
+        (Bar::Listening { .. }, Mic::Lost) => (t.warn, "Mic stopped".to_owned()),
+        (Bar::Error(_), _) => (t.live_text, "Not transcribing".to_owned()),
+        (Bar::Stopped { ms }, _) => (t.mute, format!("Stopped · {}", clock(*ms))),
+    };
+    let running = f.bar.is_running();
+    // A long state word leaves no room for the clock in a narrow column.
+    let time = f.bar.since().filter(|_| !narrow || f.mic == Mic::Good).map(|at| clock(since(s.now, at)));
+    let meter = row().key("listen-meter").gap(2.0).h(METER_H).children(f.meter.0.iter().map(|bar| {
+        col()
+            .w(3.0)
+            .h(METER_H)
+            .radius(1.0)
+            .fill(t.meter_off)
+            .justify_end()
+            .child(el().w(3.0).radius(1.0).fill(t.ok).live_height(bar))
+    }));
     let action = if running {
-        button(
-            Some("Stop"),
-            Some(&icons::STOP),
-            Variant::Quiet,
-            Size::Small,
-        )
+        let icon = (!narrow).then_some(&icons::STOP);
+        button(Some("Stop"), icon, Variant::Quiet, Size::Small)
     } else if matches!(f.bar, Bar::Error(_)) {
         button(Some("Retry"), None, Variant::Neutral, Size::Small)
     } else {
-        button(
-            Some("Start"),
-            Some(&icons::MIC),
-            Variant::Primary,
-            Size::Small,
-        )
+        button(Some("Start"), Some(&icons::MIC), Variant::Primary, Size::Small)
     }
     .key("listen-toggle")
     .help(keymap::tip(
@@ -191,10 +191,10 @@ fn listening_bar(s: &AppState) -> El {
         .radius(r::MD)
         .fill(t.well)
         .items_center()
-        .gap(10.0)
+        .gap(if narrow { 6.0 } else { 10.0 })
         .child(dot(8.0, dot_c))
-        .child(text(word).font(ty::BASE_STRONG).color(t.ink));
-    if running {
+        .child(text(word).font(ty::BASE_STRONG).color(t.ink).truncate());
+    if running && !matches!(f.bar, Bar::Reconnecting { .. }) {
         bar = bar.child(meter);
     }
     if let Some(time) = time {
@@ -255,11 +255,14 @@ pub fn queue(s: &AppState, col_h: f32) -> El {
                 .items_center()
                 .hover_fill(t.zone2)
                 .child(
+                    // Takes what the buttons leave, so they line up from row to row.
                     col()
+                        .flex_basis(0.0)
                         .grow(1.0)
+                        .min_w(0.0)
                         .gap(2.0)
-                        .child(text(s.label(p)).font(ty::BASE_STRONG).color(t.ink))
-                        .child(meta),
+                        .child(text(s.label(p)).font(ty::BASE_STRONG).color(t.ink).truncate())
+                        .child(meta.truncate()),
                 )
                 .child(
                     row()
