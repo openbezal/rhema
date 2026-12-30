@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rosc::{OscMessage, OscPacket, OscType};
 
@@ -122,8 +122,32 @@ impl Drop for OscServer {
     }
 }
 
+/// OSC has no authentication, so anything a stranger can make us log is rate limited: one line a
+/// second per kind, with a count of the ones left out. Otherwise a flood of junk packets would
+/// push the real history out of the rotated log.
+#[derive(Default)]
+struct Throttle {
+    next: Option<Instant>,
+    suppressed: u64,
+}
+
+impl Throttle {
+    const EVERY: Duration = Duration::from_secs(1);
+
+    /// `Some(lines left out since the last one)` when a line may be written now.
+    fn allow(&mut self, now: Instant) -> Option<u64> {
+        if self.next.is_some_and(|t| now < t) {
+            self.suppressed += 1;
+            return None;
+        }
+        self.next = Some(now + Self::EVERY);
+        Some(std::mem::take(&mut self.suppressed))
+    }
+}
+
 fn run(socket: &UdpSocket, cfg: &OscConfig, tx: &SyncSender<RemoteRequest>, stop: &AtomicBool) {
     let mut buf = vec![0u8; rosc::decoder::MTU];
+    let (mut rejected_log, mut full_log) = (Throttle::default(), Throttle::default());
     while !stop.load(Ordering::Acquire) {
         let (n, peer) = match socket.recv_from(&mut buf) {
             Ok(r) => r,
@@ -169,15 +193,38 @@ fn run(socket: &UdpSocket, cfg: &OscConfig, tx: &SyncSender<RemoteRequest>, stop
                     match tx.try_send(req) {
                         Ok(()) => {}
                         Err(TrySendError::Full(_)) => {
-                            tracing::warn!(target: "rhema::remote", "remote queue full, dropped OSC {wire} from {peer}")
+                            if let Some(more) = full_log.allow(Instant::now()) {
+                                tracing::warn!(target: "rhema::remote", "remote queue full, dropped OSC {wire} from {peer} (+{more} not logged)")
+                            }
                         }
                         Err(TrySendError::Disconnected(_)) => return,
                     }
                 }
                 Err(e) => {
-                    tracing::info!(target: "rhema::remote", "OSC {} from {peer} rejected: {e}", m.addr)
+                    if let Some(more) = rejected_log.allow(Instant::now()) {
+                        // The address is whatever the sender wrote: escape and bound it.
+                        let addr: String = m.addr.chars().take(64).collect();
+                        tracing::info!(target: "rhema::remote", "OSC {addr:?} from {peer} rejected: {e} (+{more} not logged)")
+                    }
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_flood_of_rejected_packets_logs_one_line_a_second() {
+        let mut t = Throttle::default();
+        let start = Instant::now();
+        assert_eq!(t.allow(start), Some(0));
+        for i in 1..=10_000u32 {
+            assert_eq!(t.allow(start + Duration::from_micros(u64::from(i))), None);
+        }
+        assert_eq!(t.allow(start + Throttle::EVERY), Some(10_000));
+        assert_eq!(t.allow(start + Throttle::EVERY * 2), Some(0));
     }
 }
