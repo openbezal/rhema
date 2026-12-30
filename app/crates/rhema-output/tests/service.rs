@@ -283,3 +283,101 @@ fn operator_monitor_taps_are_not_an_audience() {
     assert!(!svc.has_audience(), "stopping the only sender leaves no audience");
     svc.shutdown();
 }
+
+/// Counts transports alive at once for one output.
+struct Counted(Arc<std::sync::atomic::AtomicI64>);
+impl VideoOut for Counted {
+    fn send(&mut self, _f: &Frame) -> Result<(), String> {
+        Ok(())
+    }
+}
+impl Drop for Counted {
+    fn drop(&mut self) {
+        std::thread::sleep(Duration::from_millis(2)); // an SDK destroy takes a moment
+        self.0.fetch_sub(1, Relaxed);
+    }
+}
+
+#[test]
+fn concurrent_operations_on_one_output_are_serialised() {
+    // OUT-63 / OUT-35: operations on one output run one at a time. They used to interleave: one
+    // caller detached and was still destroying the old sender while another already created the
+    // next one, so two senders with the same NDI name were alive and NDI renamed the new one
+    // "Name (2)" — the source the vision mixer is cued to disappears.
+    let svc = Arc::new(service());
+    let alive = Arc::new(std::sync::atomic::AtomicI64::new(0));
+    let most = Arc::new(std::sync::atomic::AtomicI64::new(0));
+    let cfg = || {
+        let (alive, most) = (alive.clone(), most.clone());
+        let kind = OutputKind::Paced {
+            name: "Rhema".into(),
+            rate: FrameRate::Fps60,
+            factory: Arc::new(move || {
+                most.fetch_max(alive.fetch_add(1, Relaxed) + 1, Relaxed);
+                Ok(Box::new(Counted(alive.clone())) as Box<dyn VideoOut>)
+            }),
+        };
+        OutputConfig { kind, ..OutputConfig::tap(64, 36, AlphaMode::None) }
+    };
+    let end = Instant::now() + Duration::from_millis(1500);
+    let workers: Vec<_> = (0..3)
+        .map(|t| {
+            let (svc, cfg) = (svc.clone(), cfg());
+            std::thread::spawn(move || {
+                let mut last = None;
+                let mut n = 0u32;
+                while Instant::now() < end {
+                    let generation = svc.configure(OutputId(1), cfg.clone()).unwrap();
+                    assert!(last.is_none_or(|l| generation > l), "generations only grow");
+                    last = Some(generation);
+                    n += 1;
+                    if t == 0 && n.is_multiple_of(7) {
+                        svc.stop(OutputId(1));
+                    }
+                }
+            })
+        })
+        .collect();
+    for w in workers {
+        w.join().unwrap();
+    }
+    assert_eq!(most.load(Relaxed), 1, "never two transports for one output at once");
+    let final_gen = svc.configure(OutputId(1), cfg()).unwrap();
+    assert_eq!(svc.status()[0].generation, final_gen, "the last operation owns the output");
+    wait_for(Duration::from_secs(5), || (svc.status()[0].state == SinkState::Live).then_some(()));
+    Arc::try_unwrap(svc).ok().expect("workers are done").shutdown();
+    assert_eq!(alive.load(Relaxed), 0, "no orphan transport");
+}
+
+#[test]
+fn an_ndi_name_is_reserved_while_its_output_is_still_starting() {
+    // OUT-41: NDI source names are unique. The duplicate check used to skip an output whose
+    // sender was not installed yet, so two outputs started at the same moment could both take
+    // one name (and NDI would rename one of them "Name (2)").
+    let opts = ServiceOptions { ndi: rhema_ndi::LoadOptions { explicit: Some("/nonexistent/libndi.dylib".into()), ..Default::default() } };
+    let svc = Arc::new(OutputService::start(opts).unwrap());
+    let end = Instant::now() + Duration::from_millis(1200);
+    let clashes = Arc::new(AtomicU64::new(0));
+    let workers: Vec<_> = [1u32, 2]
+        .into_iter()
+        .map(|id| {
+            let (svc, clashes) = (svc.clone(), clashes.clone());
+            std::thread::spawn(move || {
+                while Instant::now() < end {
+                    if svc.configure(OutputId(id), OutputConfig::ndi("Rhema Clash Test", FrameRate::Fps30, 64, 36)).is_ok() {
+                        // This output holds the name now; the other must not be registered with it.
+                        if svc.status().len() > 1 {
+                            clashes.fetch_add(1, Relaxed);
+                        }
+                        svc.stop(OutputId(id));
+                    }
+                }
+            })
+        })
+        .collect();
+    for w in workers {
+        w.join().unwrap();
+    }
+    assert_eq!(clashes.load(Relaxed), 0, "two outputs held the same NDI name at once");
+    Arc::try_unwrap(svc).ok().expect("workers are done").shutdown();
+}
