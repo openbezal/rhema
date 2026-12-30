@@ -8,7 +8,7 @@ use super::super::widgets::{Size, Variant, button, grow, zone, zone_header};
 use super::fields::{Num, choice, color_row, commit, glyph, labelled, num, number, numbers, segments, toggle};
 use super::place::{self, Part, rect_of, set_rect};
 use super::sample::Sample;
-use super::state::{Builder, ColorField, Menu, TextPart, ThemesState, default_outline, default_plate, default_shadow, stops, stops_mut};
+use super::state::{Builder, ColorField, Menu, TextPart, ThemesState, default_outline, default_plate, default_reference_plate, default_shadow, stops, stops_mut};
 use super::{ask_image, by_hand, canvas, edit_draft};
 use crate::theme::{NAVE, h, r, sp, ty};
 use crate::{AppState, icons};
@@ -451,6 +451,20 @@ fn reference(s: &ThemesState, b: &Builder, w: f32) -> Vec<El> {
             ),
         ));
         out.push(number(b, num("ref-gap", "Space between", t.reference_gap, (0.0, 200.0, 1.0), "px", |t, v| t.reference_gap = v)));
+    }
+    out.push(toggle("ref-box", "Put it in its own box", t.reference_plate.is_some(), |t, on| t.reference_plate = on.then(default_reference_plate)));
+    if let Some(p) = t.reference_plate {
+        out.push(color_row(s, b, "Box colour", ColorField::ReferenceBox));
+        out.push(number(b, num("ref-box-radius", "Round corners", p.radius, (0.0, 80.0, 1.0), "px", |t, v| {
+            if let Some(p) = &mut t.reference_plate {
+                p.radius = v;
+            }
+        })));
+        out.push(number(b, num("ref-box-padding", "Space inside", p.padding, (0.0, 120.0, 1.0), "px", |t, v| {
+            if let Some(p) = &mut t.reference_plate {
+                p.padding = v;
+            }
+        })));
     }
     out.push(toggle("ref-translation", "Show the translation", t.show_translation, |t, on| t.show_translation = on));
     style(s, b, TextPart::Reference, &mut out);

@@ -115,7 +115,7 @@ impl Theme {
                 }
             }
         }
-        if let Some(p) = &mut self.plate {
+        for p in [&mut self.plate, &mut self.reference_plate].into_iter().flatten() {
             num(&mut p.radius, 0.0, 80.0, 0.0);
             num(&mut p.padding, 0.0, 120.0, 0.0);
         }

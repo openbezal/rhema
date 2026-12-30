@@ -191,7 +191,7 @@ fn pick(s: &mut AppState, field: ColorField, group: &str, done: bool, f: impl Fn
 /// The colours the theme already uses, so parts can match.
 fn colors_in(t: &Theme) -> Vec<Rgba> {
     let mut out: Vec<Rgba> = Vec::new();
-    let all = [Some(t.primary.color), Some(t.reference.color), Some(t.secondary_spec().color), t.plate.map(|p| p.color), Some(t.background.base_color()).filter(|c| c.0[3] > 0)];
+    let all = [Some(t.primary.color), Some(t.reference.color), Some(t.secondary_spec().color), t.plate.map(|p| p.color), t.reference_plate.map(|p| p.color), Some(t.background.base_color()).filter(|c| c.0[3] > 0)];
     for c in all.into_iter().flatten().chain(stops(&t.background).into_iter().flatten().map(|s| s.1)).chain([Rgba::WHITE, Rgba::BLACK]) {
         let solid = Rgba([c.0[0], c.0[1], c.0[2], 255]);
         if !out.contains(&solid) {

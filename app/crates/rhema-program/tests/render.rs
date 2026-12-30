@@ -279,3 +279,24 @@ fn the_longest_verse_splits_for_a_lower_third_beside_a_full_screen() {
         assert!(body.fits && body.style.size >= smallest, "part {page} at {}", body.style.size);
     }
 }
+
+/// The reference sits in a box of its own above the text box's left edge, hugging its text, and
+/// never touches or leaves the safe area however long it is.
+#[test]
+fn lower_thirds_puts_the_reference_in_its_own_box() {
+    let mut stage = Stage::new(1920, 1080, None).unwrap();
+    let mut widths = Vec::new();
+    for (book, chapter, v) in [(43, 3, 16), (22, 8, 6)] {
+        let st = state(scripture(vec![verse(book, chapter, v, "For God so loved the world.", None)], None), true, false);
+        let (scene, f) = render(&mut stage, &st, Theme::lower_thirds(), LookSpec::keyed(1920, 1080));
+        let l = layout(&scene, &RuneMeasurer);
+        let ((tag, style), (plate, _)) = (l.reference_plate.unwrap(), l.plate.unwrap());
+        assert!(tag.bottom() < plate.y && (tag.x - plate.x).abs() < 0.5, "{tag:?} {plate:?}");
+        assert!(tag.w < plate.w / 2.0 && l.geometry.safe.contains(&tag) && l.geometry.safe.contains(&plate));
+        assert!(tag.contains(&l.reference.unwrap().rect));
+        let q = px(&f, (tag.x + 8.0) as u32, (tag.y + tag.h / 2.0) as u32);
+        assert_eq!(q, style.color.0, "the box is drawn");
+        widths.push(tag.w);
+    }
+    assert!(widths[1] > widths[0], "it grows with a longer reference: {widths:?}");
+}

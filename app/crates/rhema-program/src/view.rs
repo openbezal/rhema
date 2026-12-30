@@ -98,7 +98,7 @@ pub fn build(scene: &ProgramScene, l: &SceneLayout) -> El {
         Backdrop::Black => root.fill(Rgba::BLACK.to_color()),
         Backdrop::Theme => background(root, scene, w, h),
     };
-    if let Some((r, p)) = l.plate {
+    for (r, p) in [l.plate, l.reference_plate].into_iter().flatten() {
         root = root.child(el().absolute(r.x, r.y).size(r.w, r.h).radius(p.radius * scale).fill(p.color.to_color()));
     }
     let marks = scene.theme.verse_numbers.color;
