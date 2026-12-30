@@ -163,7 +163,7 @@ fn details(s: &AppState, theme: &Arc<Theme>, w: f32, hgt: f32) -> El {
         col()
             .w(tile)
             .child(thumb(s, format!("detail-{}", x.key()), theme, 0, x, tile, r::SM))
-            .child(row().h(22.0).items_center().child(text(x.label()).font(ty::META).color(t.mute)))
+            .child(row().h(22.0).items_center().child(text(x.caption(theme)).font(ty::META).color(t.mute)))
     };
     let mut tiles = col().gap(sp::S2).child(row().gap(sp::S2).child(small(Sample::Long)).child(small(Sample::Two)));
     if two_rows {

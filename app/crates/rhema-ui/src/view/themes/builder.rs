@@ -123,9 +123,9 @@ fn tools(b: &Builder, size: (f32, f32)) -> El {
             if on { it } else { disabled(it) }
         };
         bar = bar
-            .child(step(&icons::LEFT, "sample-page-prev", "Previous page", page > 0, page.saturating_sub(1)))
-            .child(text(format!("Page {} of {pages}", page + 1)).font(ty::META).color(t.soft))
-            .child(step(&icons::RIGHT, "sample-page-next", "Next page", page + 1 < pages, page + 1));
+            .child(step(&icons::LEFT, "sample-page-prev", "Previous part", page > 0, page.saturating_sub(1)))
+            .child(text(format!("Part {} of {pages}", page + 1)).font(ty::META).color(t.soft))
+            .child(step(&icons::RIGHT, "sample-page-next", "Next part", page + 1 < pages, page + 1));
     }
     let zoom = |glyph_text: &'static str, key: &'static str, label: &'static str, by: f32| {
         button(Some(glyph_text), None, Variant::Quiet, Size::Small).key(key).label(label).on_press(move |s: &mut AppState| canvas::step_zoom(s, size, by))
@@ -165,7 +165,7 @@ fn sample_tile(s: &AppState, b: &Builder, x: Sample, w: f32) -> El {
     if on {
         pic = pic.outline(2.0, 0.0, t.accent);
     }
-    let mut caption = row().h(CAPTION).gap(sp::S1).items_center().child(text(x.label()).font(ty::META).color(if on { t.ink } else { t.mute }).group_color(t.ink));
+    let mut caption = row().h(CAPTION).gap(sp::S1).items_center().child(text(x.caption(b.draft())).font(ty::META).color(if on { t.ink } else { t.mute }).group_color(t.ink));
     if on {
         caption = caption.child(icon(&icons::CHECK, 12.0).color(t.accent));
     }

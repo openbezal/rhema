@@ -123,7 +123,7 @@ impl Pagination {
     /// (theme, width, height) can show the same pages too (OUT-07).
     ///
     /// Pages are split against the main output first. If another output cannot hold one of
-    /// those pages even at its floor size — a lower third beside a full-screen main output is
+    /// those pages at the smallest size its theme allows — a lower third beside a full-screen main output is
     /// the usual case — its region would clip the text: a verse cut off on air with nothing to
     /// tell the operator. The main output is then paged again with more pages (still its own
     /// wording, casing and reference) until every output fits.
@@ -157,8 +157,8 @@ impl Pagination {
         Some(best)
     }
 
-    /// Whether every page fits the regions of `theme` at `width × height` once shrunk to that
-    /// theme's floor size, i.e. whether that output can show these pages without clipping.
+    /// Whether every page fits the regions of `theme` at `width × height` at the smallest size
+    /// that theme allows, i.e. whether that output can show these pages readably and in full.
     /// A lone word wider than its region cannot be helped by paging and does not count.
     pub fn fits_look(&self, theme: &Theme, width: u32, height: u32, m: &dyn Measurer) -> bool {
         let geo = Geometry::new(theme, width, height);
@@ -166,9 +166,15 @@ impl Pagination {
         let regions = layout::regions(theme, &geo, ref_h, self.secondary.is_some());
         let fits = |pages: &[PageText], spec: &crate::theme::TextSpec, region: layout::Rect| {
             let base = Resolved::from_spec(spec, geo.scale, theme.verse_numbers.scale);
-            let floor = (theme.floor_px * geo.scale).min(base.size);
+            // A theme that splits long verses means its "Shrink down to" size: below it, the text
+            // is too small to read, so it needs another page. One that never splits may go down
+            // to its floor.
+            let smallest = match theme.overflow {
+                OverflowPolicy::Page => layout::min_size(theme, &geo, base.size),
+                OverflowPolicy::Shrink => (theme.floor_px * geo.scale).min(base.size),
+            };
             pages.iter().all(|page| {
-                page.text.split_ascii_whitespace().nth(1).is_none() || fit::fits(m, &page.text, &page.marks, &base.at(floor), region.w, region.h)
+                page.text.split_ascii_whitespace().nth(1).is_none() || fit::fits(m, &page.text, &page.marks, &base.at(smallest), region.w, region.h)
             })
         };
         fits(&self.primary, &theme.primary, regions.primary)

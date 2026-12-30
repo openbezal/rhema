@@ -72,6 +72,12 @@ impl Sample {
         }
     }
 
+    /// The name under its picture, which only shows the first part of a verse that splits.
+    pub fn caption(self, theme: &Arc<Theme>) -> String {
+        let parts = if matches!(self, Sample::Long | Sample::Two) { self.scene(theme, 0, None).1 } else { 1 };
+        if parts > 1 { format!("{} · {parts} parts", self.label()) } else { self.label().to_owned() }
+    }
+
     /// What `theme` shows for this sample, and into how many pages it splits.
     pub fn scene(self, theme: &Arc<Theme>, page: usize, image: Option<Pixels>) -> (ProgramScene, usize) {
         let content = self.content();
