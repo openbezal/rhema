@@ -170,7 +170,6 @@ pub mod h {
     pub const BUTTON_SMALL: f32 = 28.0;
     pub const STATE_ITEM: f32 = 32.0;
     pub const SEGMENT: f32 = 28.0;
-    pub const PRODUCT_SEGMENT: f32 = 30.0;
 }
 
 #[cfg(test)]

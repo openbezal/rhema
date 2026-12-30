@@ -14,7 +14,7 @@ pub mod themes;
 mod widgets;
 
 use rhema_core::{Action, OperatorVia};
-use rune::{Cx, El, Tx, col, el, row, text};
+use rune::{Cx, El, Icon, Tx, col, el, icon, row, text};
 
 use crate::icons;
 use crate::keymap::{self, GROUPS};
@@ -149,127 +149,68 @@ fn top_bar(s: &AppState, lead: f32) -> El {
             .mr(sp::S4)
             .children((0..3).map(|_| dot(12.0, t.dot)))
     };
-    let product = |label: &'static str, p: Product| {
+    let product = |label: &'static str, glyph: &'static Icon, p: Product| {
         let on = s.ui.product == p && !s.themes.is_open() && !s.ui.settings.is_open();
-        let mut item = row()
+        button(Some(label), Some(glyph), if on { Variant::Neutral } else { Variant::Quiet }, Size::Regular)
             .key(format!("product-{}", label.to_lowercase()))
             .role("tab")
             .checked(on)
-            .label(label)
-            .h(h::PRODUCT_SEGMENT)
-            .px(14.0)
-            .radius(r::SM)
-            .items_center()
-            .hover_group()
-            .child(
-                text(label)
-                    .font(ty::BASE_MEDIUM)
-                    .color(if on { t.ink } else { t.mute })
-                    .group_color(if on { t.ink } else { t.soft }),
-            )
             .on_press(move |s: &mut AppState| {
                 crate::outputs::close(s);
                 themes::to_product(s, p);
-            });
-        if on {
-            item = item.fill(t.raise).box_shadow(rune::Shadow {
-                x: 0.0,
-                y: 1.0,
-                blur: 2.0,
-                spread: 0.0,
-                color: t.seg_shadow,
-                inset: false,
-            });
-        }
-        item
+            })
     };
     let products = row()
         .role("tablist")
-        .padding(3.0)
-        .radius(r::MD)
-        .fill(t.well)
-        .mr(10.0)
-        .child(product("Bible", Product::Bible))
-        .child(product("Songs", Product::Songs))
-        .child(product("Streaming", Product::Streaming));
+        .gap(sp::S2)
+        .child(product("Bible", &icons::BOOK, Product::Bible))
+        .child(product("Songs", &icons::MUSIC, Product::Songs))
+        .child(product("Streaming", &icons::VIDEO, Product::Streaming));
 
     let on_air = s.core.on_air;
-    let live_btn = {
-        let mut b = row()
-            .key("live")
+    let (fill, ink) = if on_air { (t.live, t.live_ink) } else { (rune::Color::TRANSPARENT, t.soft) };
+    let mut live_btn = row()
+        .key("live")
+        .role("button")
+        .label(if on_air { "Live, on air" } else { "Live, off air" })
+        .checked(on_air)
+        .focusable(true)
+        .h(h::BUTTON)
+        .px(13.0)
+        .gap(7.0)
+        .radius(r::MD)
+        .items_center()
+        .fill(fill)
+        .hover_group()
+        .help(keymap::tip("Put the outputs on air", "L"))
+        .on_press(|s: &mut AppState| {
+            dispatch(s, Action::LiveToggle, OperatorVia::Ui);
+        })
+        .child(icon(&icons::ON_AIR, sp::ICON).color(ink).group_color(if on_air { ink } else { t.ink }))
+        .child(text("LIVE").font(ty::STATE_BUTTON).color(ink).group_color(if on_air { ink } else { t.ink }));
+    if !on_air {
+        live_btn = live_btn.hover_fill(t.well);
+    }
+    let toggle = |key: &'static str, label: &'static str, glyph: &'static Icon, on: bool, tip: &'static str, action: Action| {
+        button(Some(label), Some(glyph), if on { Variant::Neutral } else { Variant::Quiet }, Size::Regular)
+            .key(key)
             .role("button")
-            .label(if on_air {
-                "Live, on air"
-            } else {
-                "Live, off air"
+            .checked(on)
+            .help(tip)
+            .on_press(move |s: &mut AppState| {
+                dispatch(s, action.clone(), OperatorVia::Ui);
             })
-            .checked(on_air)
-            .focusable(true)
-            .h(h::STATE_ITEM)
-            .px(13.0)
-            .radius(r::MD)
-            .items_center()
-            .gap(7.0)
-            .help(keymap::tip("Put the outputs on air", "L"))
-            .on_press(|s: &mut AppState| {
-                dispatch(s, Action::LiveToggle, OperatorVia::Ui);
-            });
-        if on_air {
-            b = b
-                .fill(t.live)
-                .child(dot(7.0, t.live_ink))
-                .child(text("LIVE").font(ty::STATE_BUTTON).color(t.live_ink));
-        } else {
-            b = b
-                .hover_fill(t.well)
-                .child(el().size(7.0, 7.0).radius(3.5).border(1.5, t.soft))
-                .child(text("LIVE").font(ty::STATE_BUTTON).color(t.soft));
-        }
-        b
     };
-    let toggle =
-        |key: &'static str, label: &'static str, on: bool, tip: &'static str, action: Action| {
-            let mut b = row()
-                .key(key)
-                .role("button")
-                .label(label)
-                .checked(on)
-                .focusable(true)
-                .h(h::STATE_ITEM)
-                .px(13.0)
-                .radius(r::MD)
-                .items_center()
-                .hover_group()
-                .help(tip)
-                .child(
-                    text(label)
-                        .font(ty::STATE_BUTTON)
-                        .color(if on { t.ink } else { t.soft })
-                        .group_color(t.ink),
-                )
-                .on_press(move |s: &mut AppState| {
-                    dispatch(s, action.clone(), OperatorVia::Ui);
-                });
-            b = if on {
-                b.fill(t.raise)
-            } else {
-                b.hover_fill(t.well)
-            };
-            b
-        };
     let cleared =
         matches!(s.core.live.content, rhema_core::LiveContent::Cleared(_)) && s.core.live.rev.0 > 0;
     let state = row()
         .key("state-group")
-        .gap(sp::S1)
-        .padding(sp::S1)
-        .radius(r::LG)
-        .fill(t.well)
-        .mr(6.0)
+        .gap(sp::S2)
         .child(live_btn)
         .child(toggle(
             "black",
             "Black",
+            &icons::HIDE,
             s.core.black,
             "Black out every output (B)",
             Action::Black,
@@ -277,6 +218,7 @@ fn top_bar(s: &AppState, lead: f32) -> El {
         .child(toggle(
             "clear",
             "Clear",
+            &icons::ERASER,
             cleared,
             if s.core.before_clear.is_some() {
                 "Bring the verse back"
@@ -300,7 +242,7 @@ fn top_bar(s: &AppState, lead: f32) -> El {
         .child(grow())
         .child(state)
         .child(
-            button(Some("New session"), None, Variant::Quiet, Size::Regular)
+            button(Some("New session"), Some(&icons::NEW), Variant::Quiet, Size::Regular)
                 .key("new-session")
                 .help("Finish this service and start a new one")
                 .on_press(|s: &mut AppState| crate::data::open_new_session(s)),
