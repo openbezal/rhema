@@ -11,15 +11,15 @@ use super::widgets::{Size, Variant, button, choice, disabled, dot, grow, header_
 use crate::theme::{NAVE, r, sp, ty};
 use crate::{AppState, dispatch, icons, outputs};
 
-/// A monitor: a real picture, 16:9, letterboxed on black, with a page badge when a verse has
-/// more than one page (UI-97).
-fn monitor(key: &str, px: Option<&Pixels>, col_w: f32, pages: Option<(u16, u16)>, over: Option<El>) -> El {
+/// A monitor: a real picture, 16:9, letterboxed on black, with a badge when the verse is split
+/// (UI-97).
+fn monitor(key: &str, px: Option<&Pixels>, col_w: f32, badge: Option<String>, over: Option<El>) -> El {
     let t = &*NAVE;
     let w = (col_w - 2.0 * sp::S4).max(0.0);
     let hgt = (w * 9.0 / 16.0).round();
     let mut m = picture(px, w, hgt).key(key.to_owned()).role("img");
-    if let Some((page, count)) = pages.filter(|p| p.1 > 1) {
-        let badge = row().h(20.0).px(7.0).radius(r::XS).fill(t.scrim).items_center().child(text(format!("{}/{count}", page + 1)).font(ty::BADGE).color(t.ink));
+    if let Some(words) = badge {
+        let badge = row().key(format!("{key}-parts")).h(20.0).px(7.0).radius(r::XS).fill(t.scrim).items_center().child(text(words).font(ty::BADGE).color(t.ink));
         m = m.child(row().absolute(0.0, sp::S2).w(w).pr(sp::S2).justify_end().child(badge));
     }
     if let Some(o) = over {
@@ -143,14 +143,14 @@ pub fn main_output(s: &AppState, col_w: f32) -> El {
     let cut_off: Vec<&str> = s.outputs.settings.outputs.iter().filter(|o| s.outputs.report(o.id).cut_off).map(|o| o.name.as_str()).collect();
     let middle = if let [name, ..] = cut_off[..] {
         text(if cut_off.len() == 1 { format!("Words cut off on {name}") } else { format!("Words cut off on {} outputs", cut_off.len()) }).color(t.warn)
-    } else if pages > 1 {
-        text(format!("Page {} of {pages}", page + 1)).color(t.soft)
+    } else if let Some(line) = s.outputs.part_line((page, pages)) {
+        text(line).color(t.soft)
     } else {
         text("")
     };
-    let middle = middle.font(ty::META).shrink().truncate().key("live-page");
-    let back = if page > 0 { "Previous page (←)" } else { "Previous verse on screen (←)" };
-    let on = if page + 1 < pages { "Next page (→)" } else { "Next verse on screen (→)" };
+    let middle = middle.font(ty::META).shrink().truncate().key("live-part");
+    let back = if page > 0 { "Previous part (←)" } else { "Previous verse on screen (←)" };
+    let on = if page + 1 < pages { "Next part (→)" } else { "Next verse on screen (→)" };
     let controls = row()
         .mt(sp::S3)
         .gap(6.0)
@@ -180,7 +180,9 @@ pub fn main_output(s: &AppState, col_w: f32) -> El {
                     dispatch(s, Action::VerseNext, OperatorVia::Ui);
                 }),
         );
-    let mut pic = monitor("monitor-main", px, col_w, Some((page, pages)), over);
+    // The big picture's own part, which stays on its last while another output goes on.
+    let own = shown.filter(|_| pages > 1).and_then(|o| s.outputs.parts.at(o.id, page)).filter(|p| p.1 > 1);
+    let mut pic = monitor("monitor-main", px, col_w, own.map(|(p, n)| format!("{}/{n}", p + 1)), over);
     if live_on_screen {
         pic = pic.outline(2.0, 0.0, t.live);
     }
@@ -196,7 +198,7 @@ pub fn preview(s: &AppState, col_w: f32) -> El {
     } else if s.ui.one_click_live {
         header = header.child(header_sub("One-click live"));
     }
-    let info = s.outputs.preview_info;
+    let info = &s.outputs.preview_info;
     let empty = s.core.preview.is_none().then(|| {
         row().h(28.0).mb(sp::S3).px(sp::S3).radius(r::SM).fill(t.scrim).items_center().child(text("Click a verse to stage it here.").font(ty::BASE_MEDIUM).color(t.ink))
     });
@@ -242,7 +244,7 @@ pub fn preview(s: &AppState, col_w: f32) -> El {
         col()
             .px(sp::S4)
             .pb(sp::S4)
-            .child(monitor("monitor-preview", s.outputs.preview.as_ref(), col_w, s.core.preview.map(|_| (0, info.pages)), empty))
+            .child(monitor("monitor-preview", s.outputs.preview.as_ref(), col_w, s.core.preview.and_then(|_| s.outputs.preview_line()), empty))
             .child(controls),
     )
 }
@@ -290,11 +292,9 @@ pub fn live_display(s: &AppState) -> El {
                                     .color(t.live_text),
                             )
                             .child(grow())
-                            .child(if core.live_page().1 > 1 {
-                                let (page, pages) = core.live_page();
-                                text(format!("Page {} of {pages}", page + 1)).font(ty::META).color(t.soft)
-                            } else {
-                                el()
+                            .child(match s.outputs.part_line(core.live_page()) {
+                                Some(line) => text(line).font(ty::META).color(t.soft),
+                                None => el(),
                             }),
                     );
                 for v in verses {

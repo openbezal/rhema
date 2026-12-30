@@ -14,6 +14,9 @@ use super::fake::{FakeScreens, display};
 use super::*;
 
 mod ndi_e2e;
+mod parts;
+mod saved;
+mod themes;
 mod screen_windows;
 
 const LONG: Duration = Duration::from_secs(20);
@@ -31,7 +34,7 @@ struct Shot {
 impl Shot {
     /// Every pixel is the same.
     fn is_flat(&self) -> bool {
-        self.pixels.chunks_exact(4).all(|p| p == &self.pixels[..4])
+        self.pixels.as_chunks::<4>().0.iter().all(|p| p[..] == self.pixels[..4])
     }
 }
 
@@ -105,6 +108,10 @@ fn projector() -> rhema_core::DisplayKey {
 
 /// The app with these outputs, as `main` starts it.
 fn desk_with(settings: OutputSettings, fake: bool) -> Desk {
+    desk_from(settings, fake, crate::Setup::default())
+}
+
+fn desk_from(settings: OutputSettings, fake: bool, setup: crate::Setup) -> Desk {
     let (net, room) = (Network::default(), FakeScreens::default());
     {
         let mut r = room.0.borrow_mut();
@@ -114,7 +121,7 @@ fn desk_with(settings: OutputSettings, fake: bool) -> Desk {
     let options = Options { ndi: ndi_e2e::runtime(), fake_ndi: fake.then(|| net.fake()), settings, wake: Arc::new(|| {}) };
     let handle = OutputsHandle::start(options, Box::new(room.clone())).unwrap();
     let svc = handle.service().clone();
-    let mut rt = crate::app(crate::Setup { outputs: Some(Box::new(move || Some(handle))), ..Default::default() }, |_| None).headless_runtime((1512.0, 945.0), Env::new(true, 1.0));
+    let mut rt = crate::app(crate::Setup { outputs: Some(Box::new(move || Some(handle))), ..setup }, |_| None).headless_runtime((1512.0, 945.0), Env::new(true, 1.0));
     rt.frame(1.0 / 60.0);
     Desk { rt, net, room, svc }
 }
@@ -323,29 +330,6 @@ fn the_desks_own_pictures_are_real_and_never_an_audience() {
 }
 
 #[test]
-fn next_and_previous_turn_pages_before_verses() {
-    let mut d = desk_with(three(), true);
-    d.on_air();
-    let long = Passage { book: 43, chapter: 3, start: 16, end: 24 };
-    d.act(Action::PresentPassage(long));
-    d.until("the pages are counted", |d| d.rt.state.core.live_page().1 > 1);
-    let count = d.rt.state.core.live_page().1;
-    let rev = d.rev();
-    d.all_show_live(&NAMES);
-    for page in 1..count {
-        d.act(Action::VerseNext);
-        assert_eq!((d.rt.state.core.live_page().0, d.rev()), (page, rev), "the page turns, Live stays");
-        d.until("every feed turns the page", |d| NAMES.iter().all(|n| d.net.last(n).unwrap().page == page));
-    }
-    d.act(Action::VersePrev);
-    d.until("and back", |d| NAMES.iter().all(|n| d.net.last(n).unwrap().page == count - 2));
-    for _ in 0..2 {
-        d.act(Action::VerseNext);
-    }
-    assert!(d.rev() > rev && d.rt.state.core.live_passage() != Some(long), "after the last page, the next verse");
-}
-
-#[test]
 fn a_drawing_failure_is_reported_and_clear_still_reaches_everyone() {
     let mut d = desk_with(three(), true);
     d.on_air();
@@ -361,10 +345,6 @@ fn a_drawing_failure_is_reported_and_clear_still_reaches_everyone() {
     assert!(matches!(d.rt.state.core.live.content, LiveContent::Cleared(ClearMode::Transparent | ClearMode::Background | ClearMode::Black)));
     d.all_show_live(&NAMES);
     println!("Clear with drawing broken, through the desk: {:?}", t.elapsed());
-    for _ in 0..6 {
-        d.update(|s| desk::retry(s, None));
-        d.run_for(Duration::from_millis(150));
-    }
     d.act(Action::PresentPassage(john(18)));
     d.all_show_live(&NAMES);
     d.until("the warning goes away", |d| d.rt.state.outputs.problem.is_none());

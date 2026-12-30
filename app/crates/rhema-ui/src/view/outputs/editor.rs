@@ -63,7 +63,7 @@ pub fn panel(s: &AppState, w: f32) -> El {
     let main_switch = row()
         .gap(sp::S2)
         .items_center()
-        .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text("Main output").font(ty::BASE_MEDIUM).color(t.ink)).child(note("Long verses are split into pages for this output first.")))
+        .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text("Main output").font(ty::BASE_MEDIUM).color(t.ink)).child(note("A theme picked in Themes or by remote control is for this output.")))
         .child(switch("output-main", if e.main { "On" } else { "Off" }, e.main).on_press(|s: &mut AppState| edit(s, |e| e.main = !e.main)));
     form = form.child(if main { main_switch.help("To change it, turn this on for another output") } else { main_switch });
 

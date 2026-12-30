@@ -41,7 +41,8 @@ pub enum OutputEvent {
     Audience(bool),
     /// Drawing has a problem, in words for the operator; `None` = all well.
     Problem(Option<String>),
-    LivePages { rev: PresentRev, count: u16 },
+    /// How the outputs split what is Live at `rev`.
+    Parts { rev: PresentRev, parts: Parts },
     PreviewInfo(PreviewInfo),
     /// The picture each output sends, to show in the desk.
     Pictures(BTreeMap<OutputId, Pixels>),
@@ -76,16 +77,34 @@ pub struct ThemeChoice {
     pub name: Arc<str>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PreviewInfo {
-    pub pages: u16,
-    pub cut_off: bool,
+/// How many parts each running output splits a verse into, by its own theme and size (OUT-07).
+/// While none is running it is the one the Main output panel shows, so a service can be tried
+/// out on the desk.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Parts(pub BTreeMap<OutputId, u16>);
+
+impl Parts {
+    /// The steps to go through: as many as the output with the most parts has.
+    pub fn count(&self) -> u16 {
+        self.0.values().copied().max().unwrap_or(1).max(1)
+    }
+    /// The output that needs them all, unless the one the operator is looking at does.
+    pub fn split_by(&self, shown: Option<OutputId>) -> Option<OutputId> {
+        let n = self.count();
+        let most = |id: &OutputId| self.0.get(id) == Some(&n);
+        if n == 1 || shown.is_some_and(|id| most(&id)) { None } else { self.0.keys().copied().find(most) }
+    }
+    /// The part `id` shows at a step, and how many it has: it stays on its last one (OUT-08).
+    pub fn at(&self, id: OutputId, step: u16) -> Option<(u16, u16)> {
+        self.0.get(&id).map(|n| (step.min(n.saturating_sub(1)), *n))
+    }
 }
 
-impl Default for PreviewInfo {
-    fn default() -> Self {
-        PreviewInfo { pages: 1, cut_off: false }
-    }
+/// What is known about the staged verse.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PreviewInfo {
+    pub parts: Parts,
+    pub cut_off: bool,
 }
 
 /// A change to the outputs, applied at once or after a question.
@@ -123,6 +142,8 @@ pub struct Outputs {
     pub screens: BTreeMap<OutputId, Pixels>,
     pub preview: Option<Pixels>,
     pub preview_info: PreviewInfo,
+    /// How what is Live is split.
+    pub parts: Parts,
     pub control: Option<Box<dyn OutputsControl>>,
 
     // The Outputs screen.
@@ -198,6 +219,29 @@ impl Outputs {
             OutputState::WaitingForDisplay => format!("Waiting for {}", self.display_name(o)),
             OutputState::Error(e) => e,
         }
+    }
+
+    /// "Part 1 of 2", naming the output that splits the verse when it is not the one shown:
+    /// "Lower Thirds: part 1 of 2". `None` when there is only one part.
+    pub fn part_line(&self, (step, count): (u16, u16)) -> Option<String> {
+        if count < 2 {
+            return None;
+        }
+        let shown = self.settings.monitored().map(|o| o.id);
+        let by = self.parts.split_by(shown).and_then(|id| self.settings.get(id));
+        Some(match by {
+            Some(o) => format!("{}: part {} of {count}", o.name, step + 1),
+            None => format!("Part {} of {count}", step + 1),
+        })
+    }
+
+    /// "2 parts" the staged verse will have, or "Lower Thirds: 2 parts".
+    pub fn preview_line(&self) -> Option<String> {
+        let parts = &self.preview_info.parts;
+        let n = parts.count();
+        let shown = self.settings.monitored().map(|o| o.id);
+        let by = parts.split_by(shown).and_then(|id| self.settings.get(id));
+        (n > 1).then(|| by.map_or_else(|| format!("{n} parts"), |o| format!("{}: {n} parts", o.name)))
     }
 
     fn display_name(&self, o: &OutputSpec) -> String {
@@ -298,7 +342,9 @@ pub fn event(s: &mut AppState, e: OutputEvent) {
             }
         }
         OutputEvent::Problem(p) => s.outputs.problem = p,
-        OutputEvent::LivePages { rev, count } => {
+        OutputEvent::Parts { rev, parts } => {
+            let count = parts.count();
+            s.outputs.parts = parts;
             crate::apply(s, Input::LivePages { rev, count });
         }
         OutputEvent::PreviewInfo(p) => s.outputs.preview_info = p,

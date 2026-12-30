@@ -10,7 +10,7 @@ use parking_lot::{Condvar, Mutex};
 use rhema_core::{LiveContent, OutputId, PresentRev, ProgramState};
 use rhema_program::Theme;
 
-use super::{LookKey, PageLook, initial_state};
+use super::{LookKey, PartLook, initial_state};
 use crate::sink::Sink;
 
 /// A sink attached to a Look.
@@ -19,7 +19,6 @@ pub(crate) struct Binding {
     pub id: OutputId,
     pub look: LookKey,
     pub sink: Arc<dyn Sink>,
-    pub main: bool,
 }
 
 /// A failure to act out at the next GPU draw (tests only).
@@ -44,7 +43,8 @@ pub(crate) struct Desired {
     pub themes: Arc<HashMap<String, Arc<Theme>>>,
     pub images: Arc<HashMap<String, rune::Pixels>>,
     pub bindings: Vec<Binding>,
-    pub page_looks: Vec<PageLook>,
+    /// Outputs to count parts for without drawing them.
+    pub count: Vec<(OutputId, PartLook)>,
 }
 
 impl Desired {
@@ -109,7 +109,7 @@ impl Mailbox {
             themes: Arc::new(themes.into_iter().map(|t| (t.id.clone(), t)).collect()),
             images: Arc::default(),
             bindings: Vec::new(),
-            page_looks: Vec::new(),
+            count: Vec::new(),
         };
         let inner = Inner { want, seq: 0, changed_at: Instant::now(), done: 0, force: false, epoch: 0, busy_since: None, dead: false, threads: 0, stop: false, rev: 0, faults: VecDeque::new() };
         Mailbox { inner: Mutex::new(inner), cv: Condvar::new() }

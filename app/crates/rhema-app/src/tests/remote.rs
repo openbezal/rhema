@@ -15,7 +15,7 @@ use super::home::{Home, act, quit, until};
 use super::v;
 use crate::services::{keys, remote};
 
-fn turn_on(rt: &mut Runtime<AppState>, other_devices: bool) -> (String, Option<String>) {
+pub(crate) fn turn_on(rt: &mut Runtime<AppState>, other_devices: bool) -> (String, Option<String>) {
     let settings =
         RemoteSettings { on: true, other_devices, http_port: 0, osc_port: 0, ..RemoteSettings::default() };
     rt.update(|s, _| set_remote(s, settings));
@@ -57,7 +57,7 @@ fn command(rt: &mut Runtime<AppState>, addr: &str, name: &str) -> String {
     http(rt, addr, head + &body)
 }
 
-fn status(rt: &mut Runtime<AppState>, addr: &str) -> String {
+pub(crate) fn status(rt: &mut Runtime<AppState>, addr: &str) -> String {
     http(rt, addr, "GET /api/v1/status HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".into())
 }
 

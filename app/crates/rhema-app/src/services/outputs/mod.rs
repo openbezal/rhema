@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use rhema_core::{OutputId, OutputKind, OutputSettings, OutputSpec, PresentRev, ProgramState};
-use rhema_output::{AlphaMode, FrameRate, KeyedBlack, LoadOptions, OutputConfig, OutputKind as Transport, OutputService, PacedFactory, PageLook, ServiceOptions};
+use rhema_output::{AlphaMode, FrameRate, KeyedBlack, LoadOptions, OutputConfig, OutputKind as Transport, OutputService, PacedFactory, PartLook, ServiceOptions};
 use rhema_ui::outputs::{DisplayChoice, OutputEvent, OutputsControl};
 use rhema_ui::themes::ThemesChanged;
 use rune::Pixels;
@@ -185,7 +185,6 @@ impl OutputsHandle {
             theme: o.theme.clone(),
             keyed_black: if see_through && !o.solid_black { KeyedBlack::Transparent } else { KeyedBlack::Opaque },
             stamp: false,
-            main: o.main,
         }
     }
 
@@ -241,23 +240,17 @@ impl OutputsHandle {
         }
         for o in shown {
             let px = self.pictures.entry(o.id).or_default().clone();
-            let config = OutputConfig { main: false, ..self.look(o, Transport::Monitor(px)) };
+            let config = self.look(o, Transport::Monitor(px));
             self.desk.want(desk_id(o.id), Want::Run { config, restart: false });
         }
         self.waiting.push(OutputEvent::Pictures(self.pictures.clone()));
         self.waiting.push(OutputEvent::Screens(self.screens.pictures()));
-        // Pages must fit every output that is on, the main one first (OUT-07).
-        let mut on: Vec<&OutputSpec> = settings.main().into_iter().collect();
-        on.extend(settings.outputs.iter().filter(|o| o.enabled && settings.main().is_none_or(|m| m.id != o.id)));
-        let looks: Vec<PageLook> = on
-            .into_iter()
-            .map(|o| {
-                let (width, height) = self.size(o);
-                PageLook { theme: o.theme.clone(), width, height }
-            })
-            .collect();
-        self.live.set_page_looks(looks.clone());
-        self.preview.set_page_looks(looks);
+        // Preview says how many parts the staged verse will have on each of them (OUT-08).
+        let looks = settings.outputs.iter().filter(|o| o.enabled || Some(o.id) == monitored).map(|o| {
+            let (width, height) = self.size(o);
+            (o.id, PartLook { theme: o.theme.clone(), width, height })
+        });
+        self.preview.count_parts_for(looks.collect());
         self.update_preview(monitored.and_then(|id| settings.get(id)));
     }
 

@@ -73,7 +73,13 @@ impl Core {
                 let Some(p) = from else { return Outcome::NoOp("nothing to step from") };
                 let step = if action == VerseNext { self.step_after(p.last(), bible) } else { self.step_before(p.first(), bible) };
                 match step {
-                    Some(r) => self.present(Passage::verse(r), op, bible),
+                    Some(r) => {
+                        let out = self.present(Passage::verse(r), op, bible);
+                        if out == Outcome::Applied && op && action == VersePrev {
+                            self.begin_at_last_page();
+                        }
+                        out
+                    }
                     None => Outcome::NoOp(if action == VerseNext { "End of book" } else { "Start of book" }),
                 }
             }

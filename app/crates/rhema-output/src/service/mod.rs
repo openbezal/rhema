@@ -18,7 +18,7 @@ use rhema_core::{OutputId, PresentRev, ProgramState};
 use rhema_ndi::{FrameRate, LoadOptions, NdiRuntime};
 use rhema_program::{KeyedBlack, Theme};
 
-use crate::compositor::{self, Binding, Fault, Health, Limits, OnChange, PageLook, Shared, builtin_themes};
+use crate::compositor::{self, Binding, Fault, Health, Limits, OnChange, PartLook, Parts, Shared, builtin_themes};
 use crate::ndi_out::NdiOut;
 use crate::paced::{self, OutFactory, VideoOut};
 use crate::pixels_sink::{PixelsSink, TapSink};
@@ -42,7 +42,7 @@ struct Entry {
 type SinkParts = (Arc<dyn Sink>, Option<JoinHandle<()>>);
 
 /// A registry row copied out for status, so sinks are read after the lock is released.
-type StatusRow = (OutputId, OutputGen, bool, Option<Arc<dyn Sink>>, Option<String>);
+type StatusRow = (OutputId, OutputGen, Option<Arc<dyn Sink>>, Option<String>);
 
 /// One caller's turn on an output; the next waiting caller is woken when it drops.
 struct Turn<'a> {
@@ -138,7 +138,8 @@ impl OutputService {
         });
     }
 
-    /// Show page `page` of the Live content at `rev` (OUT-08). Ignored once Live moves on.
+    /// Show step `page` of the Live content at `rev` on every output; one with fewer parts stays
+    /// on its last (OUT-08). Ignored once Live moves on.
     pub fn set_page(&self, rev: PresentRev, page: usize) {
         self.shared.mail.change(|w| {
             if rev >= w.state.live.rev {
@@ -152,10 +153,15 @@ impl OutputService {
         self.shared.mail.change(|w| w.fade = thousandths.min(1000));
     }
 
-    /// The looks every page must fit, the main output's first (OUT-07). Empty = the outputs
-    /// that are running.
-    pub fn set_page_looks(&self, looks: Vec<PageLook>) {
-        self.shared.mail.change(|w| w.page_looks = looks);
+    /// Also count parts for these outputs, without drawing them. The Preview monitor uses this
+    /// to say how many parts a staged verse will have on the outputs that are running.
+    pub fn count_parts_for(&self, looks: Vec<(OutputId, PartLook)>) {
+        self.shared.mail.change(|w| w.count = looks);
+    }
+
+    /// How many parts each output needs for what is Live (OUT-08).
+    pub fn parts(&self) -> Parts {
+        self.shared.parts()
     }
 
     /// Replace the theme set (saved themes only — drafts never reach outputs, OUT-80). Built-in
@@ -317,14 +323,13 @@ impl OutputService {
 
     /// Change how an output looks while it keeps running: the transport is not touched, so an
     /// NDI source or projector window never disappears for a theme change (OUT-62).
-    pub fn restyle(&self, id: OutputId, theme: &str, keyed_black: KeyedBlack, main: bool) -> Result<(), OutputError> {
+    pub fn restyle(&self, id: OutputId, theme: &str, keyed_black: KeyedBlack) -> Result<(), OutputError> {
         let _turn = self.turn(id);
         {
             let mut map = self.registry.lock();
             let e = map.get_mut(&id).ok_or(OutputError::Unknown)?;
             e.cfg.theme = theme.into();
             e.cfg.keyed_black = keyed_black;
-            e.cfg.main = main;
         }
         self.publish_bindings();
         Ok(())
@@ -372,7 +377,7 @@ impl OutputService {
         ids.into_iter()
             .filter_map(|id| {
                 let e = map.get(id)?;
-                Some(Binding { id: *id, look: e.cfg.look(), sink: e.sink.clone()?, main: e.cfg.main })
+                Some(Binding { id: *id, look: e.cfg.look(), sink: e.sink.clone()? })
             })
             .collect()
     }
@@ -381,17 +386,17 @@ impl OutputService {
     pub fn status(&self) -> Vec<OutputStatus> {
         let entries: Vec<StatusRow> = {
             let map = self.registry.lock();
-            map.iter().map(|(id, e)| (*id, e.generation, e.cfg.main, e.sink.clone(), e.error.clone())).collect()
+            map.iter().map(|(id, e)| (*id, e.generation, e.sink.clone(), e.error.clone())).collect()
         };
         let mut out: Vec<OutputStatus> = entries
             .into_iter()
-            .map(|(id, generation, main, sink, error)| {
+            .map(|(id, generation, sink, error)| {
                 let (state, stats) = match (sink, error) {
                     (_, Some(e)) => (SinkState::Error(e.clone()), SinkSnapshot { last_error: Some(e), ..SinkSnapshot::default() }),
                     (Some(s), None) => (s.state(), s.snapshot()),
                     (None, None) => (SinkState::Opening, SinkSnapshot::default()),
                 };
-                OutputStatus { id, generation, state, stats, main }
+                OutputStatus { id, generation, state, stats }
             })
             .collect();
         out.sort_by_key(|s| s.id);
@@ -416,16 +421,13 @@ impl OutputService {
     }
 
     pub fn compositor(&self) -> CompositorSnapshot {
-        let (s, p) = (&self.shared.stats, self.shared.pages());
+        let s = &self.shared.stats;
         CompositorSnapshot {
             renders: s.renders.load(Relaxed),
             skipped: s.skipped.load(Relaxed),
             errors: s.errors.load(Relaxed),
             last_render_us: s.last_render_us.load(Relaxed),
             frame_rev: s.frame_rev.load(Relaxed),
-            pages_rev: p.rev,
-            pages: p.pages as u64,
-            page: p.page as u64,
         }
     }
 

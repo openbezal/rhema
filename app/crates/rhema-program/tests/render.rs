@@ -258,23 +258,23 @@ fn bundled_fonts_draw_as_themselves() {
 }
 
 /// Esther 8:9 fits a full screen in one go, but only fits a lower third at a size nobody can
-/// read. It must split, with every word shown once and never smaller than the theme allows.
+/// read. The lower third must split it, with every word shown once and never smaller than the theme allows.
 #[test]
 fn the_longest_verse_splits_for_a_lower_third_beside_a_full_screen() {
     let content = scripture(vec![verse(17, 8, 9, ESTHER_8_9, None)], None);
     let (main, lower) = (Theme::classic_dark(), Theme::lower_thirds());
     let m = RuneMeasurer;
     assert_eq!(Pagination::compute(&content, &main, 1920, 1080, &m).unwrap().pages(), 1);
-    let shared = Pagination::compute_shared(&content, &main, 1920, 1080, &[(&lower, 1920, 1080)], &m).unwrap();
-    assert!((2..=3).contains(&shared.pages()), "{} parts", shared.pages());
-    let words: Vec<&str> = shared.primary.iter().flat_map(|p| p.text.split_whitespace()).collect();
+    let parts = Pagination::compute(&content, &lower, 1920, 1080, &m).unwrap();
+    assert!((2..=3).contains(&parts.pages()), "{} parts", parts.pages());
+    let words: Vec<&str> = parts.primary.iter().flat_map(|p| p.text.split_whitespace()).collect();
     assert_eq!(words, ESTHER_8_9.split_whitespace().collect::<Vec<_>>());
 
     let smallest = lower.primary.size * lower.min_font_pct;
     let st = state(content, true, false);
     let lower = Arc::new(lower);
-    for page in 0..shared.pages() {
-        let scene = ProgramScene::derive(&st, &lower, &LookSpec::keyed(1920, 1080), Some(&shared), page);
+    for page in 0..parts.pages() {
+        let scene = ProgramScene::derive(&st, &lower, &LookSpec::keyed(1920, 1080), Some(&parts), page);
         let body = layout::layout(&scene, &m).primary.unwrap();
         assert!(body.fits && body.style.size >= smallest, "part {page} at {}", body.style.size);
     }

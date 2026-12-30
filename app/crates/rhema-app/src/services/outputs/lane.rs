@@ -119,7 +119,7 @@ fn run(shared: &Shared, svc: &OutputService, errors: &Errors, news: &(dyn Fn() +
             Want::Run { config, restart } => {
                 let new = transport(&config);
                 if !restart && running.get(&id) == Some(&new) {
-                    svc.restyle(id, &config.theme, config.keyed_black, config.main)
+                    svc.restyle(id, &config.theme, config.keyed_black)
                 } else {
                     running.remove(&id);
                     let started = start(shared, svc, id, config);

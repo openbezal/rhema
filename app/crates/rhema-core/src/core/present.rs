@@ -34,10 +34,12 @@ impl Core {
         if did { Outcome::Applied } else { Outcome::NoOp("Follow and Auto are off") }
     }
 
-    /// `(page, count)` of what is Live: 0-based, one page until the compositor has counted them.
+    /// The step shared by every output, and how many there are: as many as the output that splits
+    /// what is Live into the most parts (OUT-08). 0-based; one until they have been counted.
     pub fn live_page(&self) -> (u16, u16) {
         if self.pages.rev == self.live.rev && self.live_passage().is_some() {
-            (self.pages.page, self.pages.count.max(1))
+            let count = self.pages.count.max(1);
+            (self.pages.page.min(count - 1), count)
         } else {
             (0, 1)
         }
@@ -52,6 +54,23 @@ impl Core {
         self.pages.page = page;
         self.effects.push(Effect::Page { rev: self.live.rev, page });
         true
+    }
+
+    /// Begin what was just put on screen with its last part: stepping back through a passage
+    /// reads it in reverse (OUT-08). How many parts there are is not known yet.
+    pub(super) fn begin_at_last_page(&mut self) {
+        self.pages = Pages { rev: self.live.rev, page: u16::MAX, count: 0 };
+        self.effects.push(Effect::Page { rev: self.live.rev, page: u16::MAX });
+    }
+
+    /// The outputs counted the parts of what is Live, or an output came or went.
+    pub(super) fn count_pages(&mut self, count: u16) {
+        let was = if self.pages.rev == self.live.rev { self.pages.page } else { 0 };
+        self.pages = Pages { rev: self.live.rev, page: was, count };
+        self.pages.page = self.live_page().0;
+        if self.pages.page != was {
+            self.effects.push(Effect::Page { rev: self.live.rev, page: self.pages.page });
+        }
     }
 
     /// What Preview would put on screen, for the Preview monitor. Never sent to an output.

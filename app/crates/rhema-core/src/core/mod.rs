@@ -359,9 +359,7 @@ impl Core {
                 if rev != self.live.rev {
                     return (Outcome::NoOp("stale pages"), Vec::new());
                 }
-                let count = count.max(1);
-                let page = self.live_page().0.min(count - 1);
-                self.pages = Pages { rev, page, count };
+                self.count_pages(count);
                 Outcome::Applied
             }
             Input::ReadingActive(v) => {

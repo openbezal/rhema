@@ -152,7 +152,7 @@ fn saving_redraws_a_live_output_once() {
     rt.state.services.effects = Box::new(Real(svc.clone()));
     rt.update(|s, _| themes::publish(s, None));
     let main = id(&rt, "Sunday Morning");
-    svc.configure(OutputId(1), OutputConfig { main: true, theme: main, ..OutputConfig::tap(320, 180, AlphaMode::None) }).unwrap();
+    svc.configure(OutputId(1), OutputConfig { theme: main, ..OutputConfig::tap(320, 180, AlphaMode::None) }).unwrap();
     svc.submit(rt.state.core.program());
     let first = renders_settled(&svc, 1);
     let picture = svc.latest_frame(OutputId(1)).expect("on air");

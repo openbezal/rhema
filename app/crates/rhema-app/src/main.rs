@@ -185,7 +185,8 @@ pub fn app(setup: Setup, listen: impl FnOnce(AppHandle<AppState>) -> Option<List
 fn with_outputs(setup: Setup, demo_outputs: bool, listen: impl FnOnce(AppHandle<AppState>) -> Option<Listen>) -> App<AppState> {
     let slot: outputs::rune_screens::AppSlot = Arc::new(OnceLock::new());
     let desk: outputs::rune_screens::DeskSlot = Rc::new(RefCell::new(None));
-    let on_displays: Rc<RefCell<Option<Box<dyn Fn()>>>> = Rc::default();
+    type Listener = Box<dyn Fn()>;
+    let on_displays: Rc<RefCell<Option<Listener>>> = Rc::default();
     let (app_slot, desk_slot, displays_slot) = (slot.clone(), desk.clone(), on_displays.clone());
     let start = move || {
         let wake: outputs::Wake = Arc::new({

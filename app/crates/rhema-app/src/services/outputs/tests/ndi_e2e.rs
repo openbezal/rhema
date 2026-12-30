@@ -39,7 +39,7 @@ fn a_verse_and_its_clear_reach_a_real_receiver_through_the_app() {
             let Some(f) = rx.capture(Duration::from_millis(200)) else { continue };
             let got = f.metadata.as_deref().and_then(|m| metadata_attr(m, "present")).and_then(|r| r.parse::<u64>().ok());
             if got == Some(rev) {
-                return (Instant::now(), f.data.chunks_exact(4).any(|p| p[3] != 0));
+                return (Instant::now(), f.data.as_chunks::<4>().0.iter().any(|p| p[3] != 0));
             }
         }
     };
@@ -67,7 +67,7 @@ fn a_verse_and_its_clear_reach_a_real_receiver_through_the_app() {
     while Instant::now() < end {
         if let Some(f) = rx.capture(Duration::from_millis(100)) {
             assert_eq!(f.metadata.as_deref().and_then(|m| metadata_attr(m, "present")), Some(rev.as_str()), "nothing old after Clear");
-            assert!(f.data.chunks_exact(4).all(|p| p[3] == 0));
+            assert!(f.data.as_chunks::<4>().0.iter().all(|p| p[3] == 0));
             after += 1;
         }
     }

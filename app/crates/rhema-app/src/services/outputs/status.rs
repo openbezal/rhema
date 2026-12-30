@@ -10,10 +10,10 @@ use std::time::{Duration, Instant};
 use parking_lot::{Condvar, Mutex};
 use rhema_core::{OutputId, OutputKind, OutputSettings, OutputState};
 use rhema_output::{OutputService, OutputStatus, SinkState};
-use rhema_ui::outputs::{OutputEvent, OutputReport, PreviewInfo};
+use rhema_ui::outputs::{OutputEvent, OutputReport, Parts, PreviewInfo};
 use rune::Pixels;
 
-use super::Wake;
+use super::{Wake, desk_id};
 use super::lane::Errors;
 use super::screens::{ScreenState, ScreenStates};
 
@@ -66,7 +66,7 @@ struct Told {
     reports: BTreeMap<OutputId, OutputReport>,
     audience: bool,
     problem: Option<String>,
-    pages: (rhema_core::PresentRev, u16),
+    parts: (rhema_core::PresentRev, Parts),
     preview: PreviewInfo,
     recoveries: u64,
 }
@@ -104,9 +104,9 @@ fn state(id: OutputId, kind: OutputKind, sink: Option<&OutputStatus>, w: &Watche
 
 impl Watcher {
     fn look(&self) -> Told {
-        let (sinks, health, drawn) = (self.live.status(), self.live.health(), self.live.compositor());
+        let (sinks, health) = (self.live.status(), self.live.health());
         let settings = self.settings.lock().clone();
-        let reports = settings
+        let reports: BTreeMap<OutputId, OutputReport> = settings
             .outputs
             .iter()
             .filter(|o| o.enabled)
@@ -116,13 +116,20 @@ impl Watcher {
                 (o.id, OutputReport { state: state(o.id, o.kind, sink, self), receivers, cut_off: health.cut_off.contains(&o.id) })
             })
             .collect();
-        let ahead = self.preview.compositor();
+        // The steps follow the outputs that are running. While none is, they follow the one on
+        // the desk, so that a verse can be tried out; nobody else sees it.
+        let running: Vec<OutputId> =
+            reports.iter().filter(|(_, r)| matches!(r.state, OutputState::Live | OutputState::Opening)).map(|(id, _)| *id).collect();
+        let shown = settings.monitored().map(|o| o.id).filter(|_| running.is_empty());
+        let (now, ahead) = (self.live.parts(), self.preview.parts());
+        let live = running.iter().map(|id| (*id, now.of(*id))).chain(shown.map(|id| (id, now.of(desk_id(id))))).collect();
+        let next = running.iter().copied().chain(shown).map(|id| (id, ahead.of(id))).collect();
         Told {
             reports,
             audience: self.live.has_audience(),
             problem: health.problem.map(|p| p.message().to_owned()),
-            pages: (drawn.pages_rev, drawn.pages.clamp(1, u64::from(u16::MAX)) as u16),
-            preview: PreviewInfo { pages: ahead.pages.clamp(1, u64::from(u16::MAX)) as u16, cut_off: !self.preview.health().cut_off.is_empty() },
+            parts: (now.rev, Parts(live)),
+            preview: PreviewInfo { parts: Parts(next), cut_off: !self.preview.health().cut_off.is_empty() },
             recoveries: health.recoveries,
         }
     }
@@ -138,11 +145,11 @@ impl Watcher {
         if old.problem != new.problem {
             news.push(OutputEvent::Problem(new.problem.clone()));
         }
-        if old.pages != new.pages {
-            news.push(OutputEvent::LivePages { rev: new.pages.0, count: new.pages.1 });
+        if old.parts != new.parts {
+            news.push(OutputEvent::Parts { rev: new.parts.0, parts: new.parts.1.clone() });
         }
         if old.preview != new.preview {
-            news.push(OutputEvent::PreviewInfo(new.preview));
+            news.push(OutputEvent::PreviewInfo(new.preview.clone()));
         }
         if new.recoveries > old.recoveries && new.problem.is_none() {
             news.push(OutputEvent::Notice("Drawing failed for a moment and was started again.".into()));

@@ -18,7 +18,7 @@ fn three_outputs_with_different_themes_run_independently() {
     let outs = [Sent::default(), Sent::default(), Sent::default()];
     let looks = [(theme::CLASSIC_DARK, AlphaMode::None), (theme::LOWER_THIRDS, AlphaMode::Straight), (theme::MODERN_LIGHT, AlphaMode::None)];
     for (i, (out, (theme, alpha))) in outs.iter().zip(looks).enumerate() {
-        svc.configure(OutputId(i as u32 + 1), OutputConfig { main: i == 0, ..out.output(theme, alpha) }).unwrap();
+        svc.configure(OutputId(i as u32 + 1), out.output(theme, alpha)).unwrap();
     }
     svc.submit(john(1));
     wait_for(LONG, || outs.iter().all(|o| o.last().is_some_and(|l| l.1 == 1) && o.has_words()).then_some(()));
@@ -33,7 +33,7 @@ fn three_outputs_with_different_themes_run_independently() {
     while started.elapsed() < Duration::from_millis(1500) {
         let size = if edits % 2 == 0 { (640, 360) } else { (320, 180) };
         svc.configure(OutputId(2), OutputConfig { width: size.0, height: size.1, ..outs[1].output(theme::LOWER_THIRDS, AlphaMode::Straight) }).unwrap();
-        svc.restyle(OutputId(2), if edits % 2 == 0 { theme::CLASSIC_DARK } else { theme::LOWER_THIRDS }, Default::default(), false).unwrap();
+        svc.restyle(OutputId(2), if edits % 2 == 0 { theme::CLASSIC_DARK } else { theme::LOWER_THIRDS }, Default::default()).unwrap();
         edits += 1;
         std::thread::sleep(Duration::from_millis(50));
     }

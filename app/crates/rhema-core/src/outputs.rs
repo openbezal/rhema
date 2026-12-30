@@ -59,7 +59,8 @@ pub struct OutputSpec {
     /// Shown in the desk; for NDI also the source name on the network.
     pub name: String,
     pub enabled: bool,
-    /// Long verses are split into pages for this output first (OUT-07). Exactly one is main.
+    /// The output that "the theme" means elsewhere (gallery, voice, remote control), and the one
+    /// the desk shows unless another is chosen. Exactly one is main.
     pub main: bool,
     pub kind: OutputKind,
     /// Theme id.
@@ -273,11 +274,11 @@ pub enum OutputState {
     Error(String),
 }
 
-/// Pages of what is Live (OUT-06, OUT-08), counted by the compositor.
+/// The shared step through what is Live (OUT-08).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Pages {
     pub rev: crate::PresentRev,
-    /// 0-based page on screen.
+    /// 0-based step. Past the end until counted = the last one.
     pub page: u16,
     pub count: u16,
 }

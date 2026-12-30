@@ -119,7 +119,7 @@ pub enum Input {
     /// Installed theme names, for `theme.set`.
     ThemesAvailable(Vec<Arc<str>>),
     ReadingActive(bool),
-    /// The compositor split what is Live at `rev` into `count` pages.
+    /// The output that needs the most parts for what is Live at `rev` needs `count`.
     LivePages { rev: PresentRev, count: u16 },
     /// Saved preferences, once at launch and after an import.
     PreferencesLoaded(Preferences),
@@ -143,7 +143,8 @@ pub enum Outcome {
 pub enum Effect {
     /// Compose and send a new program frame from this Live state.
     Render(Arc<ProgramState>),
-    /// Show this 0-based page of what is Live at `rev` (OUT-08).
+    /// Show this 0-based part of what is Live at `rev`; an output with fewer stays on its last
+    /// (OUT-08).
     Page { rev: PresentRev, page: u16 },
     /// Master program opacity in thousandths.
     Fade(u16),

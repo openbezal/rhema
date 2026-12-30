@@ -6,12 +6,12 @@ use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 mod holding;
 mod keyboard;
-mod home;
+pub(crate) mod home;
 mod import;
 mod listening;
 mod paraphrases;
 mod recovery;
-mod remote;
+pub(crate) mod remote;
 mod saving;
 mod themes;
 

@@ -200,7 +200,7 @@ fn verse_state(rev: u64) -> Arc<ProgramState> {
 pub fn self_test(rt: &'static NdiRuntime, opts: &SelfTest) -> Result<Report, String> {
     let name = format!("Rhema Probe {}", std::process::id());
     let svc = OutputService::start(ServiceOptions::default()).map_err(|e| e.to_string())?;
-    let cfg = OutputConfig { stamp: true, main: true, ..OutputConfig::ndi(&name, opts.rate, opts.width, opts.height) };
+    let cfg = OutputConfig { stamp: true, ..OutputConfig::ndi(&name, opts.rate, opts.width, opts.height) };
     svc.configure(OutputId(1), cfg).map_err(|e| e.to_string())?;
     let t0 = Instant::now();
     svc.submit(verse_state(1));

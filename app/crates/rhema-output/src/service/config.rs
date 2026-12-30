@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-use rhema_core::{OutputId, PresentRev};
+use rhema_core::OutputId;
 use rhema_ndi::{AlphaMode, FrameRate};
 use rhema_program::KeyedBlack;
 
@@ -57,8 +57,6 @@ pub struct OutputConfig {
     pub keyed_black: KeyedBlack,
     /// Draw the probe stamp (latency testing only).
     pub stamp: bool,
-    /// The main output: page breaks are computed against it (OUT-07).
-    pub main: bool,
 }
 
 impl OutputConfig {
@@ -71,7 +69,6 @@ impl OutputConfig {
             theme: crate::compositor::DEFAULT_THEME.into(),
             keyed_black: KeyedBlack::Transparent,
             stamp: false,
-            main: false,
         }
     }
     pub fn projector(pixels: rune::Pixels, on_display: Arc<AtomicBool>, width: u32, height: u32) -> Self {
@@ -122,7 +119,6 @@ pub struct OutputStatus {
     pub generation: OutputGen,
     pub state: SinkState,
     pub stats: SinkSnapshot,
-    pub main: bool,
 }
 
 /// Compositor numbers for diagnostics and the Live monitor.
@@ -133,8 +129,4 @@ pub struct CompositorSnapshot {
     pub errors: u64,
     pub last_render_us: u64,
     pub frame_rev: u64,
-    /// Page `page` (0-based) of `pages` for Live content at `pages_rev`.
-    pub pages_rev: PresentRev,
-    pub pages: u64,
-    pub page: u64,
 }

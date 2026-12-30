@@ -37,10 +37,15 @@ pub struct Health {
     pub cut_off: Vec<OutputId>,
 }
 
-/// Pages of the content at `rev`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct PageInfo {
+/// How many parts each output needs for the content at `rev`, by its own theme and size.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Parts {
     pub rev: PresentRev,
-    pub page: usize,
-    pub pages: usize,
+    pub by_output: Vec<(OutputId, u16)>,
+}
+
+impl Parts {
+    pub fn of(&self, id: OutputId) -> u16 {
+        self.by_output.iter().find(|(o, _)| *o == id).map_or(1, |(_, n)| *n)
+    }
 }

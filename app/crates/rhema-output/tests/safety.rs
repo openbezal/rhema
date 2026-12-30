@@ -27,10 +27,11 @@ fn service(limits: Limits) -> OutputService {
 fn on_air(limits: Limits) -> (OutputService, Sent, Sent) {
     let svc = service(limits);
     let (keyed, opaque) = (Sent::default(), Sent::default());
-    svc.configure(OutputId(1), OutputConfig { main: true, ..keyed.output(theme::LOWER_THIRDS, AlphaMode::Straight) }).unwrap();
+    svc.configure(OutputId(1), keyed.output(theme::LOWER_THIRDS, AlphaMode::Straight)).unwrap();
     svc.configure(OutputId(2), opaque.output(theme::CLASSIC_DARK, AlphaMode::None)).unwrap();
     svc.submit(john(1));
-    wait_for(LONG, || (keyed.has_words() && opaque.has_words()).then_some(()));
+    // (A theme background alone also has more than one colour, so look at the revision too.)
+    wait_for(LONG, || (keyed.last()?.1 == 1 && opaque.last()?.1 == 1 && keyed.has_words() && opaque.has_words()).then_some(()));
     assert!(svc.wait_idle(LONG));
     (svc, keyed, opaque)
 }
@@ -104,7 +105,7 @@ fn a_theme_that_fails_shows_the_verse_in_a_plain_one_and_says_so() {
     svc.submit(john(3));
     assert!(svc.wait_idle(LONG));
     assert_eq!(svc.health().problem, None, "the warning goes away when drawing works again");
-    svc.restyle(OutputId(1), "no.such.theme", Default::default(), true).unwrap();
+    svc.restyle(OutputId(1), "no.such.theme", Default::default()).unwrap();
     assert!(svc.wait_idle(LONG));
     assert_eq!(svc.health().problem, Some(Problem::PlainTheme), "a missing theme is reported");
     svc.shutdown();
@@ -167,7 +168,7 @@ fn a_flood_of_changes_never_loses_the_last_one() {
     let long = "In the beginning was the Word, and the Word was with God, and the Word was God. ".repeat(12);
     svc.submit(words(2, &long));
     assert!(svc.wait_idle(LONG));
-    let pages = svc.compositor().pages as usize;
+    let pages = usize::from(svc.parts().of(OutputId(1)));
     assert!(pages > 2);
     svc.inject(Fault::Stall(Duration::from_millis(500)));
     svc.submit(words(3, &long));
@@ -179,8 +180,10 @@ fn a_flood_of_changes_never_loses_the_last_one() {
     // A page for something no longer on air changes nothing.
     svc.set_page(PresentRev(1), 0);
     assert!(svc.wait_idle(LONG));
-    let c = svc.compositor();
-    assert_eq!((c.pages_rev, c.page as usize), (PresentRev(3), pages - 1));
+    // An output that joins now is handed the picture the others show.
+    svc.configure(OutputId(3), OutputConfig { theme: theme::LOWER_THIRDS.into(), ..OutputConfig::tap(320, 180, AlphaMode::Straight) }).unwrap();
+    let f = wait_for(LONG, || svc.latest_frame(OutputId(3)));
+    assert_eq!((f.present_rev, usize::from(f.page)), (PresentRev(3), pages - 1));
     assert!(keyed.has_words());
     svc.shutdown();
 }
@@ -190,7 +193,7 @@ fn words_that_cannot_fit_are_reported_for_the_output_that_cuts_them() {
     let changes = Arc::new(AtomicU64::new(0));
     let c = changes.clone();
     let svc = OutputService::start(ServiceOptions { on_change: Some(Arc::new(move || _ = c.fetch_add(1, Relaxed))), ..ServiceOptions::default() }).unwrap();
-    svc.configure(OutputId(1), OutputConfig { main: true, ..OutputConfig::tap(640, 360, AlphaMode::None) }).unwrap();
+    svc.configure(OutputId(1), OutputConfig::tap(640, 360, AlphaMode::None)).unwrap();
     let mut one_page = Theme::lower_thirds();
     one_page.id = "one-page".into();
     one_page.overflow = theme::OverflowPolicy::Shrink;

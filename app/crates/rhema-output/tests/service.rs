@@ -64,7 +64,7 @@ fn frame_for(svc: &OutputService, id: OutputId, rev: u64) -> Arc<Frame> {
 #[test]
 fn unchanged_state_renders_nothing_and_shared_looks_render_once() {
     let svc = service();
-    let main = OutputConfig { main: true, ..tap(AlphaMode::None, theme::CLASSIC_DARK) };
+    let main = tap(AlphaMode::None, theme::CLASSIC_DARK);
     svc.configure(OutputId(1), main.clone()).unwrap();
     svc.configure(OutputId(2), tap(AlphaMode::None, theme::CLASSIC_DARK)).unwrap();
     svc.submit(john(1));
@@ -223,37 +223,78 @@ fn duplicate_ndi_names_and_bad_sizes_are_refused() {
     svc2.shutdown();
 }
 
-#[test]
-fn paging_follows_the_main_output_and_set_page() {
-    let svc = service();
-    svc.configure(OutputId(1), OutputConfig { main: true, ..OutputConfig { theme: theme::LOWER_THIRDS.into(), ..OutputConfig::tap(1920, 1080, AlphaMode::Straight) } }).unwrap();
-    svc.configure(OutputId(2), OutputConfig { theme: theme::CLASSIC_DARK.into(), ..OutputConfig::tap(1280, 720, AlphaMode::None) }).unwrap();
-    let text = "Then were the king's scribes called at that time in the third month, that is, the month Sivan, on the three and twentieth day thereof; and it was written according to all that Mordecai commanded unto the Jews, and to the lieutenants, and the deputies and rulers of the provinces which are from India unto Ethiopia, an hundred twenty and seven provinces, unto every province according to the writing thereof, and unto every people after their language, and to the Jews according to their writing, and according to their language.";
+const ESTHER_8_9: &str = "Then were the king's scribes called at that time in the third month, that is, the month Sivan, on the three and twentieth day thereof; and it was written according to all that Mordecai commanded unto the Jews, and to the lieutenants, and the deputies and rulers of the provinces which are from India unto Ethiopia, an hundred twenty and seven provinces, unto every province according to the writing thereof, and unto every people after their language, and to the Jews according to their writing, and according to their language.";
+
+fn esther(rev: u64) -> Arc<ProgramState> {
     let v = PassageRef::new(17, 8, 9).unwrap();
-    let st = Arc::new(ProgramState {
-        live: Live {
-            rev: PresentRev(5),
-            content: LiveContent::Scripture { passage: Passage::verse(v), primary: TranslationCode::new("KJV").unwrap(), secondary: None, verses: vec![LiveVerse { verse: v, primary: text.into(), secondary: None }] },
-            by_operator: true,
-        },
-        on_air: true,
-        black: false,
-    });
-    svc.submit(st);
-    let f1 = frame_for(&svc, OutputId(1), 5);
-    let f2 = frame_for(&svc, OutputId(2), 5);
-    assert!(f1.pages >= 2, "the lower third pages Esther 8:9");
-    assert_eq!(f1.pages, f2.pages, "every output shows the same page split (OUT-07)");
-    svc.set_page(PresentRev(5), 1);
-    let p2 = wait_for(Duration::from_secs(10), || svc.latest_frame(OutputId(2)).filter(|f| f.page == 1));
-    assert_eq!(p2.present_rev, PresentRev(5));
-    let c = svc.compositor();
-    assert_eq!((c.pages_rev, c.page), (PresentRev(5), 1));
-    // A page request for an older rev is ignored once Live moves on.
+    let content = LiveContent::Scripture { passage: Passage::verse(v), primary: TranslationCode::new("KJV").unwrap(), secondary: None, verses: vec![LiveVerse { verse: v, primary: ESTHER_8_9.into(), secondary: None }] };
+    Arc::new(ProgramState { live: Live { rev: PresentRev(rev), content, by_operator: true }, on_air: true, black: false })
+}
+
+/// OUT-07, OUT-08: each output splits for itself and all share one step. An output that has
+/// nothing new to show is not drawn or sent anything.
+#[test]
+fn each_output_splits_a_long_verse_for_itself() {
+    let svc = service();
+    let mut tiny = rhema_program::Theme::lower_thirds();
+    tiny.id = "narrow".into();
+    tiny.primary.size *= 1.6;
+    svc.set_themes([tiny]);
+    let tap = |theme: &str, alpha| OutputConfig { theme: theme.into(), ..OutputConfig::tap(640, 360, alpha) };
+    svc.configure(OutputId(1), tap(theme::CLASSIC_DARK, AlphaMode::None)).unwrap();
+    svc.configure(OutputId(2), tap(theme::LOWER_THIRDS, AlphaMode::Straight)).unwrap();
+    svc.submit(esther(5));
+    let (full, lower) = (frame_for(&svc, OutputId(1), 5), frame_for(&svc, OutputId(2), 5));
+    assert_eq!((full.pages, full.page, lower.page), (1, 0, 0), "the full screen keeps the whole verse");
+    let two = lower.pages;
+    assert!(two >= 2, "the lower third splits it");
+    assert!(svc.wait_idle(Duration::from_secs(10)));
+    let taken = |id| svc.latest_frame(OutputId(id));
+    let _ = (taken(1), taken(2));
+
+    // A third output that needs more parts changes nothing on the others.
+    let before = svc.compositor().renders;
+    svc.configure(OutputId(3), tap("narrow", AlphaMode::Straight)).unwrap();
+    let third = frame_for(&svc, OutputId(3), 5);
+    let many = third.pages;
+    assert!(many > two, "{many} > {two}");
+    assert!(svc.wait_idle(Duration::from_secs(10)));
+    assert_eq!(svc.compositor().renders, before + 1, "only the new output was drawn");
+    let p = svc.parts();
+    assert_eq!((p.rev, p.of(OutputId(1)), p.of(OutputId(2)), p.of(OutputId(3))), (PresentRev(5), 1, two, many));
+
+    for step in 1..many {
+        let renders = svc.compositor().renders;
+        svc.set_page(PresentRev(5), step as usize);
+        let f = wait_for(Duration::from_secs(10), || taken(3).filter(|f| f.page == step));
+        assert_eq!(f.present_rev, PresentRev(5));
+        assert!(svc.wait_idle(Duration::from_secs(10)));
+        let moved = u64::from(step < two);
+        assert_eq!(svc.compositor().renders, renders + 1 + moved, "step {step}: only what changes is drawn");
+        if step < two {
+            assert_eq!(taken(2).unwrap().page, step);
+        }
+        // Nothing spills out of the lower third's band: above and below it stays transparent.
+        for (x, y) in [(320, 359), (320, 100)] {
+            assert_eq!(lower.pixel(x, y), Some([0, 0, 0, 0]));
+        }
+    }
+    // The output with the most parts goes: the others stay as they are.
+    let renders = svc.compositor().renders;
+    svc.stop(OutputId(3));
+    assert!(svc.wait_idle(Duration::from_secs(10)));
+    assert_eq!(svc.compositor().renders, renders);
+
+    // The next verse moves all of them at once, from its first part. A step asked for the old
+    // verse is ignored.
     svc.submit(john(6));
-    svc.set_page(PresentRev(5), 0);
-    let f = frame_for(&svc, OutputId(2), 6);
-    assert_eq!(f.page, 0);
+    svc.set_page(PresentRev(5), 1);
+    assert_eq!((frame_for(&svc, OutputId(1), 6).page, frame_for(&svc, OutputId(2), 6).page), (0, 0));
+    // Going back begins with the last part: the first is never seen.
+    let _ = (taken(1), taken(2));
+    svc.submit_at(esther(7), usize::from(u16::MAX));
+    assert_eq!(frame_for(&svc, OutputId(2), 7).page, two - 1);
+    assert_eq!(frame_for(&svc, OutputId(1), 7).page, 0);
     svc.shutdown();
 }
 
@@ -281,7 +322,7 @@ fn operator_monitor_taps_are_not_an_audience() {
     // OUT-60: only a projector window or an active NDI sender is an audience. The desk's Live
     // monitor is a tap; if it counted, the "go live with no audience?" question could never fire.
     let svc = service();
-    svc.configure(OutputId(1), OutputConfig { main: true, ..tap(AlphaMode::None, theme::CLASSIC_DARK) }).unwrap();
+    svc.configure(OutputId(1), tap(AlphaMode::None, theme::CLASSIC_DARK)).unwrap();
     svc.submit(john(1));
     frame_for(&svc, OutputId(1), 1);
     assert_eq!(svc.status()[0].state, SinkState::Live, "the tap itself is running");
@@ -388,35 +429,4 @@ fn an_ndi_name_is_reserved_while_its_output_is_still_starting() {
     }
     assert_eq!(clashes.load(Relaxed), 0, "two outputs held the same NDI name at once");
     Arc::try_unwrap(svc).ok().expect("workers are done").shutdown();
-}
-
-#[test]
-fn a_lower_third_beside_a_full_screen_main_output_is_never_clipped() {
-    // OUT-07: the page split is shared by every output. It used to be made for the main output
-    // alone: eight ordinary verses were one page on a full-screen projector, and the lower-third
-    // NDI output showing that same page cut off its last lines.
-    let svc = service();
-    svc.configure(OutputId(1), OutputConfig { main: true, theme: theme::CLASSIC_DARK.into(), ..OutputConfig::tap(640, 360, AlphaMode::None) }).unwrap();
-    let text = "For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life.";
-    let first = PassageRef::new(43, 3, 1).unwrap();
-    let verses: Vec<LiveVerse> = (1..=8).map(|v| LiveVerse { verse: PassageRef::new(43, 3, v).unwrap(), primary: text.into(), secondary: None }).collect();
-    let content = LiveContent::Scripture { passage: Passage::range(first, 8).unwrap(), primary: TranslationCode::new("KJV").unwrap(), secondary: None, verses };
-    svc.submit(Arc::new(ProgramState { live: Live { rev: PresentRev(1), content, by_operator: true }, on_air: true, black: false }));
-    assert_eq!(frame_for(&svc, OutputId(1), 1).pages, 1, "alone, the projector shows it on one page");
-    // Add the lower third: the picture on air is re-paged at once, identically on both outputs.
-    svc.configure(OutputId(2), OutputConfig { theme: theme::LOWER_THIRDS.into(), ..OutputConfig::tap(640, 360, AlphaMode::Straight) }).unwrap();
-    let lower = frame_for(&svc, OutputId(2), 1);
-    let main = wait_for(Duration::from_secs(20), || svc.latest_frame(OutputId(1)).filter(|f| f.pages > 1));
-    assert!(lower.pages >= 2, "the lower third cannot hold eight verses on one page");
-    assert_eq!(main.pages, lower.pages, "every output shows the same page split");
-    // Nothing spills out of the lower third's band on any page: above the band the keyed frame
-    // stays transparent, and so does the margin below it.
-    for page in 0..lower.pages {
-        svc.set_page(PresentRev(1), page as usize);
-        let f = if page == 0 { lower.clone() } else { wait_for(Duration::from_secs(10), || svc.latest_frame(OutputId(2)).filter(|f| f.page == page)) };
-        assert_eq!(f.pages, lower.pages);
-        assert_eq!(f.pixel(320, 359), Some([0, 0, 0, 0]), "page {page}");
-        assert_eq!(f.pixel(320, 100), Some([0, 0, 0, 0]), "page {page}");
-    }
-    svc.shutdown();
 }

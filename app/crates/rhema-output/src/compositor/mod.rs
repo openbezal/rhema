@@ -26,10 +26,9 @@ mod mailbox;
 mod picture;
 mod watchdog;
 
-pub use health::{Health, Problem};
+pub use health::{Health, Parts, Problem};
 pub use mailbox::Fault;
 pub use watchdog::Limits;
-pub(crate) use health::PageInfo;
 pub(crate) use mailbox::{Binding, Desired, Mailbox};
 use mailbox::Job;
 
@@ -50,9 +49,9 @@ impl LookKey {
     }
 }
 
-/// A theme and size that every page must fit (OUT-07).
+/// What decides how an output splits a long verse (OUT-07).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PageLook {
+pub struct PartLook {
     pub theme: String,
     pub width: u32,
     pub height: u32,
@@ -70,7 +69,7 @@ pub struct CompositorStats {
     pub(crate) recoveries: AtomicU64,
 }
 
-/// Called (from the compositor's threads) after pages, health or frames change.
+/// Called (from the compositor's threads) after parts, health or frames change.
 pub type OnChange = Arc<dyn Fn() + Send + Sync>;
 
 /// What the compositor, its watchdog and the service share.
@@ -78,8 +77,8 @@ pub(crate) struct Shared {
     pub mail: Mailbox,
     pub stats: CompositorStats,
     pub safe: Arc<Theme>,
-    /// Problem, cut-off outputs and pages; written by the two compositor threads only.
-    info: Mutex<(Option<Problem>, Vec<OutputId>, PageInfo)>,
+    /// Problem, cut-off outputs and parts; written by the two compositor threads only.
+    info: Mutex<(Option<Problem>, Vec<OutputId>, Parts)>,
     on_change: Option<OnChange>,
 }
 
@@ -89,7 +88,7 @@ impl Shared {
             mail: Mailbox::new(builtin_themes()),
             stats: CompositorStats::default(),
             safe: Arc::new(Theme::safe()),
-            info: Mutex::new((None, Vec::new(), PageInfo { pages: 1, ..PageInfo::default() })),
+            info: Mutex::new((None, Vec::new(), Parts::default())),
             on_change,
         })
     }
@@ -98,8 +97,8 @@ impl Shared {
         let g = self.info.lock();
         Health { problem: g.0, recoveries: self.stats.recoveries.load(Relaxed), cut_off: g.1.clone() }
     }
-    pub fn pages(&self) -> PageInfo {
-        self.info.lock().2
+    pub fn parts(&self) -> Parts {
+        self.info.lock().2.clone()
     }
     fn set_problem(&self, p: Option<Problem>) {
         self.info.lock().0 = p;
@@ -199,9 +198,8 @@ struct Shown {
     problem: Option<Problem>,
 }
 
-/// What a page split depends on: the content, and the theme and size of every Look (the main
-/// output's first).
-type PageKey = (PresentRev, Vec<(String, u64, u32, u32)>);
+/// Theme id and revision, and size: what a split depends on besides the content.
+type SplitKey = (String, u64, u32, u32);
 
 /// How long after a picture failed completely to try it again.
 const RETRY: std::time::Duration = std::time::Duration::from_secs(1);
@@ -212,7 +210,8 @@ struct Compositor {
     looks: HashMap<LookKey, LookState>,
     next_look: u32,
     gpu: Option<Arc<Gpu>>,
-    pagination: Option<(PageKey, Option<Pagination>)>,
+    /// How each kind of output splits what is Live at this revision.
+    splits: (PresentRev, HashMap<SplitKey, Option<Arc<Pagination>>>),
 }
 
 /// After a restart nothing is on air: outputs open in Clear (OUT-65).
@@ -232,7 +231,7 @@ enum DrawError {
 
 impl Compositor {
     fn new(shared: Arc<Shared>, epoch: u64) -> Self {
-        Compositor { shared, epoch, looks: HashMap::new(), next_look: 1, gpu: None, pagination: None }
+        Compositor { shared, epoch, looks: HashMap::new(), next_look: 1, gpu: None, splits: (PresentRev(0), HashMap::new()) }
     }
 
     fn run(mut self) {
@@ -240,12 +239,12 @@ impl Compositor {
         let mut retry = None;
         while let Some(job) = self.shared.mail.take(self.epoch, seen, retry) {
             seen = job.seq;
-            let before = (self.shared.health(), self.shared.pages());
+            let before = (self.shared.health(), self.shared.parts());
             let mut turn = catch_unwind(AssertUnwindSafe(|| self.turn(&job)));
             if turn.is_err() {
                 // Something outside a draw crashed. Start clean, once.
                 self.drop_gpu();
-                self.pagination = None;
+                self.splits.1.clear();
                 let again = Job { want: job.want.clone(), seq: job.seq, force: true };
                 turn = catch_unwind(AssertUnwindSafe(|| self.turn(&again)));
             }
@@ -259,7 +258,7 @@ impl Compositor {
             self.shared.set_problem(problem);
             let _ = catch_unwind(AssertUnwindSafe(|| self.check_text(&job)));
             self.shared.mail.finish(self.epoch, seen);
-            if job.force || before != (self.shared.health(), self.shared.pages()) {
+            if job.force || before != (self.shared.health(), self.shared.parts()) {
                 self.shared.changed();
             }
         }
@@ -269,38 +268,22 @@ impl Compositor {
         want.themes.get(id).cloned().unwrap_or_else(|| self.shared.safe.clone())
     }
 
-    /// The Looks whose pages are shared, the main output's first.
-    fn page_looks(&self, want: &Desired) -> Vec<(Arc<Theme>, u32, u32)> {
-        let mut looks: Vec<PageLook> = want.page_looks.clone();
-        if looks.is_empty() {
-            let look = |b: &Binding| PageLook { theme: b.look.theme.clone(), width: b.look.width, height: b.look.height };
-            looks.extend(want.bindings.iter().filter(|b| b.main).chain(want.bindings.iter().filter(|b| !b.main)).map(look));
+    /// How a Look splits what is Live, by its own theme and size (OUT-07). Kept until Live
+    /// changes, so stepping through the parts measures nothing again.
+    fn split(&mut self, want: &Desired, theme: &Theme, width: u32, height: u32) -> Option<Arc<Pagination>> {
+        let rev = want.state.live.rev;
+        if self.splits.0 != rev {
+            self.splits = (rev, HashMap::new());
         }
-        let mut out: Vec<(Arc<Theme>, u32, u32)> = Vec::new();
-        for l in looks {
-            let t = self.theme(want, &l.theme);
-            if !out.iter().any(|(o, w, h)| o.id == t.id && (*w, *h) == (l.width, l.height)) {
-                out.push((t, l.width, l.height));
-            }
-        }
-        out
+        let key = (theme.id.clone(), theme.rev, width, height);
+        let content = &want.state.live.content;
+        self.splits.1.entry(key).or_insert_with(|| Pagination::compute(content, theme, width, height, &RuneMeasurer).map(Arc::new)).clone()
     }
 
-    /// Page breaks against the main output's theme and size, with enough pages that every
-    /// other output can show them too (OUT-07); cached per content rev and set of Looks.
-    fn pagination(&mut self, want: &Desired) -> Option<Pagination> {
-        let looks = self.page_looks(want);
-        let key: PageKey = (want.state.live.rev, looks.iter().map(|(t, w, h)| (t.id.clone(), t.rev, *w, *h)).collect());
-        if let Some((k, p)) = &self.pagination
-            && *k == key
-        {
-            return p.clone();
-        }
-        let ((theme, w, h), others) = looks.split_first()?;
-        let others: Vec<(&Theme, u32, u32)> = others.iter().map(|(t, w, h)| (&**t, *w, *h)).collect();
-        let p = Pagination::compute_shared(&want.state.live.content, theme, *w, *h, &others, &RuneMeasurer);
-        self.pagination = Some((key, p.clone()));
-        p
+    /// The outputs whose parts are counted: the ones drawn for, and the ones only asked about.
+    fn counted(want: &Desired) -> Vec<(OutputId, PartLook)> {
+        let look = |l: &LookKey| PartLook { theme: l.theme.clone(), width: l.width, height: l.height };
+        want.bindings.iter().map(|b| (b.id, look(&b.look))).chain(want.count.iter().cloned()).collect()
     }
 
     /// Bring every output up to date with `job`. Returns what the operator must know.
@@ -310,16 +293,15 @@ impl Compositor {
         let mut problem = None;
         let mut todo: Vec<(LookKey, ProgramScene)> = Vec::new();
         let text_free = want.is_text_free();
-        // Words need page breaks first. Without words, page breaks (still shown to the operator
-        // as "Page 1 of 3" while Black is on) can wait until every output is dark.
-        let pages = if text_free { None } else { self.pagination(want) };
-        let page = if want.page.0 == want.state.live.rev { want.page.1 } else { 0 };
+        // Every output shows the same step; one with fewer parts stays on its last (OUT-08).
+        let step = if want.page.0 == want.state.live.rev { want.page.1 } else { 0 };
         for key in want.looks() {
             if !want.themes.contains_key(&key.theme) && !text_free {
                 problem = Some(Problem::PlainTheme);
             }
             let theme = self.theme(want, &key.theme);
-            let mut scene = ProgramScene::derive(&want.state, &theme, &key.spec(), pages.as_ref(), page);
+            let parts = if text_free { None } else { self.split(want, &theme, key.width, key.height) };
+            let mut scene = ProgramScene::derive(&want.state, &theme, &key.spec(), parts.as_deref(), step);
             if let Background::Image { asset, .. } = &theme.background {
                 scene.image = want.images.get(asset).map(|px| BackgroundImage { asset: asset.clone(), pixels: px.clone() });
             }
@@ -353,14 +335,22 @@ impl Compositor {
                 Err(()) => return None,
             }
         }
-        let pages = if text_free { self.pagination(want) } else { pages };
-        self.set_pages(want, page, pages.as_ref());
+        self.count_parts(want);
         problem
     }
 
-    fn set_pages(&self, want: &Desired, page: usize, pages: Option<&Pagination>) {
-        let n = pages.map_or(1, Pagination::pages);
-        self.shared.info.lock().2 = PageInfo { rev: want.state.live.rev, page: page.min(n - 1), pages: n };
+    /// Count each output's parts, for the operator. Last, so that a Clear or Black is out before
+    /// anything is measured.
+    fn count_parts(&mut self, want: &Desired) {
+        let parts = Self::counted(want)
+            .into_iter()
+            .map(|(id, l)| {
+                let theme = self.theme(want, &l.theme);
+                let n = self.split(want, &theme, l.width, l.height).map_or(1, |p| p.pages());
+                (id, n.min(usize::from(u16::MAX)) as u16)
+            })
+            .collect();
+        self.shared.info.lock().2 = Parts { rev: want.state.live.rev, by_output: parts };
     }
 
     /// Draw one Look on the graphics device, falling back step by step (OUT-17, ARCH-23): a
@@ -480,11 +470,10 @@ impl Compositor {
             return;
         }
         let mut cut: Vec<OutputId> = Vec::new();
-        if let Some(p) = self.pagination(&job.want) {
-            for key in job.want.looks() {
-                if p.cuts_text(&self.theme(&job.want, &key.theme), key.width, key.height, &RuneMeasurer) {
-                    cut.extend(job.want.bindings.iter().filter(|b| b.look == key).map(|b| b.id));
-                }
+        for (id, l) in Self::counted(&job.want) {
+            let theme = self.theme(&job.want, &l.theme);
+            if self.split(&job.want, &theme, l.width, l.height).is_some_and(|p| p.cuts_text(&theme, l.width, l.height, &RuneMeasurer)) {
+                cut.push(id);
             }
         }
         self.shared.info.lock().1 = cut;
