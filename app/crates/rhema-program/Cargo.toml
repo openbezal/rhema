@@ -9,6 +9,10 @@ publish.workspace = true
 [dependencies]
 rhema-core = { workspace = true }
 rune = { workspace = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

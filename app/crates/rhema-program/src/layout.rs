@@ -1,0 +1,292 @@
+//! Deterministic scene geometry: every rect and font size is computed here, in pixels, from the
+//! theme, frame size and a [`Measurer`]. The view only turns this into Rune elements, so layout
+//! is testable headlessly and drawing uses exactly the sizes measurement chose.
+
+use crate::fit::{self, PageText};
+use crate::measure::{Measurer, Resolved};
+use crate::scene::ProgramScene;
+use crate::theme::{DualArrangement, LayoutKind, Plate, RefPosition, TextSpec, Theme, VAlign};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Rect {
+    pub fn new(x: f32, y: f32, w: f32, h: f32) -> Rect {
+        Rect { x, y, w: w.max(0.0), h: h.max(0.0) }
+    }
+    pub fn deflate(self, d: f32) -> Rect {
+        Rect::new(self.x + d, self.y + d, self.w - 2.0 * d, self.h - 2.0 * d)
+    }
+    pub fn right(&self) -> f32 {
+        self.x + self.w
+    }
+    pub fn bottom(&self) -> f32 {
+        self.y + self.h
+    }
+    pub fn contains(&self, o: &Rect) -> bool {
+        o.x >= self.x - 0.5 && o.y >= self.y - 0.5 && o.right() <= self.right() + 0.5 && o.bottom() <= self.bottom() + 0.5
+    }
+}
+
+/// Frame-level geometry for a theme at a size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Geometry {
+    pub width: f32,
+    pub height: f32,
+    /// `height / 1080`.
+    pub scale: f32,
+    pub safe: Rect,
+    /// The text block (plate rect when the theme has a plate).
+    pub block: Rect,
+    /// The block deflated by plate padding: text never leaves this box (OUT-73).
+    pub inner: Rect,
+}
+
+impl Geometry {
+    pub fn new(theme: &Theme, width: u32, height: u32) -> Geometry {
+        let (w, h) = (width as f32, height as f32);
+        let scale = h / 1080.0;
+        let s = theme.safe_area;
+        let safe = Rect::new(w * s.left, h * s.top, w * (1.0 - s.left - s.right), h * (1.0 - s.top - s.bottom));
+        let block = match theme.layout {
+            LayoutKind::FullScreen => safe,
+            LayoutKind::LowerThird { band_height } => {
+                let bh = safe.h * band_height.clamp(0.1, 1.0);
+                Rect::new(safe.x, safe.bottom() - bh, safe.w, bh)
+            }
+        };
+        let pad = theme.plate.map_or(0.0, |p| p.padding * scale);
+        Geometry { width: w, height: h, scale, safe, block, inner: block.deflate(pad) }
+    }
+}
+
+/// Body regions inside `geo.inner` once the reference takes `ref_h`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Regions {
+    pub reference: Rect,
+    pub primary: Rect,
+    pub secondary: Option<Rect>,
+}
+
+pub fn regions(theme: &Theme, geo: &Geometry, ref_h: f32, dual: bool) -> Regions {
+    let inner = geo.inner;
+    let gap = if ref_h > 0.0 { theme.reference_gap * geo.scale } else { 0.0 };
+    let body_h = (inner.h - ref_h - gap).max(0.0);
+    let (reference, body) = match theme.reference_position {
+        RefPosition::Above => (Rect::new(inner.x, inner.y, inner.w, ref_h), Rect::new(inner.x, inner.y + ref_h + gap, inner.w, body_h)),
+        RefPosition::Below => (Rect::new(inner.x, inner.bottom() - ref_h, inner.w, ref_h), Rect::new(inner.x, inner.y, inner.w, body_h)),
+    };
+    if !dual {
+        return Regions { reference, primary: body, secondary: None };
+    }
+    let share = theme.dual.primary_share.clamp(0.1, 0.9);
+    let dgap = theme.dual.gap * geo.scale;
+    let (p, s) = match theme.dual.arrangement {
+        DualArrangement::Stacked => {
+            let ph = (body.h - dgap).max(0.0) * share;
+            (Rect::new(body.x, body.y, body.w, ph), Rect::new(body.x, body.y + ph + dgap, body.w, body.h - ph - dgap))
+        }
+        DualArrangement::SideBySide => {
+            let pw = (body.w - dgap).max(0.0) * share;
+            (Rect::new(body.x, body.y, pw, body.h), Rect::new(body.x + pw + dgap, body.y, body.w - pw - dgap, body.h))
+        }
+    };
+    Regions { reference, primary: p, secondary: Some(s) }
+}
+
+/// Minimum body size before paging: `min_font_pct` of the theme size, never below the floor.
+pub fn min_size(theme: &Theme, geo: &Geometry, full: f32) -> f32 {
+    (full * theme.min_font_pct).max(theme.floor_px * geo.scale).min(full)
+}
+
+/// The reference wraps to at most two lines, then shrinks to 70 % (OUT-05). Returns its style
+/// and measured height.
+pub fn fit_reference(m: &dyn Measurer, reference: &str, theme: &Theme, geo: &Geometry) -> (Resolved, f32) {
+    let base = Resolved::from_spec(&theme.reference, geo.scale, 1.0);
+    if reference.is_empty() {
+        return (base, 0.0);
+    }
+    let w = geo.inner.w;
+    let full = base.size;
+    let mut size = full;
+    while size > full * 0.7 && m.lines(reference, &base.at(size), w) > 2 {
+        size = (size - 0.5).max(full * 0.7);
+    }
+    let style = base.at(size);
+    let h = m.measure(reference, &[], &style, w).1;
+    // Never taller than a third of the block.
+    (style, h.min(geo.inner.h / 3.0))
+}
+
+/// One positioned text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextBox {
+    /// Region the text is fitted into (clip box).
+    pub rect: Rect,
+    pub text: PageText,
+    pub style: Resolved,
+    pub spec: TextSpec,
+    /// Measured text height at `style.size` (≤ `rect.h` when `fits`).
+    pub text_h: f32,
+    pub fits: bool,
+}
+
+impl TextBox {
+    /// Top of the text inside its region, per vertical alignment.
+    pub fn text_y(&self) -> f32 {
+        let spare = (self.rect.h - self.text_h).max(0.0);
+        self.rect.y
+            + match self.spec.valign {
+                VAlign::Top => 0.0,
+                VAlign::Center => spare / 2.0,
+                VAlign::Bottom => spare,
+            }
+    }
+}
+
+/// Full scene geometry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneLayout {
+    pub geometry: Geometry,
+    pub plate: Option<(Rect, Plate)>,
+    pub reference: Option<TextBox>,
+    pub primary: Option<TextBox>,
+    pub secondary: Option<TextBox>,
+}
+
+fn fit_box(m: &dyn Measurer, rect: Rect, text: &PageText, spec: &TextSpec, theme: &Theme, geo: &Geometry) -> TextBox {
+    let base = Resolved::from_spec(spec, geo.scale, theme.verse_numbers.scale);
+    // Below the minimum only down to the floor (Shrink policy, or a page the main output's
+    // geometry split but this output's smaller box cannot hold).
+    let floor = (theme.floor_px * geo.scale).min(base.size);
+    let f = fit::fit_size(m, text, &base, rect.w, rect.h, floor, base.size);
+    let style = base.at(f.size);
+    let text_h = m.measure(&text.text, &text.marks, &style, rect.w).1;
+    TextBox { rect, text: text.clone(), style, spec: spec.clone(), text_h, fits: f.fits }
+}
+
+/// Lay out a scene. Text-free scenes (Clear / Black) have no boxes and no plate.
+pub fn layout(scene: &ProgramScene, m: &dyn Measurer) -> SceneLayout {
+    let theme = &*scene.theme;
+    let geo = Geometry::new(theme, scene.width, scene.height);
+    let Some(text) = &scene.text else {
+        return SceneLayout { geometry: geo, plate: None, reference: None, primary: None, secondary: None };
+    };
+    let (ref_style, ref_h) = fit_reference(m, &text.reference, theme, &geo);
+    let regions = regions(theme, &geo, ref_h, text.secondary.is_some());
+    let reference = (!text.reference.is_empty()).then(|| TextBox {
+        rect: regions.reference,
+        text: PageText::plain(text.reference.clone()),
+        style: ref_style,
+        spec: theme.reference.clone(),
+        text_h: ref_h,
+        fits: true,
+    });
+    // Stacked dual language with centred text: pull the two languages together around the gap
+    // instead of centring each in its half.
+    let stacked = text.secondary.is_some() && theme.dual.arrangement == DualArrangement::Stacked;
+    let mut pspec = theme.primary.clone();
+    let mut sspec = theme.secondary_spec();
+    if stacked && pspec.valign == VAlign::Center {
+        pspec.valign = VAlign::Bottom;
+    }
+    if stacked && sspec.valign == VAlign::Center {
+        sspec.valign = VAlign::Top;
+    }
+    let primary = Some(fit_box(m, regions.primary, &text.primary, &pspec, theme, &geo));
+    let secondary = match (&text.secondary, regions.secondary) {
+        (Some(s), Some(r)) => Some(fit_box(m, r, s, &sspec, theme, &geo)),
+        _ => None,
+    };
+    SceneLayout { geometry: geo, plate: theme.plate.map(|p| (geo.block, p)), reference, primary, secondary }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::measure::MonoMeasurer;
+    use crate::scene::{Backdrop, SceneText};
+
+    fn scene(theme: Theme, w: u32, h: u32, body: &str, secondary: Option<&str>) -> ProgramScene {
+        ProgramScene {
+            width: w,
+            height: h,
+            theme: Arc::new(theme),
+            backdrop: Backdrop::Theme,
+            text: Some(SceneText {
+                reference: "John 3:16 · KJV".into(),
+                primary: PageText::plain(body),
+                secondary: secondary.map(PageText::plain),
+                page: 0,
+                pages: 1,
+            }),
+            image: None,
+            stamp: None,
+        }
+    }
+
+    #[test]
+    fn boxes_stay_inside_the_safe_area_at_every_size() {
+        for (w, h) in [(1280, 720), (1920, 1080), (3840, 2160)] {
+            for theme in Theme::builtins() {
+                let l = layout(&scene(theme.clone(), w, h, "For God so loved the world, that he gave his only begotten Son.", Some("Nítorí Ọlọ́run fẹ́ aráyé.")), &MonoMeasurer);
+                let safe = l.geometry.safe;
+                for b in [&l.reference, &l.primary, &l.secondary].into_iter().flatten() {
+                    assert!(safe.contains(&b.rect), "{} {w}x{h}: {:?} outside {:?}", theme.id, b.rect, safe);
+                    assert!(b.fits);
+                    assert!(b.text_h <= b.rect.h + 0.5);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn text_scales_with_frame_height() {
+        let a = layout(&scene(Theme::classic_dark(), 1920, 1080, "Jesus wept.", None), &MonoMeasurer);
+        let b = layout(&scene(Theme::classic_dark(), 1280, 720, "Jesus wept.", None), &MonoMeasurer);
+        let (sa, sb) = (a.primary.unwrap().style.size, b.primary.unwrap().style.size);
+        assert!((sb - sa * 720.0 / 1080.0).abs() < 1.0, "{sa} vs {sb}");
+    }
+
+    #[test]
+    fn dual_regions_respect_share_and_gap() {
+        let mut t = Theme::classic_dark();
+        t.dual.primary_share = 0.6;
+        let l = layout(&scene(t, 1920, 1080, "aaa", Some("bbb")), &MonoMeasurer);
+        let (p, s) = (l.primary.unwrap().rect, l.secondary.unwrap().rect);
+        assert!(p.bottom() < s.y, "stacked with a gap");
+        let ratio = p.h / (p.h + s.h);
+        assert!((ratio - 0.6).abs() < 0.01, "{ratio}");
+        let lt = layout(&scene(Theme::lower_thirds(), 1920, 1080, "aaa", Some("bbb")), &MonoMeasurer);
+        let (p, s) = (lt.primary.unwrap().rect, lt.secondary.unwrap().rect);
+        assert!(p.right() < s.x, "lower third puts languages side by side");
+    }
+
+    #[test]
+    fn long_reference_wraps_then_shrinks_to_70_percent() {
+        let mut t = Theme::classic_dark();
+        t.reference.size = 200.0;
+        let geo = Geometry::new(&t, 1920, 1080);
+        let long = "Song of Solomon 2:10–13 · NKJV · YOR and a deliberately long reference string";
+        let (style, h) = fit_reference(&MonoMeasurer, long, &t, &geo);
+        assert!(style.size >= 140.0 - 0.01 && style.size < 200.0, "{}", style.size);
+        assert!(h <= geo.inner.h / 3.0 + 0.01);
+    }
+
+    #[test]
+    fn plate_padding_deflates_the_text_box() {
+        let t = Theme::lower_thirds();
+        let l = layout(&scene(t.clone(), 1920, 1080, "aaa", None), &MonoMeasurer);
+        let (plate, p) = l.plate.unwrap();
+        let pad = p.padding;
+        assert!(l.primary.as_ref().unwrap().rect.x >= plate.x + pad - 0.01);
+        assert!(l.primary.unwrap().rect.bottom() <= plate.bottom() - pad + 0.01);
+    }
+}
