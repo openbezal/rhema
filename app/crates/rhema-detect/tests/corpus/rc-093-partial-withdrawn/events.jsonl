@@ -1,0 +1,6 @@
+{ "t_ms": 0, "kind": "partial", "utt": 1, "seq": 1, "text": "John 3:16" }
+{ "t_ms": 100, "kind": "partial", "utt": 1, "seq": 2, "text": "John 3:16" }
+{ "t_ms": 800, "kind": "final", "utt": 1, "text": "John 3:18" }
+{ "t_ms": 5000, "kind": "partial", "utt": 2, "seq": 1, "text": "Romans 8:28" }
+{ "t_ms": 5500, "kind": "partial", "utt": 2, "seq": 2, "text": "Romans 8:28" }
+{ "t_ms": 6000, "kind": "final", "utt": 2, "text": "Romans 8:28" }

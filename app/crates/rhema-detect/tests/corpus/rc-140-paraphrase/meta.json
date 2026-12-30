@@ -1,0 +1,2 @@
+{ "format": "rhema-replay/1", "name": "rc-140-paraphrase", "primary_translation": "KJV",
+  "installed": ["KJV"], "settings": { "auto": true }, "source": "fix #115, #126; RC-140 – RC-144" }

@@ -1,0 +1,5 @@
+{ "list": "direct", "must_not": [{ "book": "OBA" }, { "book": "TIT" }, { "book": "1KI", "chapter": 8 }] }
+{ "after": "utt:3", "list": "direct", "must": ["1KI 18:6"] }
+{ "after": "utt:5", "list": "direct", "must": ["1KI 18:7"] }
+{ "after": "utt:6", "list": "direct", "none": true }
+{ "at_end": true, "reading": "1KI 18:7", "history_max": 5, "buffer_max": 8192 }
