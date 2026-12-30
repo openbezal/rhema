@@ -413,6 +413,11 @@ impl Run<'_> {
             self.touched_park = true;
             self.emit(p.book, p.chapter, n, r, 0.92, Origin::Parked);
         } else if let Some(c) = self.cand_fresh() {
+            // DET-41: a bare name never replaces Established context. "Obadiah was the governor"
+            // then "6." under 1 Kings 18 resolves nothing (#175), like "chapter C" below.
+            if self.est_fresh().is_some_and(|e| e.book != c.book) {
+                return;
+            }
             self.touched_cand = true;
             if canon::book(c.book).is_some_and(|b| b.chapters == 1) {
                 self.emit(c.book, 1, n, r, 0.90, Origin::Parked);
