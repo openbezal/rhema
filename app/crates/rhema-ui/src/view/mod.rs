@@ -5,6 +5,7 @@ pub use bible::{LIST_KEY, verse_key};
 mod detections;
 mod hearing;
 mod screens;
+pub mod themes;
 mod widgets;
 
 use rhema_core::{Action, OperatorVia};
@@ -75,6 +76,7 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let (w, hgt) = cx.window_size();
     let lead = cx.chrome_insets().leading;
     let body = match s.ui.product {
+        _ if s.themes.is_open() => themes::screen(s, w, (hgt - sp::TOP_BAR - sp::S2).max(0.0)),
         Product::Bible => desk_columns(s, w, hgt),
         Product::Songs => coming_soon("Songs"),
         Product::Streaming => coming_soon("Streaming"),
@@ -87,6 +89,7 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .child(atmos(w, hgt))
         .child(top_bar(s, lead))
         .child(body.grow(1.0).min_h(0.0));
+    root = root.children(themes::overlays(s, w, hgt));
     if s.ui.help_open {
         root = root.child(help_sheet());
     }
@@ -129,7 +132,7 @@ fn top_bar(s: &AppState, lead: f32) -> El {
             .children((0..3).map(|_| dot(12.0, t.dot)))
     };
     let product = |label: &'static str, p: Product| {
-        let on = s.ui.product == p;
+        let on = s.ui.product == p && !s.themes.is_open();
         let mut item = row()
             .key(format!("product-{}", label.to_lowercase()))
             .role("tab")
@@ -146,7 +149,7 @@ fn top_bar(s: &AppState, lead: f32) -> El {
                     .color(if on { t.ink } else { t.mute })
                     .group_color(if on { t.ink } else { t.soft }),
             )
-            .on_press(move |s: &mut AppState| s.ui.product = p);
+            .on_press(move |s: &mut AppState| themes::to_product(s, p));
         if on {
             item = item.fill(t.raise).box_shadow(rune::Shadow {
                 x: 0.0,
@@ -287,12 +290,12 @@ fn top_bar(s: &AppState, lead: f32) -> El {
             button(
                 Some("Themes"),
                 Some(&icons::PALETTE),
-                Variant::Quiet,
+                if s.themes.is_open() { Variant::Neutral } else { Variant::Quiet },
                 Size::Regular,
             )
             .key("themes")
             .help("Themes")
-            .on_press(|s: &mut AppState| s.toast("Themes are not built yet")),
+            .on_press(themes::toggle),
         )
         .child(
             button(None, Some(&icons::GEAR), Variant::Quiet, Size::Regular)

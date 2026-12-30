@@ -10,11 +10,13 @@
 mod bible;
 mod demo;
 mod effects;
+mod services;
 
 use std::sync::Arc;
 
 use rhema_core::Core;
-use rhema_ui::{AppState, BibleView, Services, keymap, theme};
+use rhema_ui::{AppState, BibleView, Services, keymap, theme, themes};
+use services::themes::{Library, MemoryStore, demo as demo_themes};
 use rune::{App, AppSpec, Titlebar};
 
 /// The real Bible if it can be found and opened, else the built-in sample and the reason.
@@ -51,8 +53,10 @@ fn state(with_demo: bool) -> AppState {
         effects: Box::new(effects::Runner {
             output: effects::StubSink::default(),
         }),
+        themes: Box::new(Library::new(MemoryStore::default())),
     };
     let mut s = AppState::new(Core::new(primary), services);
+    themes::publish(&mut s, None);
     if let Some(msg) = problem {
         s.toast(msg);
     }
@@ -72,11 +76,13 @@ pub fn app(with_demo: bool) -> App<AppState> {
         fonts: theme::FONTS,
         families: theme::FAMILIES,
         poll: Some(rhema_ui::poll),
-        scenes: &[("demo", demo::seed)],
+        scenes: &[("demo", demo::seed), ("themes", demo_themes::gallery), ("theme-builder", demo_themes::builder)],
         ..AppSpec::new("Rhema", (1512.0, 945.0), init, rhema_ui::desk)
     };
     App::new_with(spec, move || state(with_demo))
         .on_key_capture(keymap::on_key)
+        .on_close_request(themes::on_close_request)
+        .on_quit_request(themes::on_quit_request)
         .titlebar(Titlebar::new(56.0))
 }
 

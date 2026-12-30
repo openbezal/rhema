@@ -60,9 +60,6 @@ pub struct Tokens {
     pub screen_rose: Color,
     pub screen_blue: Color,
     pub screen_green: Color,
-    /// The squares behind a see-through theme, in the operator window only (OUT-81).
-    pub checker_a: Color,
-    pub checker_b: Color,
     /// Alignment guides and safe-area lines over a theme being edited: visible on any theme.
     pub guide: Color,
     pub guide_edge: Color,
@@ -110,14 +107,15 @@ pub static NAVE: LazyLock<Tokens> = LazyLock::new(|| Tokens {
     screen_rose: hex(0x7a1f3aff),
     screen_blue: hex(0x1f3f7aff),
     screen_green: hex(0x1f6a52ff),
-    checker_a: hex(0x2a272eff),
-    checker_b: hex(0x34303aff),
     guide: hex(0x7aa2ffff),
     guide_edge: hex(0x0000008c),
     atmos_rose: hex(0x7a1f3a34),
     atmos_blue: hex(0x1f3f7a34),
     atmos_green: hex(0x1f6a522c),
 });
+
+/// The two squares behind a see-through theme, in the operator window only (OUT-81), as RGBA.
+pub const CHECKER: [[u8; 4]; 2] = [[0x2a, 0x27, 0x2e, 0xff], [0x34, 0x30, 0x3a, 0xff]];
 
 /// The placeholder program look drawn in the monitors until the compositor frame lands
 /// (04-outputs). Output theme colours, not operator tokens.

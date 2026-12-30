@@ -967,8 +967,14 @@ version = "0.1.0"
 dependencies = [
  "rhema-bible",
  "rhema-core",
+ "rhema-output",
+ "rhema-program",
  "rhema-ui",
  "rune",
+ "serde",
+ "serde_json",
+ "sha2",
+ "uuid",
 ]
 
 [[package]]

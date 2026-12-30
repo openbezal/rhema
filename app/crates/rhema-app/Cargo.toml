@@ -16,8 +16,16 @@ path = "src/main.rs"
 [dependencies]
 rhema-bible = { workspace = true }
 rhema-core = { workspace = true }
+rhema-program = { workspace = true }
 rhema-ui = { workspace = true }
 rune = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+rhema-output = { workspace = true }
 
 [lints]
 workspace = true

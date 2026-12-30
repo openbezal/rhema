@@ -187,5 +187,6 @@ pub fn seed(s: &mut AppState) {
     s.ui.reveal = Some(rhema_ui::Reveal::if_hidden(rhema_ui::verse_key(
         PassageRef::new(1, 1, 9).expect("canonical"),
     )));
+    crate::services::themes::demo::seed(s);
     s.ui.toast = None;
 }

@@ -6,6 +6,7 @@ use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 mod keyboard;
 mod paraphrases;
+mod themes;
 
 fn v(book: u8, chapter: u16, verse: u16) -> Passage {
     Passage::verse(PassageRef::new(book, chapter, verse).unwrap())

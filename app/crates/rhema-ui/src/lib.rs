@@ -23,23 +23,27 @@ use rune::{TextEdit, Tx};
 
 pub use bible::BibleView;
 pub use listening::Listening;
-pub use view::{LIST_KEY, columns, desk, verse_key};
+pub use view::{LIST_KEY, columns, desk, themes, verse_key};
 
 /// Where effects go: the effect runner in `rhema-app` (a stub sink until `rhema-output` lands).
 pub trait EffectSink {
     fn run(&mut self, effects: Vec<Effect>);
+    /// The saved themes changed (at start-up, and after every save, rename, import or delete).
+    fn themes_changed(&mut self, _: themes::ThemesChanged) {}
 }
 
 /// Long-lived handles the desk calls into.
 pub struct Services {
     pub bible: Arc<dyn BibleView + Send + Sync>,
     pub effects: Box<dyn EffectSink>,
+    pub themes: Box<dyn themes::ThemeLibrary>,
 }
 
 /// The Rune app state: one `Core`, view-local UI state, the listening bar and service handles.
 pub struct AppState {
     pub core: Core,
     pub ui: UiState,
+    pub themes: themes::ThemesState,
     pub listening: Listening,
     /// The feed clock (the app clock while running; fixed in snapshots). Every `Core` input is
     /// stamped with it.
@@ -125,6 +129,7 @@ impl AppState {
         Self {
             core,
             ui: UiState::default(),
+            themes: themes::ThemesState::default(),
             listening: Listening::default(),
             now: Millis(0),
             services,
