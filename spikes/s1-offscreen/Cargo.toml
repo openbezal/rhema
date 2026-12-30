@@ -1,0 +1,11 @@
+[package]
+name = "s1-offscreen"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune.git", rev = "df5f7f73" }
+
+[profile.release]
+debug = false
