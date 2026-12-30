@@ -187,12 +187,16 @@ fn lower_third_keys_over_transparency() {
 
 #[test]
 fn probe_stamp_round_trips() {
-    let mut stage = Stage::new(1280, 720, None).unwrap();
-    for v in [0u16, 1, 0xBEEF, 0xFFFF] {
-        let mut scene = ProgramScene::compose(&state(LiveContent::Cleared(ClearMode::Black), true, false), &Arc::new(Theme::classic_dark()), &LookSpec::opaque(1280, 720), 0, &RuneMeasurer);
-        scene.stamp = Some(v);
-        let f = stage.render(Arc::new(scene)).unwrap();
-        assert_eq!(decode_stamp(&f.bytes, 1280 * 4, 720), Some(v));
+    // Heights where a block is not a whole number of pixels used to decode the wrong block for
+    // the high bits (the decoder truncated the block size before multiplying).
+    for (w, h) in [(1280u32, 720u32), (854, 480), (640, 360), (1366, 768), (1920, 1080)] {
+        let mut stage = Stage::new(w, h, None).unwrap();
+        for v in [0u16, 1, 0xBEEF, 0xFFFF, 0x8000, 0x5555, 0xAAAA] {
+            let mut scene = ProgramScene::compose(&state(LiveContent::Cleared(ClearMode::Black), true, false), &Arc::new(Theme::classic_dark()), &LookSpec::opaque(w, h), 0, &RuneMeasurer);
+            scene.stamp = Some(v);
+            let f = stage.render(Arc::new(scene)).unwrap();
+            assert_eq!(decode_stamp(&f.bytes, w as usize * 4, h), Some(v), "{w}x{h} stamp {v:#06x}");
+        }
     }
 }
 
