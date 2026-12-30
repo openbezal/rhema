@@ -3,7 +3,12 @@
 
 use crate::services::themes::demo as demo_themes;
 use rhema_ui::AppState;
-use rhema_ui::data::{Dialog, NewSession, SessionCounts, SessionFormat, SummaryKind, SummaryLine};
+use rhema_ui::data::{
+    self, Dialog, NewSession, RemoteCommand, RemoteSettings, RemoteState, Secret, SessionCounts, SessionFormat,
+    SummaryKind, SummaryLine,
+};
+use rhema_ui::listening::Bar;
+use rhema_ui::settings::{self, KeyCheck, KeyState, MicChoice, MicInfo, MicOptions, MicTest, Section};
 
 use crate::demo;
 
@@ -15,7 +20,38 @@ pub const SCENES: &[Scene] = &[
     ("blocked", demo::blocked),
     ("themes", demo_themes::gallery),
     ("theme-builder", demo_themes::builder),
-    ("import", |s| open(s, Dialog::Import { has_key: true, move_key: true })),
+    ("settings", |s| settings(s, Section::Listening)),
+    ("settings-no-key", |s| {
+        settings(s, Section::Listening);
+        s.ui.settings.key = KeyState::Missing;
+        s.ui.settings.test = MicTest::Off;
+    }),
+    ("settings-verses", |s| settings(s, Section::Verses)),
+    ("settings-remote", |s| settings(s, Section::Remote)),
+    ("settings-remote-ask", |s| {
+        settings(s, Section::Remote);
+        s.ui.data.remote.other_devices = false;
+        s.ui.settings.ask_network = true;
+    }),
+    ("settings-remote-off", |s| {
+        settings(s, Section::Remote);
+        s.ui.data.remote = RemoteSettings::default();
+        s.ui.data.remote_state = RemoteState::Off;
+        s.ui.data.commands.clear();
+    }),
+    ("settings-data", |s| settings(s, Section::Data)),
+    ("settings-shortcuts", |s| settings(s, Section::Shortcuts)),
+    ("settings-about", |s| settings(s, Section::About)),
+    ("import", |s| {
+        open(
+            s,
+            Dialog::Import {
+                has_key: true,
+                move_key: true,
+                later: false,
+            },
+        )
+    }),
     ("import-summary", |s| open(s, summary())),
     ("choose-translation", |s| {
         let reason = "MSG is not installed. Pick the one to show on screen instead.".into();
@@ -36,6 +72,68 @@ pub const SCENES: &[Scene] = &[
         s.ui.data.not_saving = Some("database or disk is full".into());
     }),
 ];
+
+/// Settings as a church that has been running for a while sees them. Everything here is made up.
+fn settings(s: &mut AppState, section: Section) {
+    demo::seed(s);
+    s.ui.data.folder = Some("/Users/media/Library/Application Support/Rhema".into());
+    s.ui.data.old_app = true;
+    if section == Section::Listening {
+        s.core.listening = false;
+        s.core.run = None;
+        s.listening.bar = Bar::Stopped { ms: 1_452_000 };
+    }
+    let mic = |name: &str, channels, is_default| MicInfo {
+        id: format!("coreaudio:{name}"),
+        name: name.into(),
+        channels,
+        is_default,
+    };
+    s.ui.mic = MicOptions {
+        device: Some(MicChoice { id: "coreaudio:Scarlett 2i2 USB".into(), name: "Scarlett 2i2 USB".into() }),
+        gain: 35,
+        ..MicOptions::default()
+    };
+    data::set_remote(
+        s,
+        RemoteSettings { http: true, osc: true, other_devices: true,
+            osc_from: vec![[192, 168, 1, 31].into()], ..RemoteSettings::default() },
+    );
+    s.ui.data.remote_state = RemoteState::On {
+        http: Some("0.0.0.0:8080".into()),
+        osc: Some("0.0.0.0:8000".into()),
+        host: Some("192.168.1.24".into()),
+        token: Some(Secret::new("demo-code")),
+    };
+    // A minute of a service, newest last.
+    for (at, way, command, said) in [
+        (0, "HTTP", "on_air", "applied"),
+        (9, "HTTP", "show", "applied"),
+        (21, "OSC", "next", "applied"),
+        (30, "OSC", "next", "applied"),
+        (38, "HTTP", "previous", "rejected: nothing before this verse"),
+        (52, "HTTP", "clear", "applied"),
+    ] {
+        s.ui.data.received(RemoteCommand {
+            at_ms: 1_798_362_120_000 + at * 1000,
+            way: way.into(),
+            from: if way == "OSC" { "192.168.1.31" } else { "192.168.1.40" }.into(),
+            command: command.into(),
+            said: said.into(),
+        });
+    }
+    settings::open(s, section);
+    let ui = &mut s.ui.settings;
+    ui.key = KeyState::Saved;
+    ui.key_check = KeyCheck::Good;
+    ui.mics = Some(Ok(vec![
+        mic("MacBook Pro Microphone", 1, true),
+        mic("Scarlett 2i2 USB", 2, false),
+        mic("X32 Mixer", 32, false),
+    ]));
+    ui.test = MicTest::On("Scarlett 2i2 USB".into());
+    ui.meter.set(0.58);
+}
 
 fn open(s: &mut AppState, d: Dialog) {
     demo::seed(s);

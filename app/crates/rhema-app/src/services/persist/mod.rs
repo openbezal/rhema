@@ -14,15 +14,17 @@ use std::sync::mpsc::{self, Sender, SyncSender};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use rhema_core::{Core, Effect, Millis, QueueItem};
 use rhema_core::feeds::Card;
+use rhema_core::{Core, Effect, Millis, QueueItem};
 use rhema_store::journal::{EventKind, Pending};
 use rhema_ui::BibleView;
 use rhema_ui::data::DataRequest;
-use rune::credentials::Credentials;
+use rhema_ui::settings::Options;
 use serde_json::Value;
 
 use super::Emit;
+use super::keys::KeyStore;
+use super::themes::disk::Shelf;
 use prefs::Prefs;
 
 /// How long the app waits at quit for the last writes.
@@ -36,7 +38,9 @@ pub struct Config {
     pub logs: PathBuf,
     /// The previous app's data folder; only ever read.
     pub old_app: PathBuf,
-    pub keys: Credentials,
+    pub keys: KeyStore,
+    /// The themes in memory, shared with the theme library.
+    pub themes: Shelf,
     /// Names of the connected microphones.
     pub microphones: fn() -> Vec<String>,
     /// False on the built-in sample Bible: its one translation says nothing about the saved choice.
@@ -50,7 +54,12 @@ enum Msg {
     /// `Core` began a new session.
     Reset(u64),
     Request(DataRequest),
-    Diagnostics { path: PathBuf, status: Value },
+    /// The themes on the shelf changed.
+    Themes,
+    Diagnostics {
+        path: PathBuf,
+        status: Value,
+    },
     Quit(SyncSender<()>),
 }
 
@@ -70,6 +79,8 @@ pub struct Persist {
     thread: Option<JoinHandle<()>>,
     bible: Arc<dyn BibleView + Send + Sync>,
     seen: Seen,
+    /// Saved settings that `Core` does not hold.
+    options: Options,
     /// Saved preferences are in `Core`, so what it holds now is worth saving.
     armed: bool,
     /// A new session just began: what is on the desk belongs to nobody.
@@ -89,6 +100,7 @@ impl Persist {
             thread: Some(thread),
             bible,
             seen: Seen::default(),
+            options: Options::default(),
             armed: false,
             fresh: false,
             rev: 0,
@@ -119,7 +131,7 @@ impl Persist {
 
     pub fn settled(&mut self, core: &Core, now: Millis) {
         if self.armed {
-            let prefs = Prefs::of(core);
+            let prefs = Prefs::of(core, &self.options);
             if self.seen.prefs.as_ref() != Some(&prefs) {
                 self.send(Msg::Prefs(prefs.clone()));
                 self.seen.prefs = Some(prefs);
@@ -177,7 +189,11 @@ impl Persist {
                 self.armed = true;
                 self.seen.prefs = None;
             }
-            DataRequest::ExportDiagnostics(path) => self.send(Msg::Diagnostics { path, status: status() }),
+            DataRequest::Options { options, .. } => self.options = options,
+            DataRequest::ExportDiagnostics(path) => self.send(Msg::Diagnostics {
+                path,
+                status: status(),
+            }),
             req => {
                 if req == DataRequest::SessionKept {
                     // Put the desk as it stands into the session that was just opened.
@@ -186,6 +202,10 @@ impl Persist {
                 self.send(Msg::Request(req));
             }
         }
+    }
+
+    pub fn themes(&self) {
+        self.send(Msg::Themes);
     }
 
     /// Writes everything out. Gives up after [`QUIT_WAIT`] so a stuck disk cannot hold the app open.

@@ -18,9 +18,9 @@ mod state;
 use std::path::Path;
 use std::sync::Arc;
 
-use rhema_core::{CardKind, Action, Input, OperatorVia};
-use rhema_program::theme::CLASSIC_DARK;
+use rhema_core::{Action, CardKind, Input, OperatorVia};
 use rhema_program::Theme;
+use rhema_program::theme::CLASSIC_DARK;
 use rune::{CloseResponse, El, FileDialogOptions, Key, KeyEvent, QuitResponse, Tx, col};
 
 pub use library::{BuiltinsOnly, ThemeLibrary, ThemesChanged};
@@ -28,7 +28,7 @@ pub use place::{Grip, Guide, Part};
 pub use sample::Sample;
 pub use state::{Ask, Builder, ColorField, Menu, OutputUse, Page, TextPart, Then, ThemesState};
 
-use crate::{AppState, Product, apply, dispatch, freeze};
+use crate::{AppState, Product, apply, dispatch, freeze, settings};
 use rhema_program::theme::LayoutKind;
 
 /// File name ending of an exported theme.
@@ -213,8 +213,10 @@ fn go(s: &mut AppState, then: Then) {
         Then::Gallery => Page::Gallery,
         _ => Page::Closed,
     };
-    if let Then::Desk(p) = then {
-        s.ui.product = p;
+    match then {
+        Then::Desk(p) => s.ui.product = p,
+        Then::Settings => settings::open(s, s.ui.settings.last),
+        _ => {}
     }
 }
 
@@ -231,7 +233,7 @@ pub(super) fn answer_leave(s: &mut AppState, keep: bool, tx: &mut Tx) {
     match then {
         Then::CloseWindow => tx.close_window(),
         Then::Quit => tx.quit(),
-        Then::Gallery | Then::Desk(_) => {}
+        Then::Gallery | Then::Desk(_) | Then::Settings => {}
     }
 }
 
@@ -467,7 +469,10 @@ fn escape(s: &mut AppState, tx: &mut Tx) {
 
 /// The Themes button in the top bar.
 pub(super) fn toggle(s: &mut AppState) {
-    if s.themes.is_open() {
+    if s.ui.settings.is_open() {
+        settings::close(s);
+        open_gallery(s);
+    } else if s.themes.is_open() {
         leave(s, Then::Desk(s.ui.product));
     } else {
         open_gallery(s);
@@ -476,6 +481,7 @@ pub(super) fn toggle(s: &mut AppState) {
 
 /// A product tab in the top bar.
 pub(super) fn to_product(s: &mut AppState, p: Product) {
+    settings::close(s);
     if s.themes.is_open() {
         leave(s, Then::Desk(p));
     } else {

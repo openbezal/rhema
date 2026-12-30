@@ -6,6 +6,7 @@ mod data;
 mod detections;
 mod hearing;
 mod screens;
+pub(crate) mod settings;
 pub mod themes;
 mod widgets;
 
@@ -13,7 +14,7 @@ use rhema_core::{Action, OperatorVia};
 use rune::{Cx, El, Tx, col, el, row, text};
 
 use crate::icons;
-use crate::keymap::{self, BINDINGS};
+use crate::keymap::{self, GROUPS};
 use crate::theme::{NAVE, h, r, sp, ty};
 use crate::{AppState, Product, Toast, dispatch, undo_clear};
 use widgets::{Size, Variant, button, dot, grow, zone};
@@ -79,6 +80,9 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let banners = data::banners(s);
     let body_h = hgt - data::BANNER * banners.len() as f32;
     let body = match s.ui.product {
+        _ if s.ui.settings.is_open() => {
+            settings::screen(s, w, (body_h - sp::TOP_BAR - sp::S2).max(0.0))
+        }
         _ if s.themes.is_open() => themes::screen(s, w, (body_h - sp::TOP_BAR - sp::S2).max(0.0)),
         Product::Bible => desk_columns(s, w, body_h),
         Product::Songs => coming_soon("Songs"),
@@ -93,7 +97,9 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .child(top_bar(s, lead))
         .children(banners)
         .child(body.grow(1.0).min_h(0.0));
-    root = root.children(themes::overlays(s, hgt));
+    root = root
+        .children(themes::overlays(s, hgt))
+        .children(settings::overlay(s));
     if s.ui.help_open {
         root = root.child(help_sheet());
     }
@@ -139,7 +145,7 @@ fn top_bar(s: &AppState, lead: f32) -> El {
             .children((0..3).map(|_| dot(12.0, t.dot)))
     };
     let product = |label: &'static str, p: Product| {
-        let on = s.ui.product == p && !s.themes.is_open();
+        let on = s.ui.product == p && !s.themes.is_open() && !s.ui.settings.is_open();
         let mut item = row()
             .key(format!("product-{}", label.to_lowercase()))
             .role("tab")
@@ -311,7 +317,11 @@ fn top_bar(s: &AppState, lead: f32) -> El {
             button(
                 Some("Themes"),
                 Some(&icons::PALETTE),
-                if s.themes.is_open() { Variant::Neutral } else { Variant::Quiet },
+                if s.themes.is_open() && !s.ui.settings.is_open() {
+                    Variant::Neutral
+                } else {
+                    Variant::Quiet
+                },
                 Size::Regular,
             )
             .key("themes")
@@ -319,11 +329,20 @@ fn top_bar(s: &AppState, lead: f32) -> El {
             .on_press(themes::toggle),
         )
         .child(
-            button(None, Some(&icons::GEAR), Variant::Quiet, Size::Regular)
-                .key("settings")
-                .label("Settings")
-                .help("Settings (⌘,)")
-                .on_press(|s: &mut AppState| s.toast("Settings are not built yet")),
+            button(
+                None,
+                Some(&icons::GEAR),
+                if s.ui.settings.is_open() {
+                    Variant::Neutral
+                } else {
+                    Variant::Quiet
+                },
+                Size::Regular,
+            )
+            .key("settings")
+            .label("Settings")
+            .help("Settings (⌘,)")
+            .on_press(settings::toggle),
         )
 }
 
@@ -429,7 +448,7 @@ fn confirm_dialog(question: &str) -> El {
 
 fn help_sheet() -> El {
     let t = &*NAVE;
-    let rows = BINDINGS.iter().map(|(k, what)| {
+    let rows = GROUPS.iter().flat_map(|(_, keys)| *keys).map(|(k, what)| {
         row()
             .gap(sp::S3)
             .child(text(*k).font(ty::META_STRONG).color(t.ink).w(72.0))

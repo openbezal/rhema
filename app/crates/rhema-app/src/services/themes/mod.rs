@@ -1,6 +1,8 @@
-//! The theme library: built-ins plus the operator's own, over a [`ThemeStore`].
+//! The theme library: built-ins plus the operator's own, over a [`ThemeStore`]: [`disk`] for real
+//! runs, [`MemoryStore`] for demos.
 
 pub mod demo;
+pub mod disk;
 mod file;
 mod store;
 #[cfg(test)]
@@ -31,17 +33,29 @@ pub struct Library<S> {
 
 impl<S: ThemeStore> Library<S> {
     pub fn new(store: S) -> Self {
-        let mut lib = Library { built_in: Theme::builtins().into_iter().map(Arc::new).collect(), own: Vec::new(), store };
-        for t in lib.store.load() {
+        let mut lib = Library {
+            built_in: Theme::builtins().into_iter().map(Arc::new).collect(),
+            own: Vec::new(),
+            store,
+        };
+        lib.read();
+        lib
+    }
+
+    fn read(&mut self) {
+        self.own.clear();
+        for t in self.store.load() {
             // A stored theme may come from an older version or a damaged file.
-            let mut t = Theme { builtin: false, ..t.sanitized() };
-            if t.id.is_empty() || lib.get(&t.id).is_some() {
+            let mut t = Theme {
+                builtin: false,
+                ..t.sanitized()
+            };
+            if t.id.is_empty() || self.get(&t.id).is_some() {
                 t.id = new_id();
             }
-            t.name = lib.unique(&t.name, &t.id);
-            lib.own.push(Arc::new(t));
+            t.name = self.unique(&t.name, &t.id);
+            self.own.push(Arc::new(t));
         }
-        lib
     }
 
     fn get(&self, id: &str) -> Option<&Arc<Theme>> {
@@ -187,6 +201,10 @@ impl<S: ThemeStore> ThemeLibrary for Library<S> {
         let id = asset.id.clone();
         self.store.add_asset(asset)?;
         Ok(id)
+    }
+
+    fn reload(&mut self) {
+        self.read();
     }
 
     fn free_name(&self, wanted: &str) -> String {

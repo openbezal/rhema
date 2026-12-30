@@ -13,6 +13,7 @@ mod paraphrases;
 mod recovery;
 mod remote;
 mod saving;
+mod settings;
 mod themes;
 
 fn v(book: u8, chapter: u16, verse: u16) -> Passage {

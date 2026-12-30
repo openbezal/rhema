@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use crate::BoxFuture;
 use crate::event::{SttEvent, SttFailure, SttStatus};
+use crate::key::ApiKey;
 use crate::provider::{
     AudioRx, Emitter, RunHandle, RunToken, SttProvider, SttRunConfig, SttStartError, SttTx,
 };
@@ -50,6 +51,10 @@ impl FakeProvider {
 impl SttProvider for FakeProvider {
     fn id(&self) -> &'static str {
         "fake"
+    }
+
+    fn check_key(&self, _: ApiKey) -> BoxFuture<'_, Result<(), SttFailure>> {
+        Box::pin(async { self.fail_start.clone().map_or(Ok(()), Err) })
     }
 
     fn start(

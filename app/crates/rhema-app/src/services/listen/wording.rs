@@ -10,6 +10,31 @@ pub const MIC_ENDED: &str = "The microphone stopped working. Check it, then pres
 pub const ENDED: &str = "Transcription stopped unexpectedly. Press Retry.";
 pub const OFFLINE: &str = "No connection to Deepgram. Trying again every 10 seconds.";
 
+pub const TEST_ENDED: &str = "The microphone stopped working. Check it and test again.";
+
+/// The same trouble, seen from the microphone test in Settings, which has no Retry.
+pub fn test_error(e: &CaptureError) -> String {
+    match e {
+        CaptureError::NoInputDevice => "No microphone found. Plug one in and test again.".into(),
+        CaptureError::DeviceUnavailable { .. } => capture_error(e),
+        _ => "The microphone could not be opened. Test again.".into(),
+    }
+}
+
+/// What Deepgram said about the key when it was checked (STT-34).
+pub fn key_check(f: &SttFailure) -> String {
+    match f {
+        SttFailure::KeyRejected => "Deepgram does not accept this key.",
+        SttFailure::NoCredit => "The key is right, but the Deepgram account has no credit left.",
+        SttFailure::DnsFailed | SttFailure::Network(_) | SttFailure::ConnectTimeout => {
+            "Deepgram could not be reached. Check the internet connection."
+        }
+        SttFailure::ServerError(_) => "Deepgram is having problems. Try again in a moment.",
+        f => return failure(f),
+    }
+    .into()
+}
+
 pub fn capture_error(e: &CaptureError) -> String {
     match e {
         CaptureError::NoInputDevice => NO_MIC.into(),

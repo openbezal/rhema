@@ -12,6 +12,7 @@ pub mod freeze;
 pub mod icons;
 pub mod keymap;
 pub mod listening;
+pub mod settings;
 pub mod theme;
 mod view;
 
@@ -129,6 +130,10 @@ pub struct UiState {
     pub clock_offset: Millis,
     /// Settings › Display › One-click live (UI-12), default off.
     pub one_click_live: bool,
+    /// The microphone listening uses.
+    pub mic: settings::MicOptions,
+    /// The Settings screen.
+    pub settings: settings::SettingsUi,
     /// Questions and banners about saved data.
     pub data: data::DataUi,
 }

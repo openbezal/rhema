@@ -10,6 +10,7 @@ use tokio::time::{Instant, sleep, sleep_until, timeout};
 use crate::BoxFuture;
 use crate::backoff::{ReconnectPolicy, status_for};
 use crate::event::{SttEvent, SttFailure, SttStatus, Word};
+use crate::key::ApiKey;
 use crate::message::{DgMessage, DgResults, parse};
 use crate::net::WsTransport;
 use crate::provider::{
@@ -264,6 +265,23 @@ impl SttProvider for DeepgramProvider {
         token: RunToken,
     ) -> BoxFuture<'_, Result<RunHandle, SttStartError>> {
         Box::pin(self.start_run(cfg, audio, events, token))
+    }
+
+    fn check_key(&self, key: ApiKey) -> BoxFuture<'_, Result<(), SttFailure>> {
+        Box::pin(async move {
+            // Deepgram answers the handshake with the key's standing, so this is the same request
+            // a run starts with, closed before any audio.
+            let req = ConnectRequest {
+                url: listen_url(&self.endpoint, "en", &[]),
+                api_key: key,
+                proxy: SttRunConfig::new(rhema_core::SessionRev(0), None).proxy,
+            };
+            let limit = self.timings.connect_timeout;
+            let mut conn = connect_with_timeout(&*self.transport, req, limit).await?;
+            // The answer is in; how the goodbye goes does not matter.
+            let _ = timeout(limit, conn.socket.close()).await;
+            Ok(())
+        })
     }
 }
 

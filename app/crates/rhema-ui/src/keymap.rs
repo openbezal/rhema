@@ -5,29 +5,63 @@
 use rhema_core::{Action, OperatorVia};
 use rune::{Key, KeyEvent, Mods, Tx};
 
-use crate::{AppState, dispatch, escape, themes, toggle_listening};
+use crate::{AppState, dispatch, escape, settings, themes, toggle_listening, view};
 
-/// Every binding, for the shortcut sheet and tooltips (UI-98).
-pub const BINDINGS: &[(&str, &str)] = &[
-    ("L", "LIVE on / off"),
-    ("B", "Black"),
-    ("C", "Clear"),
-    ("Esc", "Close · clear field · Clear screen"),
-    ("Enter", "Show Preview on screen"),
-    ("Space  →", "Next verse on screen"),
-    ("←", "Previous verse on screen"),
-    ("↑  ↓", "Move Preview"),
-    ("{  }", "Previous / next chapter on screen"),
-    ("[  ]", "Previous / next in Queue"),
-    ("1–9", "Show Nth direct reference"),
-    ("⇧1–9", "Show Nth paraphrase"),
-    ("Q", "Queue Preview"),
-    ("⇧A", "Auto"),
-    ("F", "Follow"),
-    ("S", "Start / stop listening"),
-    ("/  ⌘K", "Search the Bible"),
-    ("?", "This sheet"),
+/// Every binding by what it is for, for the shortcut sheet and Settings (UI-98).
+pub const GROUPS: &[(&str, &[(&str, &str)])] = &[
+    (
+        "On screen",
+        &[
+            ("L", "LIVE on / off"),
+            ("B", "Black"),
+            ("C", "Clear"),
+            ("Enter", "Show Preview on screen"),
+            ("Space  →", "Next verse on screen"),
+            ("←", "Previous verse on screen"),
+            ("{  }", "Previous / next chapter on screen"),
+        ],
+    ),
+    (
+        "Preview and Queue",
+        &[
+            ("↑  ↓", "Move Preview"),
+            ("Q", "Queue Preview"),
+            ("[  ]", "Previous / next in Queue"),
+            ("/  ⌘K", "Search the Bible"),
+        ],
+    ),
+    (
+        "Listening",
+        &[
+            ("S", "Start / stop listening"),
+            ("1–9", "Show Nth direct reference"),
+            ("⇧1–9", "Show Nth paraphrase"),
+            ("⇧A", "Auto"),
+            ("F", "Follow"),
+        ],
+    ),
+    (
+        "Rhema",
+        &[
+            ("Esc", "Close · clear field · Clear screen"),
+            ("⌘,", "Settings"),
+            ("?", "Shortcuts"),
+        ],
+    ),
 ];
+
+/// The theme builder's own keys, shown in Settings.
+pub const BUILDER: (&str, &[(&str, &str)]) = (
+    "Theme builder",
+    &[
+        ("⌘S", "Save the theme"),
+        ("⌘Z", "Undo"),
+        ("⇧⌘Z  ⌘Y", "Redo"),
+        ("← → ↑ ↓", "Move the selected part"),
+        ("⇧ + arrow", "Move it ten times as far"),
+        ("Esc", "Close · back to the themes"),
+    ],
+);
 
 /// Tooltip text with its shortcut: "Clear (C)".
 pub fn tip(label: &str, key: &str) -> String {
@@ -40,6 +74,18 @@ pub const SEARCH_KEY: &str = "bible-search";
 ///
 /// Rune keeps keys that belong to an input-method composition away from this hook.
 pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if matches!(ev.key, Key::Command(',')) {
+        // A question waits for its answer.
+        if !tx.key_repeat() && s.ui.confirm.is_none() && s.ui.data.dialog().is_none() {
+            view::settings::toggle(s);
+        }
+        return true;
+    }
+    if s.ui.settings.is_open()
+        && let Some(consumed) = settings::on_key(s, ev, tx)
+    {
+        return consumed;
+    }
     if s.themes.is_open()
         && let Some(consumed) = themes::on_key(s, ev, tx)
     {
