@@ -10,7 +10,8 @@ use rhema_output::probe::{SelfTest, percentile, self_test};
 
 fn runtime() -> &'static rhema_ndi::NdiRuntime {
     // Tests only: the repo's SDK copy. Release builds resolve the runtime at run time (OUT-37).
-    let local = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../sdk/ndi/macos/libndi.dylib");
+    let repo = || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../sdk/ndi/macos/libndi.dylib");
+    let local = std::env::var_os("RHEMA_NDI_RUNTIME").map_or_else(repo, PathBuf::from);
     let opts = LoadOptions { explicit: Some(local), ..Default::default() };
     rhema_ndi::loader::load(&opts).expect("NDI runtime")
 }
@@ -20,7 +21,7 @@ fn runtime() -> &'static rhema_ndi::NdiRuntime {
 fn ndi_end_to_end_latency_and_final_clear() {
     // Before anything loads the runtime: a service that cannot find it reports why, and stops
     // reporting that once the runtime is loaded (it used to show the old failure forever).
-    let lost = rhema_output::ServiceOptions { ndi: LoadOptions { explicit: Some("/nonexistent/libndi.dylib".into()), ..Default::default() } };
+    let lost = rhema_output::ServiceOptions { ndi: LoadOptions { explicit: Some("/nonexistent/libndi.dylib".into()), ..Default::default() }, ..Default::default() };
     let svc = rhema_output::OutputService::start(lost).unwrap();
     if rhema_ndi::loader::get().is_none() {
         svc.configure(rhema_output::OutputId(1), rhema_output::OutputConfig::ndi("Rhema Missing Runtime", FrameRate::Fps30, 64, 36)).unwrap();

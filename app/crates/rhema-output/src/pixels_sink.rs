@@ -1,9 +1,11 @@
 //! Projector windows and operator monitors: the compositor publishes straight into a shared
-//! Rune `Pixels` from its own thread (`set_shared_gpu_only`, spike S3); the window that shows
-//! it (`el().pixels(&px)`) is woken by Rune and uploads once. No UI-state round trip.
+//! Rune `Pixels` from its own thread (spike S3); the window that shows it (`el().pixels(&px)`)
+//! is woken by Rune and uploads once. No UI-state round trip.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+use parking_lot::Mutex;
 
 use crate::frame::Frame;
 use crate::sink::{ST_LIVE, ST_STOPPED, Sink, SinkCore, SinkSnapshot, SinkState};
@@ -11,36 +13,45 @@ use crate::slot::Offer;
 
 pub struct PixelsSink {
     pixels: rune::Pixels,
+    /// For a projector: whether its window is on a display now. `None` = an operator monitor.
+    on_display: Option<Arc<AtomicBool>>,
+    /// Held while publishing, so two threads (the compositor and its watchdog) can never leave
+    /// the older of two pictures in `pixels`, and nothing is published after `stop`.
+    publish: Mutex<()>,
     core: SinkCore,
 }
 
 impl PixelsSink {
-    pub fn new(pixels: rune::Pixels) -> Self {
+    pub fn new(pixels: rune::Pixels, on_display: Option<Arc<AtomicBool>>) -> Self {
         let core = SinkCore::new();
         core.state.store(ST_LIVE, Relaxed);
-        PixelsSink { pixels, core }
+        PixelsSink { pixels, on_display, publish: Mutex::new(()), core }
     }
 }
 
 impl Sink for PixelsSink {
     fn submit(&self, frame: Arc<Frame>) -> Offer {
-        if self.core.state.load(Relaxed) == ST_STOPPED {
-            return Offer::Stale;
-        }
         let outcome = self.core.slot.offer(frame);
-        if matches!(outcome, Offer::Accepted | Offer::Coalesced)
-            && let Some(f) = self.core.slot.take()
-        {
-            // Publish with the slot lock released; Pixels does its own synchronisation.
-            let t = std::time::Instant::now();
-            self.pixels.set_shared_gpu_only(f.width, f.height, f.pixels.clone());
-            self.core.last_send_us.store(t.elapsed().as_micros() as u64, Relaxed);
-            self.core.sent.fetch_add(1, Relaxed);
+        if matches!(outcome, Offer::Accepted | Offer::Coalesced) {
+            let _turn = self.publish.lock();
+            if self.core.state.load(Relaxed) == ST_STOPPED {
+                return Offer::Stale;
+            }
+            // The slot has the newest frame offered by anyone.
+            if let Some(f) = self.core.slot.take() {
+                let t = std::time::Instant::now();
+                self.pixels.set_shared(f.width, f.height, f.pixels.clone());
+                self.core.last_send_us.store(t.elapsed().as_micros() as u64, Relaxed);
+                self.core.sent.fetch_add(1, Relaxed);
+            }
         }
         outcome
     }
     fn state(&self) -> SinkState {
-        self.core.state()
+        match self.core.state() {
+            SinkState::Live if self.on_display.as_ref().is_some_and(|d| !d.load(Relaxed)) => SinkState::Waiting,
+            s => s,
+        }
     }
     fn snapshot(&self) -> SinkSnapshot {
         self.core.snapshot()
@@ -49,7 +60,13 @@ impl Sink for PixelsSink {
         self
     }
     fn stop(&self) {
+        let _turn = self.publish.lock();
         self.core.state.store(ST_STOPPED, Relaxed);
+        if self.on_display.is_some() {
+            // `Pixels` keeps its last picture: a projector window opened on it later must not
+            // flash an old verse.
+            self.pixels.set_shared(1, 1, Arc::from([0u8, 0, 0, 255]));
+        }
     }
 }
 

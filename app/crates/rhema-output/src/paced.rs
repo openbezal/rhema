@@ -2,6 +2,7 @@
 //! latest-frame slot, one cached frame it repeats at an exact integer rate. No lock is shared
 //! between senders on the send path; the SDK call runs with no lock held.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::thread::JoinHandle;
@@ -68,27 +69,29 @@ pub fn spawn(
     let handle = std::thread::Builder::new().name(thread_name).spawn(move || {
         rhema_ndi::thread_qos::raise_current_thread();
         core.state.store(ST_OPENING, Relaxed);
-        let mut out = match factory() {
-            Ok(o) => o,
-            Err(e) => {
-                core.fail(e);
-                return;
+        let run = catch_unwind(AssertUnwindSafe(|| {
+            let mut out = match factory() {
+                Ok(o) => o,
+                Err(e) => return core.fail(e),
+            };
+            // Checked after creating: if this output was stopped or restarted meanwhile, the
+            // transport is destroyed before anyone creates the replacement.
+            if still_current() && !stop.load(Relaxed) {
+                core.state.store(ST_LIVE, Relaxed);
+                run(&core, &stop, out.as_mut(), rate, &mut SystemClock::default(), None);
             }
-        };
-        if !still_current() || stop.load(Relaxed) {
-            drop(out); // destroy before anyone creates the replacement
+            drop(out);
             core.state.store(ST_STOPPED, Relaxed);
-            return;
-        }
-        core.state.store(ST_LIVE, Relaxed);
-        run(&core, &stop, out.as_mut(), rate, &mut SystemClock::default(), None);
-        drop(out);
-        if core.state.load(Relaxed) == ST_LIVE {
-            core.state.store(ST_STOPPED, Relaxed);
+        }));
+        if run.is_err() {
+            core.fail("The output stopped unexpectedly.");
         }
     })?;
     Ok((sink, handle))
 }
+
+/// Failed sends in a row before the output counts as broken: one lost frame is not news.
+const FAILURES: u32 = 3;
 
 /// The sender loop. Waits (condvar) while it has nothing to send; once it has a frame it sends
 /// at every tick, replacing the cached frame with the newest pending one, repeating otherwise.
@@ -99,6 +102,7 @@ pub fn run<C: Clock>(core: &SinkCore, stop: &AtomicBool, out: &mut dyn VideoOut,
     let mut pacer = Pacer::new(period, clock.now());
     let mut next_poll = clock.now();
     let mut sends = 0u64;
+    let mut failures = 0u32;
     while !stop.load(Relaxed) && max_sends.is_none_or(|m| sends < m) {
         if cached.is_none() {
             // Idle: a new frame is sent immediately when it arrives.
@@ -131,8 +135,19 @@ pub fn run<C: Clock>(core: &SinkCore, stop: &AtomicBool, out: &mut dyn VideoOut,
                     core.repeated.fetch_add(1, Relaxed);
                 }
                 fresh = false;
+                if failures > 0 {
+                    failures = 0;
+                    core.recover();
+                }
             }
-            Err(e) => core.slot.set_error(Some(e)),
+            Err(e) => {
+                failures += 1;
+                if failures >= FAILURES {
+                    core.fail(e);
+                } else {
+                    core.slot.set_error(Some(e));
+                }
+            }
         }
         sends += 1;
         let now = clock.now();
@@ -302,6 +317,37 @@ mod tests {
         h.join().unwrap();
         assert!(created.load(Relaxed));
         assert_eq!(sink.state(), SinkState::Stopped);
+    }
+
+    /// Fails while the flag is set, or panics.
+    struct Flaky(Arc<AtomicBool>, Arc<AtomicBool>);
+    impl VideoOut for Flaky {
+        fn send(&mut self, _f: &Frame) -> Result<(), String> {
+            assert!(!self.1.load(Relaxed), "injected panic");
+            if self.0.load(Relaxed) { Err("network gone".into()) } else { Ok(()) }
+        }
+    }
+
+    #[test]
+    fn send_errors_are_shown_and_cleared_when_sending_works_again() {
+        let (bad, die) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
+        let (b, d) = (bad.clone(), die.clone());
+        let (sink, h) = spawn("flaky".into(), FrameRate::Fps60, Box::new(move || Ok(Box::new(Flaky(b, d)) as Box<dyn VideoOut>)), Box::new(|| true)).unwrap();
+        sink.submit(frame(1));
+        let until = |want: SinkState| {
+            let end = Instant::now() + Duration::from_secs(10);
+            while sink.state() != want {
+                assert!(Instant::now() < end, "stuck at {:?}", sink.state());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        until(SinkState::Error("network gone".into()));
+        bad.store(false, Relaxed);
+        until(SinkState::Live);
+        assert_eq!(sink.snapshot().last_error, None, "an old error does not linger");
+        die.store(true, Relaxed);
+        until(SinkState::Error("The output stopped unexpectedly.".into()));
+        h.join().unwrap();
     }
 
     #[test]

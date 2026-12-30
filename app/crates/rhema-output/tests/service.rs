@@ -1,7 +1,7 @@
 //! Output service tests through the public API with real headless rendering and fake
 //! transports (no NDI runtime, no windows).
 
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -214,7 +214,7 @@ fn duplicate_ndi_names_and_bad_sizes_are_refused() {
     let paced = OutputKind::Paced { name: "x".into(), rate: FrameRate::Fps30, factory: Arc::new(move || Ok(Box::new(Recorder(log.clone())) as Box<dyn VideoOut>)) };
     assert!(svc.configure(OutputId(9), OutputConfig { kind: paced, width: 4096, ..OutputConfig::tap(640, 360, AlphaMode::None) }).is_err());
     // NDI outputs without a runtime still register and report why they are not live.
-    let opts = ServiceOptions { ndi: rhema_ndi::LoadOptions { explicit: Some("/nonexistent/libndi.dylib".into()), ..Default::default() } };
+    let opts = ServiceOptions { ndi: rhema_ndi::LoadOptions { explicit: Some("/nonexistent/libndi.dylib".into()), ..Default::default() }, ..Default::default() };
     let svc2 = OutputService::start(opts).unwrap();
     svc2.configure(OutputId(1), OutputConfig::ndi("Rhema Test", FrameRate::Fps30, 1280, 720)).unwrap();
     let err = svc2.configure(OutputId(2), OutputConfig::ndi("rhema test", FrameRate::Fps30, 1280, 720));
@@ -260,12 +260,19 @@ fn paging_follows_the_main_output_and_set_page() {
 #[test]
 fn projector_pixels_receive_the_frame() {
     let svc = service();
+    let on_display = Arc::new(AtomicBool::new(false));
     let px = rune::Pixels::from_shared(4, 4, Arc::from(vec![0u8; 64]));
-    svc.configure(OutputId(1), OutputConfig { theme: theme::MODERN_LIGHT.into(), ..OutputConfig::pixels(px.clone(), 640, 360) }).unwrap();
+    svc.configure(OutputId(1), OutputConfig { theme: theme::MODERN_LIGHT.into(), ..OutputConfig::projector(px.clone(), on_display.clone(), 640, 360) }).unwrap();
     svc.submit(cleared(1, ClearMode::Background));
     wait_for(Duration::from_secs(20), || (svc.status()[0].stats.sent >= 1).then_some(()));
     assert_eq!(px.size(), (640, 360), "the compositor published straight into the shared Pixels");
-    assert!(svc.has_audience());
+    // Only a window that is on a display is an audience (OUT-60).
+    assert_eq!((svc.status()[0].state.clone(), svc.has_audience()), (SinkState::Waiting, false));
+    on_display.store(true, Relaxed);
+    assert_eq!((svc.status()[0].state.clone(), svc.has_audience()), (SinkState::Live, true));
+    // The last picture must not stay behind for the next window that opens on these pixels.
+    svc.stop(OutputId(1));
+    assert_eq!(px.size(), (1, 1));
     svc.shutdown();
 }
 
@@ -356,7 +363,7 @@ fn an_ndi_name_is_reserved_while_its_output_is_still_starting() {
     // OUT-41: NDI source names are unique. The duplicate check used to skip an output whose
     // sender was not installed yet, so two outputs started at the same moment could both take
     // one name (and NDI would rename one of them "Name (2)").
-    let opts = ServiceOptions { ndi: rhema_ndi::LoadOptions { explicit: Some("/nonexistent/libndi.dylib".into()), ..Default::default() } };
+    let opts = ServiceOptions { ndi: rhema_ndi::LoadOptions { explicit: Some("/nonexistent/libndi.dylib".into()), ..Default::default() }, ..Default::default() };
     let svc = Arc::new(OutputService::start(opts).unwrap());
     let clashes = Arc::new(AtomicU64::new(0));
     let workers: Vec<_> = [1u32, 2]

@@ -7,11 +7,11 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use rhema_core::{ClearMode, Live, LiveContent, LiveVerse, Passage, PassageRef, PresentRev, ProgramState, TranslationCode};
+use rhema_core::{ClearMode, Live, LiveContent, LiveVerse, OutputId, Passage, PassageRef, PresentRev, ProgramState, TranslationCode};
 use rhema_ndi::{Finder, FrameRate, NdiRuntime, Receiver, SourceInfo};
 
 use crate::frame::metadata_attr;
-use crate::service::{OutputConfig, OutputId, OutputService, ServiceOptions};
+use crate::service::{OutputConfig, OutputService, ServiceOptions};
 
 /// One received frame's facts.
 #[derive(Clone, Debug)]

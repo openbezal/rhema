@@ -161,6 +161,19 @@ impl Pagination {
     /// theme's floor size, i.e. whether that output can show these pages without clipping.
     /// A lone word wider than its region cannot be helped by paging and does not count.
     pub fn fits_look(&self, theme: &Theme, width: u32, height: u32, m: &dyn Measurer) -> bool {
+        self.fits_with(theme, width, height, m, true)
+    }
+
+    /// Whether any page would lose text on this output even at the smallest size, including a
+    /// lone word that paging cannot help. The operator is told when this is true.
+    pub fn cuts_text(&self, theme: &Theme, width: u32, height: u32, m: &dyn Measurer) -> bool {
+        let geo = Geometry::new(theme, width, height);
+        let (style, h) = layout::fit_reference(m, &self.reference, theme, &geo);
+        let reference_cut = m.measure(&self.reference, &[], &style, geo.inner.w).1 > h + 0.5;
+        reference_cut || !self.fits_with(theme, width, height, m, false)
+    }
+
+    fn fits_with(&self, theme: &Theme, width: u32, height: u32, m: &dyn Measurer, skip_lone_words: bool) -> bool {
         let geo = Geometry::new(theme, width, height);
         let (_, ref_h) = layout::fit_reference(m, &self.reference, theme, &geo);
         let regions = layout::regions(theme, &geo, ref_h, self.secondary.is_some());
@@ -168,7 +181,7 @@ impl Pagination {
             let base = Resolved::from_spec(spec, geo.scale, theme.verse_numbers.scale);
             let floor = (theme.floor_px * geo.scale).min(base.size);
             pages.iter().all(|page| {
-                page.text.split_ascii_whitespace().nth(1).is_none() || fit::fits(m, &page.text, &page.marks, &base.at(floor), region.w, region.h)
+                (skip_lone_words && page.text.split_ascii_whitespace().nth(1).is_none()) || fit::fits(m, &page.text, &page.marks, &base.at(floor), region.w, region.h)
             })
         };
         fits(&self.primary, &theme.primary, regions.primary)
@@ -370,7 +383,13 @@ mod tests {
         // "Fit long verses to one page" on the main theme is the operator's choice and stays.
         let mut one_page = main.clone();
         one_page.overflow = OverflowPolicy::Shrink;
-        assert_eq!(Pagination::compute_shared(&content, &one_page, 1920, 1080, &[(&lower, 1920, 1080)], &m).unwrap().pages(), 1);
+        let one = Pagination::compute_shared(&content, &one_page, 1920, 1080, &[(&lower, 1920, 1080)], &m).unwrap();
+        assert_eq!(one.pages(), 1);
+        // What cannot be shown whole is reported, per output.
+        assert!(one.cuts_text(&lower, 1920, 1080, &m));
+        assert!(!shared.cuts_text(&lower, 1920, 1080, &m) && !shared.cuts_text(&main, 1920, 1080, &m));
+        let word = Pagination::compute(&single(1, &"a".repeat(400)), &lower, 640, 360, &m).unwrap();
+        assert!(word.fits_look(&lower, 640, 360, &m) && word.cuts_text(&lower, 640, 360, &m), "a lone word too wide to fit is still reported");
     }
 
     /// OUT-10: each language fits its own region. The page count used to come from the primary

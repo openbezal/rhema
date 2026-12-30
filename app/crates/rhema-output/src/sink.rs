@@ -11,6 +11,8 @@ use crate::slot::{LatestSlot, Offer};
 pub enum SinkState {
     Opening,
     Live,
+    /// A projector whose display is not there: nobody can see it.
+    Waiting,
     Error(String),
     Stopped,
 }
@@ -72,6 +74,16 @@ impl SinkCore {
             ST_LIVE => SinkState::Live,
             ST_ERROR => SinkState::Error(self.slot.error().unwrap_or_else(|| "unknown error".into())),
             _ => SinkState::Stopped,
+        }
+    }
+
+    /// Sending works (again): forget the last error.
+    pub fn recover(&self) {
+        if self.state.load(Relaxed) != ST_LIVE {
+            self.state.store(ST_LIVE, Relaxed);
+        }
+        if self.slot.error().is_some() {
+            self.slot.set_error(None);
         }
     }
 
