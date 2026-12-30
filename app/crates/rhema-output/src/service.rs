@@ -478,8 +478,12 @@ impl OutputService {
         self.dropped.load(Relaxed)
     }
 
-    /// The last NDI runtime load error, if loading failed.
+    /// Why the NDI runtime could not be loaded, while it still is not. Once the runtime is
+    /// loaded (the operator installed NDI and retried) an earlier failure is no longer reported.
     pub fn ndi_error(&self) -> Option<&str> {
+        if rhema_ndi::loader::get().is_some() {
+            return None;
+        }
         self.ndi_error.get().map(String::as_str)
     }
 
