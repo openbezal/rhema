@@ -986,7 +986,7 @@ dependencies = [
  "rhema-core",
  "serde",
  "serde_json",
- "thiserror",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
