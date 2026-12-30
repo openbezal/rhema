@@ -159,9 +159,9 @@ impl Core {
                 Outcome::Applied
             }
             PresentDetection(n) | PresentParaphrase(n) => {
-                let list = if matches!(action, PresentDetection(_)) { &self.feeds.direct } else { &self.feeds.paraphrases };
-                match (n as usize).checked_sub(1).and_then(|i| list.get(i)) {
-                    Some(c) => self.present(c.passage, op, bible),
+                let kind = if matches!(action, PresentDetection(_)) { CardKind::Direct } else { CardKind::Paraphrase };
+                match self.feeds.numbered(kind, n, self.now) {
+                    Some(p) => self.present(p, op, bible),
                     None => Outcome::NoOp("no such item"),
                 }
             }
@@ -186,11 +186,11 @@ impl Core {
                 }
                 self.queue_add(p, origin)
             }
-            DetectionsClear => {
-                if self.feeds.clear(self.now) { Outcome::Applied } else { Outcome::NoOp("lists are empty") }
+            DetectionsClear(which) => {
+                if self.feeds.clear(which, self.now) { Outcome::Applied } else { Outcome::NoOp("lists are empty") }
             }
-            DetectionsUndoClear => {
-                if self.feeds.undo_clear(self.now) { Outcome::Applied } else { Outcome::NoOp("nothing to restore") }
+            DetectionsUndoClear(which) => {
+                if self.feeds.undo_clear(which, self.now) { Outcome::Applied } else { Outcome::NoOp("nothing to restore") }
             }
             DetectionsDismiss(id) => {
                 if self.feeds.dismiss(id, self.now) { Outcome::Applied } else { Outcome::NoOp("no such item") }

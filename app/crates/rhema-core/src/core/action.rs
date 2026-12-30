@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::feeds::{CardIn, RunId, Segment};
+use crate::feeds::{CardIn, CardKind, RunId, Segment};
 
 /// Operator and remote commands (CTL §1). Ids are listed in [`Action::id`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,8 +43,10 @@ pub enum Action {
     PresentItem(ItemRef),
     /// Queue a specific passage (a card's Queue button). Never presents.
     QueueAddPassage(Passage, QueueOrigin),
-    DetectionsClear,
-    DetectionsUndoClear,
+    /// Empty one detection section, or both with `None`; undoable for 8 s (UI-66).
+    DetectionsClear(Option<CardKind>),
+    /// Bring back one section, or with `None` whatever the last clear emptied.
+    DetectionsUndoClear(Option<CardKind>),
     DetectionsDismiss(u64),
     SuggestionsApply,
     /// The Paraphrases list is being looked at (UI-60); unfreezing applies pending updates.
@@ -76,8 +78,8 @@ impl Action {
             TranslationSet(_) => "translation.set", SecondarySet(_) => "translation.secondary",
             OutputFade(_) => "output.fade", PresentDetection(_) => "present.detection",
             PresentParaphrase(_) => "present.paraphrase", PresentItem(_) => "present.item",
-            QueueAddPassage(..) => "queue.add", DetectionsClear => "detections.clear",
-            DetectionsUndoClear => "detections.undo_clear", DetectionsDismiss(_) => "detections.dismiss",
+            QueueAddPassage(..) => "queue.add", DetectionsClear(_) => "detections.clear",
+            DetectionsUndoClear(_) => "detections.undo_clear", DetectionsDismiss(_) => "detections.dismiss",
             SuggestionsApply => "suggestions.apply", ParaphrasesFreeze(_) => "suggestions.freeze",
             ListenToggle => "listen.toggle", ThemeSet(_) => "theme.set",
             DetectThreshold(_) => "detect.threshold", ReadingStop => "reading.stop", SessionNew => "session.new",
@@ -110,6 +112,8 @@ pub enum Input {
     /// Installed theme names, for `theme.set`.
     ThemesAvailable(Vec<Arc<str>>),
     ReadingActive(bool),
+    /// Time passed: expires old cards and undo windows when nothing else is happening.
+    Tick,
 }
 
 /// What `apply` decided.

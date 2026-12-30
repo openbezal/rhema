@@ -4,8 +4,11 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use rhema_core::{Action, Input, OperatorVia, Passage, PassageRef, TranslationCode, VerseLookup};
-use rhema_ui::feeds::{Listen, Mark, Section, TranscriptLine};
+use rhema_core::{
+    Action, CardIn, Input, Millis, OperatorVia, Passage, PassageRef, QueueOrigin, RunId, Score, Segment,
+    TranslationCode, VerseLookup,
+};
+use rhema_ui::listening::{Bar, Mark};
 use rhema_ui::{AppState, BibleView, dispatch, queue_passage};
 
 /// KJV (1769, public domain): Genesis 1, Psalm 23, Isaiah 40, John 3, Romans 8, Ephesians 2,
@@ -91,92 +94,93 @@ fn verse(book: u8, chapter: u16, v: u16) -> Passage {
     Passage::verse(PassageRef::new(book, chapter, v).expect("canonical"))
 }
 
-/// Seconds into the demo service (the listening bar reads 32:14).
-pub const DEMO_CLOCK: f64 = 32.0 * 60.0 + 14.0;
+/// Milliseconds into the demo service (the listening bar reads 32:14).
+pub const DEMO_CLOCK: Millis = Millis((32 * 60 + 14) * 1000);
+
+/// One thing that happened during the demo service.
+enum Event {
+    Direct(Passage, u16),
+    Paraphrase(Passage, u16, Option<&'static str>),
+    Queued(Passage, QueueOrigin),
+}
 
 /// Fills the desk as the approved mockup shows it: a running transcript, three direct references
-/// and three paraphrases, four queued verses, Genesis 1:9 on air and 1:10 staged.
+/// and three paraphrases, four queued verses, Genesis 1:9 on air and 1:10 staged. Everything goes
+/// in through `Core`'s inputs, in the order it happened.
 pub fn seed(s: &mut AppState) {
+    use Event::*;
+    use rhema_ui::apply;
     let ui = OperatorVia::Ui;
+    let session = s.core.session;
     s.ui.clock_offset = DEMO_CLOCK;
-    s.feeds.now = DEMO_CLOCK;
-    s.feeds.latency_ms = Some(180);
-    s.feeds.listen = Listen::Listening { since: 0.0 };
-    s.feeds.level = [0.35, 0.65, 0.95, 0.55, 0.0, 0.0];
+    s.listening.latency_ms = Some(180);
+    s.listening.bar = Bar::Listening { since: Millis(0) };
+    s.listening.level = [0.35, 0.65, 0.95, 0.55, 0.0, 0.0];
+    // The longest retention Settings allows, so the older demo paraphrases are still listed.
+    s.core.feeds.limits.retain_ms = 300_000;
 
-    let line = |text: &str, marks: &[(&str, Passage)]| TranscriptLine {
-        text: text.to_owned(),
-        marks: marks
-            .iter()
-            .filter_map(|(phrase, p)| {
-                text.find(phrase).map(|i| Mark {
-                    start: i,
-                    end: i + phrase.len(),
-                    passage: *p,
-                })
-            })
-            .collect(),
-    };
-    s.feeds.transcript = vec![
-        line(
-            "So church, before we go any further, I want you to understand what love really costs.",
-            &[],
-        ),
-        line(
-            "And that is why John three sixteen matters so much to us. For God so loved the world. Not some of the world. The whole world.",
-            &[("John three sixteen", verse(43, 3, 16))],
-        ),
-        line(
-            "Say it with me: the Lord is my shepherd, I shall not want.",
-            &[(
-                "the Lord is my shepherd, I shall not want",
-                verse(19, 23, 1),
-            )],
-        ),
-    ];
-    s.feeds.partial = Some(line(
-        "Now turn with me to Genesis one verse nine",
-        &[("Genesis one verse nine", verse(1, 1, 9))],
-    ));
+    let run = RunId(1);
+    apply(s, Input::RunStarted(run));
 
-    // Oldest first, so the newest lands on top.
-    let at = |s: &mut AppState, secs_ago: f64| s.feeds.now = DEMO_CLOCK - secs_ago;
-    at(s, 180.0);
-    s.feeds
-        .push(Section::Paraphrase, verse(62, 4, 9), Some(0.64), None);
-    at(s, 120.0);
-    s.feeds
-        .push(Section::Paraphrase, verse(45, 8, 28), Some(0.81), None);
-    at(s, 40.0);
-    s.feeds.push(
-        Section::Paraphrase,
-        verse(19, 23, 1),
-        Some(0.86),
-        Some("the Lord is my shepherd, I shall not want".into()),
-    );
-    at(s, 360.0);
-    s.feeds
-        .push(Section::Direct, verse(49, 2, 8), Some(0.92), None);
-    at(s, 120.0);
-    s.feeds
-        .push(Section::Direct, verse(43, 3, 16), Some(0.97), None);
-    at(s, 2.0);
-    s.feeds
-        .push(Section::Direct, verse(1, 1, 9), Some(0.96), None);
-
-    for (secs_ago, p, source) in [
-        (120.0, verse(45, 8, 28), "Paraphrase"),
-        (240.0, verse(19, 23, 1), "Paraphrase"),
-        (540.0, verse(58, 11, 1), "Added by you"),
-        (720.0, verse(23, 40, 31), "Direct"),
+    let psalm = verse(19, 23, 1);
+    for (secs_ago, event) in [
+        (720, Queued(verse(45, 8, 28), QueueOrigin::Paraphrase)),
+        (540, Queued(psalm, QueueOrigin::Paraphrase)),
+        (360, Direct(verse(49, 2, 8), 920)),
+        (240, Queued(verse(58, 11, 1), QueueOrigin::Manual)),
+        (180, Paraphrase(verse(62, 4, 9), 640, None)),
+        (120, Queued(verse(23, 40, 31), QueueOrigin::Direct)),
+        (120, Paraphrase(verse(45, 8, 28), 810, None)),
+        (120, Direct(verse(43, 3, 16), 970)),
+        (40, Paraphrase(psalm, 860, Some("the Lord is my shepherd, I shall not want"))),
+        (2, Direct(verse(1, 1, 9), 960)),
     ] {
-        at(s, secs_ago);
-        queue_passage(s, p, source);
+        s.now = Millis(DEMO_CLOCK.0 - secs_ago * 1000);
+        let card = |passage, score, heard: Option<&str>| CardIn {
+            passage,
+            score: Score::Confidence(score),
+            heard: heard.map(Arc::from),
+            reason: None,
+        };
+        match event {
+            Direct(p, score) => {
+                apply(s, Input::DirectCard { card: card(p, score, None), session });
+            }
+            Paraphrase(p, score, heard) => {
+                apply(s, Input::Paraphrases { batch: vec![card(p, score, heard)], session });
+            }
+            Queued(p, origin) => queue_passage(s, p, origin),
+        }
     }
-    s.feeds.now = DEMO_CLOCK;
+    s.now = DEMO_CLOCK;
 
-    // The output service would report a visible display; the stub sink has none, so confirm.
-    rhema_ui::apply(s, Input::OutputsAvailable(true));
+    let lines: [(&str, Option<(&str, Passage)>); 4] = [
+        ("So church, before we go any further, I want you to understand what love really costs.", None),
+        (
+            "And that is why John three sixteen matters so much to us. For God so loved the world. Not some of the world. The whole world.",
+            Some(("John three sixteen", verse(43, 3, 16))),
+        ),
+        (
+            "Say it with me: the Lord is my shepherd, I shall not want.",
+            Some(("the Lord is my shepherd, I shall not want", psalm)),
+        ),
+        ("Now turn with me to Genesis one verse nine", Some(("Genesis one verse nine", verse(1, 1, 9)))),
+    ];
+    let last = lines.len() - 1;
+    for (i, (text, mark)) in lines.into_iter().enumerate() {
+        let utterance = i as u64 + 1;
+        if let Some((phrase, passage)) = mark
+            && let Some(start) = text.find(phrase)
+        {
+            let end = start + phrase.len();
+            s.listening.marks.insert(utterance, vec![Mark { start, end, passage }]);
+        }
+        let segment = Segment { utterance, text: text.into(), start_ms: 0, end_ms: 0, replayed: false };
+        apply(s, Input::Transcript { segment, is_final: i != last, session, run });
+    }
+
+    // The output service would report a visible display; the stub sink has none.
+    apply(s, Input::OutputsAvailable(true));
     dispatch(s, Action::PresentPassage(verse(1, 1, 9)), ui);
     dispatch(s, Action::LiveSet(true), ui);
     dispatch(s, Action::PreviewSet(verse(1, 1, 10)), ui);

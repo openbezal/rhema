@@ -7,19 +7,22 @@
 #![forbid(unsafe_code)]
 
 pub mod bible;
-pub mod feeds;
+pub mod freeze;
 pub mod icons;
 pub mod keymap;
+pub mod listening;
 pub mod theme;
 mod view;
 
 use std::sync::Arc;
 
-use rhema_core::{Action, Core, Effect, Input, OperatorVia, Outcome, Passage, Source};
+use rhema_core::{
+    Action, CardKind, Core, Effect, Input, Millis, OperatorVia, Outcome, Passage, QueueOrigin, Source,
+};
 use rune::{TextEdit, Tx};
 
 pub use bible::BibleView;
-pub use feeds::Feeds;
+pub use listening::Listening;
 pub use view::{LIST_KEY, columns, desk, verse_key};
 
 /// Where effects go: the effect runner in `rhema-app` (a stub sink until `rhema-output` lands).
@@ -33,11 +36,14 @@ pub struct Services {
     pub effects: Box<dyn EffectSink>,
 }
 
-/// The Rune app state: one `Core`, view-local UI state, service read models and handles.
+/// The Rune app state: one `Core`, view-local UI state, the listening bar and service handles.
 pub struct AppState {
     pub core: Core,
     pub ui: UiState,
-    pub feeds: Feeds,
+    pub listening: Listening,
+    /// The feed clock (the app clock while running; fixed in snapshots). Every `Core` input is
+    /// stamped with it.
+    pub now: Millis,
     pub services: Services,
 }
 
@@ -61,6 +67,15 @@ pub enum SearchMode {
 pub struct Confirm {
     pub question: String,
     pub action: Action,
+}
+
+/// A short message at the bottom of the desk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Toast {
+    pub text: String,
+    pub until: Millis,
+    /// Detection sections its Undo button brings back; no button when empty.
+    pub undo: Vec<CardKind>,
 }
 
 /// Scroll a Bible row into view: only if hidden (operator navigation), or centred.
@@ -90,16 +105,17 @@ pub struct UiState {
     /// Keyword hits replacing the chapter (UI-70).
     pub results: Option<Vec<rhema_core::PassageRef>>,
     pub confirm: Option<Confirm>,
-    /// Message and the feed-clock time it expires.
-    pub toast: Option<(String, f64)>,
+    pub toast: Option<Toast>,
     pub picker_open: bool,
     pub help_open: bool,
     /// Key of the card or row under the pointer (reveals its actions).
     pub hovered: Option<String>,
     /// A row to scroll into view on the next poll (explicit navigation only, UI-77).
     pub reveal: Option<Reveal>,
-    /// Added to the poll clock to give the feed clock (seconds).
-    pub clock_offset: f64,
+    /// How the operator is using the Paraphrases section (holds the list still).
+    pub attention: freeze::Attention,
+    /// Added to the poll clock to give the feed clock.
+    pub clock_offset: Millis,
     /// Settings › Display › One-click live (UI-12), default off.
     pub one_click_live: bool,
 }
@@ -109,7 +125,8 @@ impl AppState {
         Self {
             core,
             ui: UiState::default(),
-            feeds: Feeds::default(),
+            listening: Listening::default(),
+            now: Millis(0),
             services,
         }
     }
@@ -123,53 +140,43 @@ impl AppState {
     }
 
     pub fn toast(&mut self, msg: impl Into<String>) {
-        self.ui.toast = Some((msg.into(), self.feeds.now + 4.0));
+        self.ui.toast = Some(Toast {
+            text: msg.into(),
+            until: self.now.plus(4_000),
+            undo: Vec::new(),
+        });
     }
 }
 
 /// The one way the desk changes `Core` (CTL §1): apply, run effects, surface the outcome.
 pub fn dispatch(s: &mut AppState, action: Action, via: OperatorVia) -> Outcome {
-    let presents = matches!(
+    let navigates = matches!(
         action,
         Action::PresentPreview
             | Action::PresentPassage(_)
+            | Action::PresentDetection(_)
+            | Action::PresentParaphrase(_)
+            | Action::PresentItem(_)
             | Action::VerseNext
             | Action::VersePrev
             | Action::ChapterNext
             | Action::ChapterPrev
             | Action::QueueNext
             | Action::QueuePrev
+            | Action::PreviewSet(_)
+            | Action::PreviewNext
+            | Action::PreviewPrev
     );
-    let navigates = presents
-        || matches!(
-            action,
-            Action::PreviewSet(_) | Action::PreviewNext | Action::PreviewPrev
-        );
     let input = Input::Action {
         action: action.clone(),
         source: Source::Operator(via),
     };
     let outcome = apply(s, input);
-    if navigates && outcome == Outcome::Applied {
-        // Explicit operator navigation: the Bible list follows Preview and reveals it if hidden.
-        s.ui.browse = None;
-        if let Some(p) = s.core.preview.or(s.core.live_passage()) {
-            s.ui.reveal = Some(Reveal::if_hidden(verse_key(p.first())));
-        }
-    }
     match &outcome {
-        Outcome::Applied if presents => {
-            // UI-13: a verse going live also becomes Preview.
-            if let Some(p) = s.core.live_passage()
-                && s.core.preview != Some(p)
-            {
-                apply(
-                    s,
-                    Input::Action {
-                        action: Action::PreviewSet(p),
-                        source: Source::Operator(via),
-                    },
-                );
+        Outcome::Applied if navigates => {
+            // Explicit operator navigation: the Bible list follows Preview and reveals it if hidden.
+            s.ui.browse = None;
+            if let Some(p) = s.core.preview {
                 s.ui.reveal = Some(Reveal::if_hidden(verse_key(p.first())));
             }
         }
@@ -178,13 +185,10 @@ pub fn dispatch(s: &mut AppState, action: Action, via: OperatorVia) -> Outcome {
             s.toast(why);
         }
         Outcome::NeedsConfirm(q) => {
-            // UI-29 wording for going live; other questions read as `Core` asks them.
-            let question = if matches!(action, Action::LiveToggle | Action::LiveSet(true)) {
-                "Nothing is connected to show this. Go live anyway?".to_owned()
-            } else {
-                (*q).to_owned()
-            };
-            s.ui.confirm = Some(Confirm { question, action });
+            s.ui.confirm = Some(Confirm {
+                question: (*q).to_owned(),
+                action,
+            });
         }
         Outcome::NoOp(why) if matches!(*why, "End of book" | "Start of book") => s.toast(*why),
         _ => {}
@@ -200,12 +204,20 @@ pub fn confirm(s: &mut AppState) -> Outcome {
     }
 }
 
-/// Facts from services (`OutputsAvailable`, detections) also enter through `Core::apply`.
+/// Facts from services (`OutputsAvailable`, detections) also enter through `Core::apply_at`.
+/// `Core`'s messages for the operator are shown here; every other effect goes to the runner.
 pub fn apply(s: &mut AppState, input: Input) -> Outcome {
     let bible = s.services.bible.clone();
-    let (outcome, effects) = s.core.apply(input, &*bible);
-    if !effects.is_empty() {
-        s.services.effects.run(effects);
+    let (outcome, effects) = s.core.apply_at(input, s.now, &*bible);
+    let mut work = Vec::with_capacity(effects.len());
+    for e in effects {
+        match e {
+            Effect::Notice(text) => s.toast(text),
+            e => work.push(e),
+        }
+    }
+    if !work.is_empty() {
+        s.services.effects.run(work);
     }
     outcome
 }
@@ -226,35 +238,58 @@ pub fn present(s: &mut AppState, p: Passage) {
 }
 
 /// Queue a specific passage without disturbing Preview.
-///
-/// `Core` has only `QueueAdd` (queue what is in Preview), so this stages `p`, queues it and puts
-/// the previous Preview back. A `queue.add_passage` action in `rhema-core` would remove the dance.
-pub fn queue_passage(s: &mut AppState, p: Passage, source: &'static str) {
-    let before = s.core.preview;
-    let known: Vec<u64> = s.core.queue.iter().map(|q| q.id).collect();
-    if s.core.preview != Some(p)
-        && dispatch(s, Action::PreviewSet(p), OperatorVia::Ui) != Outcome::Applied
-    {
+pub fn queue_passage(s: &mut AppState, p: Passage, origin: QueueOrigin) {
+    if let Outcome::NoOp(why) = dispatch(s, Action::QueueAddPassage(p, origin), OperatorVia::Ui) {
+        s.toast(format!("{} is {why}", s.label(p)));
+    }
+}
+
+/// Clear one detection section and offer Undo for as long as `Core` can bring it back (UI-66).
+pub fn clear_section(s: &mut AppState, kind: CardKind) {
+    if dispatch(s, Action::DetectionsClear(Some(kind)), OperatorVia::Ui) != Outcome::Applied {
         return;
     }
-    let outcome = dispatch(s, Action::QueueAdd, OperatorVia::Ui);
-    if let Some(prev) = before
-        && prev != p
-    {
-        dispatch(s, Action::PreviewSet(prev), OperatorVia::Ui);
+    // Clearing one section right after the other must not take away the first one's Undo.
+    let undo: Vec<CardKind> = [CardKind::Direct, CardKind::Paraphrase]
+        .into_iter()
+        .filter(|k| s.core.feeds.can_undo_clear(*k, s.now))
+        .collect();
+    let what = match undo[..] {
+        [CardKind::Direct] => "Direct references",
+        [CardKind::Paraphrase] => "Paraphrases",
+        _ => "Direct references and Paraphrases",
+    };
+    s.ui.toast = Some(Toast {
+        text: format!("{what} cleared"),
+        until: s.now.plus(rhema_core::feeds::UNDO_MS),
+        undo,
+    });
+}
+
+/// The Undo button of a "… cleared" message.
+pub fn undo_clear(s: &mut AppState) {
+    let kinds = s.ui.toast.take().map(|t| t.undo).unwrap_or_default();
+    for k in kinds {
+        dispatch(s, Action::DetectionsUndoClear(Some(k)), OperatorVia::Ui);
     }
-    match outcome {
-        Outcome::Applied => {
-            let now = s.feeds.now;
-            if let Some(item) = s.core.queue.iter().find(|q| !known.contains(&q.id)) {
-                s.feeds
-                    .queue_meta
-                    .insert(item.id, feeds::QueueMeta { at: now, source });
+}
+
+/// `listen.toggle`. The transcription service is not wired yet; the listening bar reflects the
+/// request.
+pub fn toggle_listening(s: &mut AppState, via: OperatorVia) {
+    use listening::{Bar, since};
+    if dispatch(s, Action::ListenToggle, via) != Outcome::Applied {
+        return;
+    }
+    s.listening.bar = match s.listening.bar {
+        _ if s.core.listening => Bar::Listening { since: s.now },
+        Bar::Listening { since: at } | Bar::QuietMic { since: at } | Bar::Reconnecting { since: at } => {
+            Bar::Stopped {
+                ms: since(s.now, at),
             }
         }
-        Outcome::NoOp(why) => s.toast(format!("{} is {why}", s.label(p))),
-        _ => {}
-    }
+        _ => Bar::Idle,
+    };
 }
 
 /// Escape, layered (CTL `ui.escape`): dialog → picker/help → search text → field focus → Clear.
@@ -325,25 +360,21 @@ pub fn browse_chapter(s: &mut AppState, delta: i32) {
     }
 }
 
-/// `AppSpec::poll`: advances the feed clock, expires the toast and undo window, and performs a
-/// pending explicit reveal in the Bible list.
+/// `AppSpec::poll`: advances the feed clock, lets `Core` expire old cards, releases the Paraphrases
+/// list once the operator has left it, expires the toast, and performs a pending explicit reveal in
+/// the Bible list. Rune runs it at the start of a frame, before input, and again after handlers.
 pub fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
-    let now = s.ui.clock_offset + t;
+    let before = s.now;
+    s.now = s.now.max(s.ui.clock_offset.plus((t.max(0.0) * 1000.0).round() as u64));
     let mut changed = false;
-    if now.floor() != s.feeds.now.floor() {
-        s.feeds.now = now;
+    if s.now.0 / 1000 != before.0 / 1000 {
+        apply(s, Input::Tick);
         changed = true;
     }
-    if s.ui.toast.as_ref().is_some_and(|(_, until)| now >= *until) {
+    changed |= freeze::sync(s);
+    if s.ui.toast.as_ref().is_some_and(|m| s.now >= m.until) {
         s.ui.toast = None;
         changed = true;
-    }
-    if s.feeds
-        .undo
-        .as_ref()
-        .is_some_and(|(_, _, at)| now - at > 8.0)
-    {
-        s.feeds.undo = None;
     }
     match s.ui.reveal.take() {
         Some(Reveal { key, center: true }) => tx.scroll_center_in_instant(view::LIST_KEY, key),
@@ -352,11 +383,14 @@ pub fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
         }
         None => {}
     }
-    let step = if s.feeds.listen.is_running() || s.ui.toast.is_some() {
-        1.0
-    } else {
-        10.0
-    };
-    tx.wake_at(t.floor() + step);
+    let busy = s.listening.bar.is_running()
+        || s.ui.toast.is_some()
+        || !s.core.feeds.paraphrases.is_empty();
+    tx.wake_at(t.floor() + if busy { 1.0 } else { 10.0 });
+    if s.core.feeds.paraphrases_frozen
+        && let Some(due) = s.ui.attention.release_due()
+    {
+        tx.wake_after(std::time::Duration::from_millis(listening::since(due, s.now)));
+    }
     changed
 }

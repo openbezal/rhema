@@ -91,6 +91,9 @@ pub struct Segment {
 pub const DIRECT_CAPACITY: usize = 25;
 pub const DISMISS_MS: u64 = 10_000;
 pub const UNDO_MS: u64 = 8_000;
+/// How long after a list changes by itself a number key still means the order shown before the
+/// change: about the time it takes to read a card and press its key.
+pub const NUMBER_GUARD_MS: u64 = 700;
 /// Finals kept in memory for the view; the journal keeps all of them.
 pub const TRANSCRIPT_KEEP: usize = 400;
 
@@ -100,11 +103,23 @@ pub struct Transcript {
     pub partial: Option<Segment>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// One section emptied by Clear, kept for Undo.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Cleared {
-    pub direct: Vec<Card>,
-    pub paraphrases: Vec<Card>,
-    pub at: Millis,
+    kind: CardKind,
+    cards: Vec<Card>,
+    /// Paraphrase updates that were still waiting to be applied.
+    pending: Vec<CardIn>,
+    at: Millis,
+    /// Sections emptied by the same Clear share this number.
+    clear_no: u64,
+}
+
+/// The order a list was in from `since` until the next entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Shown {
+    since: Millis,
+    order: Vec<Passage>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -120,7 +135,12 @@ pub struct Feeds {
     pub limits: ParaphraseLimits,
     pub transcript: Transcript,
     pub(crate) dismissed: Vec<(CardKind, Passage, Millis)>,
-    pub(crate) cleared: Option<Cleared>,
+    /// At most one entry per section.
+    pub(crate) cleared: Vec<Cleared>,
+    clear_no: u64,
+    /// Recent orders of each list, oldest first; see [`NUMBER_GUARD_MS`].
+    shown_direct: VecDeque<Shown>,
+    shown_paraphrases: VecDeque<Shown>,
     next_id: u64,
 }
 
@@ -138,6 +158,54 @@ impl Feeds {
             .unwrap_or(0)
     }
 
+    pub fn list(&self, kind: CardKind) -> &[Card] {
+        match kind {
+            CardKind::Direct => &self.direct,
+            CardKind::Paraphrase => &self.paraphrases,
+        }
+    }
+
+    /// Whether this section was cleared recently enough to bring back (UI-66).
+    pub fn can_undo_clear(&self, kind: CardKind, now: Millis) -> bool {
+        self.cleared.iter().any(|c| c.kind == kind && now < c.at.plus(UNDO_MS))
+    }
+
+    /// The passage the n-th (1-based) card had when the operator could last have read the list: a
+    /// change younger than [`NUMBER_GUARD_MS`] is ignored unless the earlier list had no n-th card.
+    pub(crate) fn numbered(&self, kind: CardKind, n: u8, now: Millis) -> Option<Passage> {
+        let i = (n as usize).checked_sub(1)?;
+        let shown = match kind {
+            CardKind::Direct => &self.shown_direct,
+            CardKind::Paraphrase => &self.shown_paraphrases,
+        };
+        shown
+            .iter()
+            .rev()
+            .find(|s| s.since.plus(NUMBER_GUARD_MS) <= now)
+            .or(shown.front())
+            .and_then(|s| s.order.get(i).copied())
+            .or_else(|| self.list(kind).get(i).map(|c| c.passage))
+    }
+
+    /// Record the current order of both lists. The operator already knows about a change they made
+    /// themselves, so that one takes effect for number keys at once.
+    pub(crate) fn note_order(&mut self, now: Millis, by_operator: bool) {
+        for (list, shown) in
+            [(&self.direct, &mut self.shown_direct), (&self.paraphrases, &mut self.shown_paraphrases)]
+        {
+            let same = shown.back().is_some_and(|s| s.order.iter().eq(list.iter().map(|c| &c.passage)));
+            if !same {
+                if by_operator {
+                    shown.clear();
+                }
+                shown.push_back(Shown { since: now, order: list.iter().map(|c| c.passage).collect() });
+            }
+            while shown.get(1).is_some_and(|s| s.since.plus(NUMBER_GUARD_MS) <= now) {
+                shown.pop_front();
+            }
+        }
+    }
+
     pub fn card(&self, id: u64) -> Option<&Card> {
         self.direct.iter().chain(&self.paraphrases).find(|c| c.id == id)
     }
@@ -148,9 +216,7 @@ impl Feeds {
 
     pub(crate) fn expire(&mut self, now: Millis) {
         self.dismissed.retain(|(_, _, until)| now < *until);
-        if self.cleared.as_ref().is_some_and(|c| now >= c.at.plus(UNDO_MS)) {
-            self.cleared = None;
-        }
+        self.cleared.retain(|c| now < c.at.plus(UNDO_MS));
         if !self.paraphrases_frozen {
             let keep = self.limits.retain_ms;
             self.paraphrases.retain(|c| now < c.last_at.plus(keep));
@@ -283,29 +349,47 @@ impl Feeds {
         false
     }
 
-    pub(crate) fn clear(&mut self, now: Millis) -> bool {
-        if self.direct.is_empty() && self.paraphrases.is_empty() {
-            return false;
+    /// Empty one section, or both with `None`.
+    pub(crate) fn clear(&mut self, which: Option<CardKind>, now: Millis) -> bool {
+        self.clear_no += 1;
+        let mut did = false;
+        for kind in [CardKind::Direct, CardKind::Paraphrase] {
+            if which.is_some_and(|w| w != kind) || self.list(kind).is_empty() {
+                continue;
+            }
+            let (cards, pending) = match kind {
+                CardKind::Direct => (std::mem::take(&mut self.direct), Vec::new()),
+                CardKind::Paraphrase => {
+                    (std::mem::take(&mut self.paraphrases), self.pending.take().unwrap_or_default())
+                }
+            };
+            self.cleared.retain(|c| c.kind != kind);
+            self.cleared.push(Cleared { kind, cards, pending, at: now, clear_no: self.clear_no });
+            did = true;
         }
-        self.cleared = Some(Cleared {
-            direct: std::mem::take(&mut self.direct),
-            paraphrases: std::mem::take(&mut self.paraphrases),
-            at: now,
-        });
-        self.pending = None;
-        true
+        did
     }
 
-    pub(crate) fn undo_clear(&mut self, now: Millis) -> bool {
-        match self.cleared.take() {
-            Some(c) if now < c.at.plus(UNDO_MS) => {
-                // Anything that arrived after the clear stays on top.
-                restore(&mut self.direct, c.direct, DIRECT_CAPACITY);
-                restore(&mut self.paraphrases, c.paraphrases, self.limits.capacity);
-                true
+    /// Bring back one section, or with `None` whatever the last Clear emptied.
+    pub(crate) fn undo_clear(&mut self, which: Option<CardKind>, now: Millis) -> bool {
+        self.cleared.retain(|c| now < c.at.plus(UNDO_MS));
+        let last = self.cleared.iter().map(|c| c.clear_no).max();
+        let (back, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.cleared)
+            .into_iter()
+            .partition(|c| which.map_or(Some(c.clear_no) == last, |w| w == c.kind));
+        self.cleared = keep;
+        let did = !back.is_empty();
+        for c in back {
+            // Anything that arrived after the clear stays on top.
+            match c.kind {
+                CardKind::Direct => restore(&mut self.direct, c.cards, DIRECT_CAPACITY),
+                CardKind::Paraphrase => {
+                    restore(&mut self.paraphrases, c.cards, self.limits.capacity);
+                    self.add_paraphrases(c.pending, now);
+                }
             }
-            _ => false,
         }
+        did
     }
 
     /// Mark every card for `p` as presented (drives "On air" history and withdraw protection).

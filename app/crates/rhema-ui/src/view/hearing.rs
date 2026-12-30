@@ -1,19 +1,20 @@
 //! Column 1: Live transcript with the listening bar (UI-33–39) and the Queue (UI-40–47).
 
-use rhema_core::{Action, OperatorVia, QueueOrigin};
+use rhema_core::{Action, OperatorVia, QueueOrigin, Segment};
 use rune::{El, InlineBox, ScrollSpec, Span, col, el, rich, row, text};
 
 use super::widgets::{Size, Variant, button, dot, grow, header_sub, zone, zone_header};
-use crate::feeds::{Listen, TranscriptLine, ago, clock};
 use crate::keymap;
+use crate::listening::{Bar, Mark, ago, clock, since};
 use crate::theme::{NAVE, r, sp, ty};
-use crate::{AppState, dispatch, icons, pick, present};
+use crate::{AppState, dispatch, icons, pick, present, toggle_listening};
 
 pub fn transcript(s: &AppState, col_h: f32) -> El {
     let t = &*NAVE;
-    let f = &s.feeds;
+    let f = &s.listening;
+    let heard = &s.core.feeds.transcript;
     let sub = match f.latency_ms {
-        Some(ms) if f.listen.is_running() => format!("{} · {ms} ms", f.provider),
+        Some(ms) if f.bar.is_running() => format!("{} · {ms} ms", f.provider),
         _ => f.provider.clone(),
     };
     let header = zone_header("Live transcript", None)
@@ -27,9 +28,9 @@ pub fn transcript(s: &AppState, col_h: f32) -> El {
                 .on_press(|s: &mut AppState| s.toast("The transcript window is not built yet")),
         );
 
-    let body = if f.transcript.is_empty() && f.partial.is_none() {
-        let msg = match &f.listen {
-            Listen::Error(why) => why.clone(),
+    let body = if heard.finals.is_empty() && heard.partial.is_none() {
+        let msg = match &f.bar {
+            Bar::Error(why) => why.clone(),
             _ => "Rhema listens to the preacher and marks every Bible reference it hears. Press Start or S to begin.".to_owned(),
         };
         col()
@@ -39,10 +40,10 @@ pub fn transcript(s: &AppState, col_h: f32) -> El {
             .justify_center()
             .child(text(msg).font(ty::BASE).color(t.mute).wrap())
     } else {
-        let mut lines: Vec<El> = f.transcript.iter().map(|l| line(l, false)).collect();
-        if let Some(p) = &f.partial {
-            lines.push(line(p, true));
-        }
+        let marks = |seg: &Segment| f.marks.get(&seg.utterance).map_or(&[][..], Vec::as_slice);
+        let finals = heard.finals.iter().map(|l| line(l, marks(l), false));
+        let partial = heard.partial.iter().map(|l| line(l, marks(l), true));
+        let lines: Vec<El> = finals.chain(partial).collect();
         col()
             .grow(1.0)
             .min_h(0.0)
@@ -75,11 +76,11 @@ pub fn transcript(s: &AppState, col_h: f32) -> El {
 }
 
 /// One transcript line; detected phrases carry the `mark` tint (UI-35).
-fn line(l: &TranscriptLine, partial: bool) -> El {
+fn line(l: &Segment, marks: &[Mark], partial: bool) -> El {
     let t = &*NAVE;
-    let spans: Vec<Span> = l
-        .marks
+    let spans: Vec<Span> = marks
         .iter()
+        .filter(|m| l.text.get(m.start..m.end).is_some())
         .map(|m| Span {
             bg: Some(t.mark),
             bg_pad: 3.0,
@@ -103,7 +104,7 @@ fn line(l: &TranscriptLine, partial: bool) -> El {
                 caret,
             )
     } else {
-        rich(l.text.clone(), spans)
+        rich(l.text.to_string(), spans)
             .font(ty::TRANSCRIPT)
             .color(t.soft)
     }
@@ -111,32 +112,32 @@ fn line(l: &TranscriptLine, partial: bool) -> El {
 
 fn listening_bar(s: &AppState) -> El {
     let t = &*NAVE;
-    let f = &s.feeds;
-    let (dot_c, word, time, running) = match &f.listen {
-        Listen::Idle => (t.mute, "Not listening".to_owned(), None, false),
-        Listen::Connecting => (t.warn, "Connecting…".to_owned(), None, true),
-        Listen::Listening { since } => (
+    let f = &s.listening;
+    let (dot_c, word, time, running) = match &f.bar {
+        Bar::Idle => (t.mute, "Not listening".to_owned(), None, false),
+        Bar::Connecting => (t.warn, "Connecting…".to_owned(), None, true),
+        Bar::Listening { since: at } => (
             t.ok,
             "Listening".to_owned(),
-            Some(clock(f.now - since)),
+            Some(clock(since(s.now, *at))),
             true,
         ),
-        Listen::QuietMic { since } => (
+        Bar::QuietMic { since: at } => (
             t.warn,
             "Mic is very quiet".to_owned(),
-            Some(clock(f.now - since)),
+            Some(clock(since(s.now, *at))),
             true,
         ),
-        Listen::Reconnecting { since } => (
+        Bar::Reconnecting { since: at } => (
             t.warn,
             "Reconnecting…".to_owned(),
-            Some(clock(f.now - since)),
+            Some(clock(since(s.now, *at))),
             true,
         ),
-        Listen::Error(_) => (t.live_text, "Not transcribing".to_owned(), None, false),
-        Listen::Stopped { secs } => (t.mute, format!("Stopped · {}", clock(*secs)), None, false),
+        Bar::Error(_) => (t.live_text, "Not transcribing".to_owned(), None, false),
+        Bar::Stopped { ms } => (t.mute, format!("Stopped · {}", clock(*ms)), None, false),
     };
-    let listening = matches!(f.listen, Listen::Listening { .. });
+    let listening = matches!(f.bar, Bar::Listening { .. });
     let meter = row()
         .gap(2.0)
         .h(14.0)
@@ -159,7 +160,7 @@ fn listening_bar(s: &AppState) -> El {
             Variant::Quiet,
             Size::Small,
         )
-    } else if matches!(f.listen, Listen::Error(_)) {
+    } else if matches!(f.bar, Bar::Error(_)) {
         button(Some("Retry"), None, Variant::Neutral, Size::Small)
     } else {
         button(
@@ -178,7 +179,7 @@ fn listening_bar(s: &AppState) -> El {
         },
         "S",
     ))
-    .on_press(|s: &mut AppState| keymap::toggle_listening(s));
+    .on_press(|s: &mut AppState| toggle_listening(s, OperatorVia::Ui));
     let mut bar = row()
         .key("listening-bar")
         .role("status")
@@ -229,22 +230,21 @@ pub fn queue(s: &AppState, col_h: f32) -> El {
             let id = item.id;
             let on_air = live.is_some_and(|l| l.same_as(&p)) && s.core.on_air;
             let staged = s.core.preview == Some(p);
-            let meta = match (s.feeds.queue_meta.get(&id), on_air) {
-                (_, true) => text("On air").font(ty::META_STRONG).color(t.live_text),
-                (Some(m), false) => text(format!(
-                    "{} · added {}",
-                    m.source,
-                    ago_words(s.feeds.now, m.at)
-                ))
-                .font(ty::META)
-                .color(t.mute),
-                (None, false) => text(match item.origin {
+            let meta = if on_air {
+                text("On air").font(ty::META_STRONG).color(t.live_text)
+            } else {
+                let origin = match item.origin {
                     QueueOrigin::Manual => "Added by you",
                     QueueOrigin::Direct => "Direct",
                     QueueOrigin::Paraphrase => "Paraphrase",
-                })
-                .font(ty::META)
-                .color(t.mute),
+                };
+                let when = match ago(s.now, item.added_at).as_str() {
+                    "now" => "just now".to_owned(),
+                    other => format!("{other} ago"),
+                };
+                text(format!("{origin} · added {when}"))
+                    .font(ty::META)
+                    .color(t.mute)
             };
             let mut r = row()
                 .key(format!("queue-{id}"))
@@ -305,12 +305,4 @@ pub fn queue(s: &AppState, col_h: f32) -> El {
         .min_h((col_h * 0.2).min(160.0))
         .child(header)
         .child(body)
-}
-
-/// "2 min ago", "just now".
-fn ago_words(now: f64, at: f64) -> String {
-    match ago(now, at).as_str() {
-        "now" => "just now".to_owned(),
-        other => format!("{other} ago"),
-    }
 }
