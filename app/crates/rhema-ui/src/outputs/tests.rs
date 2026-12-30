@@ -46,6 +46,12 @@ impl OutputsControl for Fake {
     fn preview(&mut self, p: Arc<ProgramState>) {
         self.0.borrow_mut().2.push(p);
     }
+    fn parts(&self, _: &[OutputId]) -> (PresentRev, Parts) {
+        (PresentRev(0), Parts::default())
+    }
+    fn preview_parts(&self, _: &[OutputId]) -> Parts {
+        Parts::default()
+    }
     fn poll(&mut self) -> Vec<OutputEvent> {
         std::mem::take(&mut self.0.borrow_mut().1)
     }

@@ -230,6 +230,8 @@ pub fn preview(s: &AppState, col_w: f32) -> El {
         controls = controls.child(text("Some words will not fit").font(ty::META).color(t.warn).shrink().truncate());
     } else if let Some(note) = missing_second {
         controls = controls.child(text(note).font(ty::META).color(t.mute).shrink().truncate());
+    } else if let Some(parts) = s.core.preview.and_then(|_| s.outputs.preview_line()) {
+        controls = controls.child(text(parts).key("preview-parts").font(ty::META).color(t.mute).shrink().truncate());
     } else if !s.core.on_air && s.core.preview.is_some() {
         controls = controls.child(
             text("LIVE is off — press L to put it on air")
@@ -244,7 +246,7 @@ pub fn preview(s: &AppState, col_w: f32) -> El {
         col()
             .px(sp::S4)
             .pb(sp::S4)
-            .child(monitor("monitor-preview", s.outputs.preview.as_ref(), col_w, s.core.preview.and_then(|_| s.outputs.preview_line()), empty))
+            .child(monitor("monitor-preview", s.outputs.preview.as_ref(), col_w, None, empty))
             .child(controls),
     )
 }

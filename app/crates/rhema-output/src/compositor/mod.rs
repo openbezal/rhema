@@ -79,6 +79,9 @@ pub(crate) struct Shared {
     pub safe: Arc<Theme>,
     /// Problem, cut-off outputs and parts; written by the two compositor threads only.
     info: Mutex<(Option<Problem>, Vec<OutputId>, Parts)>,
+    /// How each kind of output splits recent verses. What the operator steps through and what is
+    /// drawn both come from here, whoever needs it first, so they cannot disagree.
+    splits: Mutex<HashMap<SplitKey, Option<Arc<Pagination>>>>,
     on_change: Option<OnChange>,
 }
 
@@ -89,6 +92,7 @@ impl Shared {
             stats: CompositorStats::default(),
             safe: Arc::new(Theme::safe()),
             info: Mutex::new((None, Vec::new(), Parts::default())),
+            splits: Mutex::default(),
             on_change,
         })
     }
@@ -97,6 +101,40 @@ impl Shared {
         let g = self.info.lock();
         Health { problem: g.0, recoveries: self.stats.recoveries.load(Relaxed), cut_off: g.1.clone() }
     }
+    /// How `theme` splits what is Live at this size (OUT-07). Measured once per verse, on the
+    /// thread that asks first.
+    fn split(&self, state: &ProgramState, theme: &Theme, width: u32, height: u32) -> Option<Arc<Pagination>> {
+        let rev = state.live.rev;
+        let key = SplitKey { rev, theme: theme.id.clone(), theme_rev: theme.rev, width, height };
+        if let Some(known) = self.splits.lock().get(&key) {
+            return known.clone();
+        }
+        let split = Pagination::compute(&state.live.content, theme, width, height, &RuneMeasurer).map(Arc::new);
+        let mut g = self.splits.lock();
+        // A slow picture of an earlier verse may still be on its way.
+        g.retain(|k, _| k.rev.0 + 8 > rev.0);
+        g.entry(key).or_insert(split).clone()
+    }
+
+    fn theme(&self, want: &Desired, id: &str) -> Arc<Theme> {
+        want.themes.get(id).cloned().unwrap_or_else(|| self.safe.clone())
+    }
+
+    /// How many parts these looks need for what is Live right now, whether or not it has been
+    /// drawn yet.
+    pub fn count_now(&self, looks: &[(OutputId, PartLook)]) -> Parts {
+        self.count(&self.mail.latest(), looks)
+    }
+
+    fn count(&self, want: &Desired, looks: &[(OutputId, PartLook)]) -> Parts {
+        let count = |l: &PartLook| {
+            let theme = self.theme(want, &l.theme);
+            catch_unwind(AssertUnwindSafe(|| self.split(&want.state, &theme, l.width, l.height))).ok().flatten().map_or(1, |p| p.pages())
+        };
+        let by_output = looks.iter().map(|(id, l)| (*id, count(l).min(usize::from(u16::MAX)) as u16)).collect();
+        Parts { rev: want.state.live.rev, by_output }
+    }
+
     pub fn parts(&self) -> Parts {
         self.info.lock().2.clone()
     }
@@ -198,8 +236,15 @@ struct Shown {
     problem: Option<Problem>,
 }
 
-/// Theme id and revision, and size: what a split depends on besides the content.
-type SplitKey = (String, u64, u32, u32);
+/// What a split depends on: the content, by its revision, and the theme and size.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct SplitKey {
+    rev: PresentRev,
+    theme: String,
+    theme_rev: u64,
+    width: u32,
+    height: u32,
+}
 
 /// How long after a picture failed completely to try it again.
 const RETRY: std::time::Duration = std::time::Duration::from_secs(1);
@@ -210,8 +255,6 @@ struct Compositor {
     looks: HashMap<LookKey, LookState>,
     next_look: u32,
     gpu: Option<Arc<Gpu>>,
-    /// How each kind of output splits what is Live at this revision.
-    splits: (PresentRev, HashMap<SplitKey, Option<Arc<Pagination>>>),
 }
 
 /// After a restart nothing is on air: outputs open in Clear (OUT-65).
@@ -231,7 +274,7 @@ enum DrawError {
 
 impl Compositor {
     fn new(shared: Arc<Shared>, epoch: u64) -> Self {
-        Compositor { shared, epoch, looks: HashMap::new(), next_look: 1, gpu: None, splits: (PresentRev(0), HashMap::new()) }
+        Compositor { shared, epoch, looks: HashMap::new(), next_look: 1, gpu: None }
     }
 
     fn run(mut self) {
@@ -244,7 +287,7 @@ impl Compositor {
             if turn.is_err() {
                 // Something outside a draw crashed. Start clean, once.
                 self.drop_gpu();
-                self.splits.1.clear();
+                self.shared.splits.lock().clear();
                 let again = Job { want: job.want.clone(), seq: job.seq, force: true };
                 turn = catch_unwind(AssertUnwindSafe(|| self.turn(&again)));
             }
@@ -257,27 +300,12 @@ impl Compositor {
             retry = (problem == Some(Problem::HoldingLastPicture)).then_some(RETRY);
             self.shared.set_problem(problem);
             let _ = catch_unwind(AssertUnwindSafe(|| self.check_text(&job)));
-            self.shared.mail.finish(self.epoch, seen);
+            // Told first, so that whoever finds nothing left to draw has also been told.
             if job.force || before != (self.shared.health(), self.shared.parts()) {
                 self.shared.changed();
             }
+            self.shared.mail.finish(self.epoch, seen);
         }
-    }
-
-    fn theme(&self, want: &Desired, id: &str) -> Arc<Theme> {
-        want.themes.get(id).cloned().unwrap_or_else(|| self.shared.safe.clone())
-    }
-
-    /// How a Look splits what is Live, by its own theme and size (OUT-07). Kept until Live
-    /// changes, so stepping through the parts measures nothing again.
-    fn split(&mut self, want: &Desired, theme: &Theme, width: u32, height: u32) -> Option<Arc<Pagination>> {
-        let rev = want.state.live.rev;
-        if self.splits.0 != rev {
-            self.splits = (rev, HashMap::new());
-        }
-        let key = (theme.id.clone(), theme.rev, width, height);
-        let content = &want.state.live.content;
-        self.splits.1.entry(key).or_insert_with(|| Pagination::compute(content, theme, width, height, &RuneMeasurer).map(Arc::new)).clone()
     }
 
     /// The outputs whose parts are counted: the ones drawn for, and the ones only asked about.
@@ -299,8 +327,8 @@ impl Compositor {
             if !want.themes.contains_key(&key.theme) && !text_free {
                 problem = Some(Problem::PlainTheme);
             }
-            let theme = self.theme(want, &key.theme);
-            let parts = if text_free { None } else { self.split(want, &theme, key.width, key.height) };
+            let theme = self.shared.theme(want, &key.theme);
+            let parts = if text_free { None } else { self.shared.split(&want.state, &theme, key.width, key.height) };
             let mut scene = ProgramScene::derive(&want.state, &theme, &key.spec(), parts.as_deref(), step);
             if let Background::Image { asset, .. } = &theme.background {
                 scene.image = want.images.get(asset).map(|px| BackgroundImage { asset: asset.clone(), pixels: px.clone() });
@@ -342,15 +370,8 @@ impl Compositor {
     /// Count each output's parts, for the operator. Last, so that a Clear or Black is out before
     /// anything is measured.
     fn count_parts(&mut self, want: &Desired) {
-        let parts = Self::counted(want)
-            .into_iter()
-            .map(|(id, l)| {
-                let theme = self.theme(want, &l.theme);
-                let n = self.split(want, &theme, l.width, l.height).map_or(1, |p| p.pages());
-                (id, n.min(usize::from(u16::MAX)) as u16)
-            })
-            .collect();
-        self.shared.info.lock().2 = Parts { rev: want.state.live.rev, by_output: parts };
+        let parts = self.shared.count(want, &Self::counted(want));
+        self.shared.info.lock().2 = parts;
     }
 
     /// Draw one Look on the graphics device, falling back step by step (OUT-17, ARCH-23): a
@@ -471,8 +492,8 @@ impl Compositor {
         }
         let mut cut: Vec<OutputId> = Vec::new();
         for (id, l) in Self::counted(&job.want) {
-            let theme = self.theme(&job.want, &l.theme);
-            if self.split(&job.want, &theme, l.width, l.height).is_some_and(|p| p.cuts_text(&theme, l.width, l.height, &RuneMeasurer)) {
+            let theme = self.shared.theme(&job.want, &l.theme);
+            if self.shared.split(&job.want.state, &theme, l.width, l.height).is_some_and(|p| p.cuts_text(&theme, l.width, l.height, &RuneMeasurer)) {
                 cut.push(id);
             }
         }

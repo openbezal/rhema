@@ -23,12 +23,12 @@ pub const SCENES: &[Scene] = &[
     ("theme-builder", demo_themes::builder),
     ("outputs", |s| {
         demo::seed(s);
+        rhema_ui::present(s, Passage { book: 43, chapter: 3, start: 16, end: 16 });
         rhema_ui::outputs::open(s, Some(OutputId(2)));
     }),
     // Esther 8:9: whole on the projector, in parts on the lower thirds.
     ("long-verse", |s| {
         demo::seed(s);
-        s.core.black = false;
         let esther = Passage { book: 17, chapter: 8, start: 9, end: 9 };
         rhema_ui::present(s, esther);
     }),

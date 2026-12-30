@@ -16,6 +16,7 @@ use super::*;
 mod ndi_e2e;
 mod parts;
 mod saved;
+mod steps;
 mod themes;
 mod screen_windows;
 
@@ -44,6 +45,8 @@ struct Feed {
     started: u32,
     /// Refuse to start, with this error.
     refuse: Option<String>,
+    /// Sending fails from now on, with this error.
+    broken: Option<String>,
     /// How long closing the sender takes.
     slow_stop: Duration,
 }
@@ -81,8 +84,13 @@ struct Sender(Network, String);
 impl VideoOut for Sender {
     fn send(&mut self, f: &Frame) -> Result<(), String> {
         let shot = Shot { at: Instant::now(), rev: f.present_rev.0, page: f.page, size: (f.width, f.height), pixels: f.pixels.clone() };
-        self.0.with(&self.1, |feed| feed.shots.push(shot));
-        Ok(())
+        self.0.with(&self.1, |feed| match &feed.broken {
+            Some(why) => Err(why.clone()),
+            None => {
+                feed.shots.push(shot);
+                Ok(())
+            }
+        })
     }
 }
 impl Drop for Sender {

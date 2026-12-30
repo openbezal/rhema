@@ -278,7 +278,7 @@ pub enum OutputState {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Pages {
     pub rev: crate::PresentRev,
-    /// 0-based step. Past the end until counted = the last one.
+    /// 0-based step the outputs were asked for. Past the end = the last one.
     pub page: u16,
     pub count: u16,
 }

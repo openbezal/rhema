@@ -300,3 +300,16 @@ fn lower_thirds_puts_the_reference_in_its_own_box() {
     }
     assert!(widths[1] > widths[0], "it grows with a longer reference: {widths:?}");
 }
+
+#[test]
+fn far_more_stages_than_metal_has_timers_can_be_open_at_once() {
+    let mut open: Vec<Stage> = Vec::new();
+    for _ in 0..48 {
+        let gpu = open.first().map(Stage::gpu);
+        open.push(Stage::new(64, 36, gpu).unwrap());
+    }
+    let last = open.last_mut().unwrap();
+    let st = state(LiveContent::Cleared(ClearMode::Background), true, false);
+    let (_, f) = render(last, &st, Theme::modern_light(), LookSpec::opaque(64, 36));
+    assert_eq!(corners(&f)[0], [0xf4, 0xf2, 0xee, 255]);
+}

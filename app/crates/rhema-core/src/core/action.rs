@@ -18,6 +18,8 @@ pub enum Action {
     PreviewNext,
     PreviewPrev,
     PresentPreview,
+    /// Bring back what Clear took off, at the same part.
+    Restore,
     /// Present a specific passage (double-click, number key, remote).
     PresentPassage(Passage),
     VerseNext,
@@ -72,7 +74,7 @@ impl Action {
             LiveToggle => "live.toggle", LiveSet(_) => "live.set", Black => "output.black",
             Clear => "output.clear", ClearModeSet(_) => "output.clear_mode",
             PreviewSet(_) => "present.item", PreviewNext => "preview.next", PreviewPrev => "preview.prev",
-            PresentPreview => "present.preview", PresentPassage(_) => "present.item",
+            PresentPreview => "present.preview", Restore => "output.restore", PresentPassage(_) => "present.item",
             VerseNext => "verse.next", VersePrev => "verse.prev",
             ChapterNext => "chapter.next", ChapterPrev => "chapter.prev",
             QueueAdd => "queue.add", QueueNext => "queue.next", QueuePrev => "queue.prev",

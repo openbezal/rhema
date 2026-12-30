@@ -2,18 +2,18 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::mpsc::Sender;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex};
 use rhema_core::{OutputId, OutputKind, OutputSettings, OutputState};
-use rhema_output::{OutputService, OutputStatus, SinkState};
-use rhema_ui::outputs::{OutputEvent, OutputReport, Parts, PreviewInfo};
+use rhema_output::{OutputService, OutputStatus, Parts, SinkState};
+use rhema_ui::outputs::{OutputEvent, OutputReport};
 use rune::Pixels;
 
-use super::{Wake, desk_id};
+use super::Wake;
 use super::lane::Errors;
 use super::screens::{ScreenState, ScreenStates};
 
@@ -23,6 +23,8 @@ const EVERY: Duration = Duration::from_millis(500);
 #[derive(Default)]
 struct Rung {
     now: bool,
+    /// The thread is looking, for a ring it has already taken.
+    looking: bool,
     wake_at: Option<Instant>,
     stop: bool,
 }
@@ -48,6 +50,7 @@ pub struct Status {
     settings: Arc<Mutex<OutputSettings>>,
     pub preview: Mutex<Option<Pixels>>,
     displays_changed: Arc<AtomicBool>,
+    unheard: Arc<AtomicUsize>,
 }
 
 struct Watcher {
@@ -57,6 +60,8 @@ struct Watcher {
     screens: ScreenStates,
     settings: Arc<Mutex<OutputSettings>>,
     news: Sender<OutputEvent>,
+    /// News the desk has not taken yet.
+    unheard: Arc<AtomicUsize>,
     wake: Wake,
 }
 
@@ -66,8 +71,9 @@ struct Told {
     reports: BTreeMap<OutputId, OutputReport>,
     audience: bool,
     problem: Option<String>,
-    parts: (rhema_core::PresentRev, Parts),
-    preview: PreviewInfo,
+    /// What was last split, for the screen and for Preview.
+    split: (Parts, Parts),
+    preview_cut_off: bool,
     recoveries: u64,
 }
 
@@ -116,20 +122,12 @@ impl Watcher {
                 (o.id, OutputReport { state: state(o.id, o.kind, sink, self), receivers, cut_off: health.cut_off.contains(&o.id) })
             })
             .collect();
-        // The steps follow the outputs that are running. While none is, they follow the one on
-        // the desk, so that a verse can be tried out; nobody else sees it.
-        let running: Vec<OutputId> =
-            reports.iter().filter(|(_, r)| matches!(r.state, OutputState::Live | OutputState::Opening)).map(|(id, _)| *id).collect();
-        let shown = settings.monitored().map(|o| o.id).filter(|_| running.is_empty());
-        let (now, ahead) = (self.live.parts(), self.preview.parts());
-        let live = running.iter().map(|id| (*id, now.of(*id))).chain(shown.map(|id| (id, now.of(desk_id(id))))).collect();
-        let next = running.iter().copied().chain(shown).map(|id| (id, ahead.of(id))).collect();
         Told {
             reports,
             audience: self.live.has_audience(),
             problem: health.problem.map(|p| p.message().to_owned()),
-            parts: (now.rev, Parts(live)),
-            preview: PreviewInfo { parts: Parts(next), cut_off: !self.preview.health().cut_off.is_empty() },
+            split: (self.live.parts(), self.preview.parts()),
+            preview_cut_off: !self.preview.health().cut_off.is_empty(),
             recoveries: health.recoveries,
         }
     }
@@ -145,16 +143,17 @@ impl Watcher {
         if old.problem != new.problem {
             news.push(OutputEvent::Problem(new.problem.clone()));
         }
-        if old.parts != new.parts {
-            news.push(OutputEvent::Parts { rev: new.parts.0, parts: new.parts.1.clone() });
+        if old.split != new.split {
+            news.push(OutputEvent::Split);
         }
-        if old.preview != new.preview {
-            news.push(OutputEvent::PreviewInfo(new.preview.clone()));
+        if old.preview_cut_off != new.preview_cut_off {
+            news.push(OutputEvent::PreviewCutOff(new.preview_cut_off));
         }
         if new.recoveries > old.recoveries && new.problem.is_none() {
             news.push(OutputEvent::Notice("Drawing failed for a moment and was started again.".into()));
         }
         if !news.is_empty() {
+            self.unheard.fetch_add(news.len(), Relaxed);
             for n in news {
                 let _ = self.news.send(n);
             }
@@ -183,12 +182,14 @@ impl Watcher {
                     return;
                 }
                 b.now = false;
+                b.looking = true;
             }
             let now = self.look();
             if now != told {
                 self.tell(&told, &now);
                 told = now;
             }
+            bell.0.0.lock().looking = false;
         }
     }
 }
@@ -196,10 +197,11 @@ impl Watcher {
 impl Status {
     pub fn start(bell: Bell, live: Arc<OutputService>, preview: Arc<OutputService>, errors: Errors, screens: ScreenStates, news: Sender<OutputEvent>, wake: Wake) -> std::io::Result<Status> {
         let settings = Arc::new(Mutex::new(OutputSettings { outputs: vec![], monitor: None }));
-        let watcher = Watcher { live, preview, errors, screens, settings: settings.clone(), news, wake };
+        let unheard = Arc::new(AtomicUsize::new(0));
+        let watcher = Watcher { live, preview, errors, screens, settings: settings.clone(), news, unheard: unheard.clone(), wake };
         let mine = bell.clone();
         let thread = std::thread::Builder::new().name("rhema-out-status".into()).spawn(move || watcher.run(&mine))?;
-        Ok(Status { bell, thread: Some(thread), settings, preview: Mutex::new(None), displays_changed: Arc::default() })
+        Ok(Status { bell, thread: Some(thread), settings, preview: Mutex::new(None), displays_changed: Arc::default(), unheard })
     }
 
     pub fn outputs(&self, settings: &OutputSettings) {
@@ -210,6 +212,17 @@ impl Status {
     pub fn ring(&self) -> Arc<dyn Fn() + Send + Sync> {
         let bell = self.bell.clone();
         Arc::new(move || bell.ring())
+    }
+
+    /// The desk took one piece of news.
+    pub fn heard(&self) {
+        self.unheard.fetch_sub(1, Relaxed);
+    }
+
+    /// Whether the desk knows everything there is to know.
+    pub fn is_heard(&self) -> bool {
+        let b = self.bell.0.0.lock();
+        !b.now && !b.looking && self.unheard.load(Relaxed) == 0
     }
 
     /// Wake the desk after `d`.

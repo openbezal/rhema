@@ -159,7 +159,13 @@ impl OutputService {
         self.shared.mail.change(|w| w.count = looks);
     }
 
-    /// How many parts each output needs for what is Live (OUT-08).
+    /// How many parts outputs that look like this need for what was last submitted (OUT-08). The
+    /// answer is the one they are drawn with, also when nothing has been drawn yet.
+    pub fn count_now(&self, looks: &[(OutputId, PartLook)]) -> Parts {
+        self.shared.count_now(looks)
+    }
+
+    /// How many parts each output needed for what was last drawn.
     pub fn parts(&self) -> Parts {
         self.shared.parts()
     }

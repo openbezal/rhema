@@ -181,6 +181,7 @@ pub fn dispatch(s: &mut AppState, action: Action, via: OperatorVia) -> Outcome {
             | Action::PresentDetection(_)
             | Action::PresentParaphrase(_)
             | Action::PresentItem(_)
+            | Action::Restore
             | Action::VerseNext
             | Action::VersePrev
             | Action::ChapterNext
@@ -191,11 +192,19 @@ pub fn dispatch(s: &mut AppState, action: Action, via: OperatorVia) -> Outcome {
             | Action::PreviewNext
             | Action::PreviewPrev
     );
+    let steps = matches!(action, Action::VerseNext | Action::VersePrev);
+    if steps {
+        outputs::count_live(s);
+    }
     let input = Input::Action {
         action: action.clone(),
         source: Source::Operator(via),
     };
     let outcome = apply(s, input);
+    if steps {
+        // The desk says at once which part the step came to, not when the outputs have drawn it.
+        outputs::count_live(s);
+    }
     match &outcome {
         Outcome::Applied if navigates => {
             // Explicit operator navigation: the Bible list follows Preview and reveals it if hidden.

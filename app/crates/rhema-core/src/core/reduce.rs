@@ -31,7 +31,10 @@ impl Core {
                     return Outcome::NoOp("already cleared");
                 }
                 // Changing only the clear mode keeps the verse that was there before.
-                self.before_clear = self.live_passage().or(self.before_clear);
+                if let Some(p) = self.live_passage() {
+                    self.before_clear = Some(p);
+                    self.before_clear_page = self.page_asked();
+                }
                 self.commit(LiveContent::Cleared(self.clear_mode), op);
                 self.explicit_clear = true;
                 Outcome::Applied
@@ -66,6 +69,15 @@ impl Core {
                 None => Outcome::NoOp("nothing in Preview"),
             },
             PresentPassage(p) => self.present(p, op, bible),
+            Restore => {
+                let Some(p) = self.before_clear else { return Outcome::NoOp("nothing was cleared") };
+                let page = self.before_clear_page;
+                let out = self.present(p, op, bible);
+                if out == Outcome::Applied {
+                    self.begin_at_page(page);
+                }
+                out
+            }
             // A spoken "next verse" means the verse, so only the operator steps through pages.
             VerseNext | VersePrev if op && self.step_page(action == VerseNext) => Outcome::Applied,
             VerseNext | VersePrev => {
@@ -76,7 +88,7 @@ impl Core {
                     Some(r) => {
                         let out = self.present(Passage::verse(r), op, bible);
                         if out == Outcome::Applied && op && action == VersePrev {
-                            self.begin_at_last_page();
+                            self.begin_at_page(u16::MAX);
                         }
                         out
                     }

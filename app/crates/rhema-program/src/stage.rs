@@ -57,7 +57,9 @@ impl Stage {
         // The same fonts as the operator window: a theme draws here exactly as it was designed.
         let spec = AppSpec { fonts: crate::fonts::FONTS, families: crate::fonts::FAMILIES, ..AppSpec::new("rhema-program", (w, h), StageState::default, stage_view) };
         let app = App::new(spec);
-        let cfg = HeadlessStepperConfig::default().size(w, h).scale(1.0).transparent(true);
+        // Metal has only about 32 timer buffers for a whole process, and one per stage was taken:
+        // with many outputs a new stage then failed. Nothing here reads those timings.
+        let cfg = HeadlessStepperConfig { gpu_timestamps: false, ..HeadlessStepperConfig::default().size(w, h).scale(1.0).transparent(true) };
         let stepper = match gpu {
             Some(g) => HeadlessStepper::with_gpu(app, g, cfg)?,
             None => HeadlessStepper::new(app, cfg)?,

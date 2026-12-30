@@ -182,6 +182,8 @@ pub struct Core {
     pub explicit_clear: bool,
     /// What the last Clear took off the screen; pressing the lit Clear button brings it back (UI-30).
     pub before_clear: Option<Passage>,
+    /// The part it was at.
+    pub(crate) before_clear_page: u16,
     next_id: u64,
     effects: Vec<Effect>,
 }
@@ -222,6 +224,7 @@ impl Core {
             auto_epoch: 0,
             explicit_clear: false,
             before_clear: None,
+            before_clear_page: 0,
             next_id: 1,
             effects: Vec::new(),
         }

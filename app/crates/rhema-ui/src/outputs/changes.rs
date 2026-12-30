@@ -35,6 +35,7 @@ pub(super) fn start(s: &mut AppState) {
         .map(|x| OutputUse { output: x.name.clone(), theme_id: x.theme.clone() })
         .collect();
     s.services.effects.outputs_changed(&s.core, &s.outputs);
+    super::count_parts(s);
     // The main output's theme is also the one voice, remote control and the gallery talk about.
     if let Some((_, theme)) = main
         && theme != themes::main_theme_id(s)

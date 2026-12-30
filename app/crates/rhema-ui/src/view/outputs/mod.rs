@@ -112,7 +112,7 @@ fn list(s: &AppState, w: f32) -> El {
                 .child(button(Some("Try again"), None, Variant::Quiet, Size::Small).key("redraw").on_press(|s: &mut AppState| outputs::retry(s, None))),
         );
     }
-    z.child(col().key("outputs-scroll").grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(rows))
+    z.child(col().key("outputs-scroll").grow(1.0).min_h(0.0).pt(2.0).scroll(ScrollSpec::default()).child(rows))
 }
 
 fn add_button(key: &str, label: &str, glyph: &'static rune::Icon, kind: OutputKind) -> El {

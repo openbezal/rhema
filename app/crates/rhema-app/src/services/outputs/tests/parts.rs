@@ -11,17 +11,15 @@ const ESTHER_8_9: Passage = Passage { book: 17, chapter: 8, start: 9, end: 9 };
 const ESTHER_8_8: Passage = Passage { book: 17, chapter: 8, start: 8, end: 8 };
 const ESTHER_8_10: Passage = Passage { book: 17, chapter: 8, start: 10, end: 10 };
 
-/// Esther 8:8–10 in the King James Version, so the test does not need an installed Bible.
-struct Esther(TranslationCode);
+/// Esther 8:4–17 in the King James Version, so the test does not need an installed Bible.
+pub(super) struct Esther(pub TranslationCode);
 
 impl VerseLookup for Esther {
     fn text(&self, _: &TranslationCode, r: PassageRef) -> Option<Arc<str>> {
-        let text = match (r.book, r.chapter, r.verse) {
-            (17, 8, 8) => "Write ye also for the Jews, as it liketh you, in the king's name, and seal it with the king's ring.",
-            (17, 8, 9) => "Then were the king's scribes called at that time in the third month, that is, the month Sivan, on the three and twentieth day thereof; and it was written according to all that Mordecai commanded unto the Jews, and to the lieutenants, and the deputies and rulers of the provinces which are from India unto Ethiopia, an hundred twenty and seven provinces, unto every province according to the writing thereof, and unto every people after their language, and to the Jews according to their writing, and according to their language.",
-            (17, 8, 10) => "And he wrote in the king Ahasuerus' name, and sealed it with the king's ring, and sent letters by posts on horseback.",
-            _ => return None,
-        };
+        if (r.book, r.chapter) != (17, 8) {
+            return None;
+        }
+        let text = include_str!("esther-8-kjv.txt").lines().find_map(|l| l.split_once('|').filter(|(v, _)| *v == r.verse.to_string()))?.1;
         Some(text.into())
     }
     fn max_verse(&self, book: u8, chapter: u16) -> Option<u16> {
@@ -178,16 +176,16 @@ fn an_output_can_come_and_go_mid_verse_without_the_others_changing() {
     let shots = d.net.with("Narrow", |f| f.shots.len());
     turn(&mut d, true);
     d.until("they count it again", |d| d.step().1 == many);
-    assert_eq!(d.step().0, two - 1);
+    assert_eq!(d.step().0, many - 1, "where it was");
     d.until("it sends again", |d| d.net.with("Narrow", |f| f.shots.len() > shots));
-    d.shows("Narrow", two - 1);
+    d.shows("Narrow", many - 1);
     assert!(same(&d), "the others never changed");
 
     // Clear and Black reach every one of them, whatever part each shows.
     d.act(Action::Black);
     d.until("Black everywhere", |d| ["Full", "Lower Thirds", "Narrow"].iter().all(|n| d.net.last(n).unwrap().is_flat()));
     d.act(Action::Black);
-    d.shows("Narrow", two - 1);
+    d.shows("Narrow", many - 1);
     d.act(Action::Clear);
     d.all_show_live(&["Full", "Lower Thirds", "Narrow"]);
     assert_eq!((d.step(), d.line()), ((0, 1), String::new()));

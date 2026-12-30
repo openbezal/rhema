@@ -56,20 +56,40 @@ impl Core {
         true
     }
 
-    /// Begin what was just put on screen with its last part: stepping back through a passage
-    /// reads it in reverse (OUT-08). How many parts there are is not known yet.
-    pub(super) fn begin_at_last_page(&mut self) {
-        self.pages = Pages { rev: self.live.rev, page: u16::MAX, count: 0 };
-        self.effects.push(Effect::Page { rev: self.live.rev, page: u16::MAX });
+    /// Begin what was just put on screen with a later part: the last one (`u16::MAX`) when stepping
+    /// back through a passage, or the one that was on when it was cleared (OUT-08). How many parts
+    /// there are is not known yet.
+    pub(super) fn begin_at_page(&mut self, page: u16) {
+        if page > 0 {
+            self.pages = Pages { rev: self.live.rev, page, count: 0 };
+            self.effects.push(Effect::Page { rev: self.live.rev, page });
+        }
     }
 
-    /// The outputs counted the parts of what is Live, or an output came or went.
+    /// The step the outputs were last asked for. It may be past the end while an output that needs
+    /// more parts is away, so that it is at the same part when it comes back.
+    pub(super) fn page_asked(&self) -> u16 {
+        if self.pages.rev == self.live.rev { self.pages.page } else { 0 }
+    }
+
+    /// The outputs counted the parts of what is Live, or an output came or went. Neither moves
+    /// what any output shows.
     pub(super) fn count_pages(&mut self, count: u16) {
-        let was = if self.pages.rev == self.live.rev { self.pages.page } else { 0 };
-        self.pages = Pages { rev: self.live.rev, page: was, count };
-        self.pages.page = self.live_page().0;
-        if self.pages.page != was {
-            self.effects.push(Effect::Page { rev: self.live.rev, page: self.pages.page });
+        let asked = self.page_asked();
+        let page = if asked == u16::MAX { count.max(1) - 1 } else { asked };
+        self.pages = Pages { rev: self.live.rev, page, count };
+        if page != asked {
+            self.effects.push(Effect::Page { rev: self.live.rev, page });
+        }
+    }
+
+    /// A new revision of the same content, at the same part.
+    fn renew(&mut self) {
+        let (page, count) = (self.page_asked(), self.pages.count);
+        self.live.rev = PresentRev(self.live.rev.0 + 1);
+        self.begin_at_page(page);
+        if page > 0 {
+            self.pages.count = count;
         }
     }
 
@@ -86,7 +106,7 @@ impl Core {
             Some(p) => match self.resolve(p, bible) {
                 Some(content) => self.commit(content, by_op),
                 None => {
-                    self.live.rev = PresentRev(self.live.rev.0 + 1);
+                    self.renew();
                     self.effects.push(Effect::Notice(format!(
                         "{p} is not in {}: the screen keeps the previous translation",
                         self.primary
@@ -111,7 +131,7 @@ impl Core {
                     }
         } else {
             // Hiding the screen is an operator decision a stale detection must not undo.
-            self.live.rev = PresentRev(self.live.rev.0 + 1);
+            self.renew();
             self.live.by_operator = true;
         }
         Outcome::Applied

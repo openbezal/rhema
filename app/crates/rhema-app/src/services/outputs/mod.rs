@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use rhema_core::{OutputId, OutputKind, OutputSettings, OutputSpec, PresentRev, ProgramState};
 use rhema_output::{AlphaMode, FrameRate, KeyedBlack, LoadOptions, OutputConfig, OutputKind as Transport, OutputService, PacedFactory, PartLook, ServiceOptions};
-use rhema_ui::outputs::{DisplayChoice, OutputEvent, OutputsControl};
+use rhema_ui::outputs::{DisplayChoice, OutputEvent, OutputsControl, Parts};
 use rhema_ui::themes::ThemesChanged;
 use rune::Pixels;
 
@@ -227,6 +227,14 @@ impl OutputsHandle {
         }
     }
 
+    fn part_looks(&self, of: &[OutputId]) -> Vec<(OutputId, PartLook)> {
+        let looks = of.iter().filter_map(|id| self.settings.get(*id)).map(|o| {
+            let (width, height) = self.size(o);
+            (o.id, PartLook { theme: o.theme.clone(), width, height })
+        });
+        looks.collect()
+    }
+
     /// The pictures the desk shows: every running output's and the monitored one's. They use the
     /// output's own look, so they cost no extra drawing and show exactly what it sends.
     fn update_desk(&mut self) {
@@ -246,11 +254,8 @@ impl OutputsHandle {
         self.waiting.push(OutputEvent::Pictures(self.pictures.clone()));
         self.waiting.push(OutputEvent::Screens(self.screens.pictures()));
         // Preview says how many parts the staged verse will have on each of them (OUT-08).
-        let looks = settings.outputs.iter().filter(|o| o.enabled || Some(o.id) == monitored).map(|o| {
-            let (width, height) = self.size(o);
-            (o.id, PartLook { theme: o.theme.clone(), width, height })
-        });
-        self.preview.count_parts_for(looks.collect());
+        let ids: Vec<OutputId> = settings.outputs.iter().filter(|o| o.enabled || Some(o.id) == monitored).map(|o| o.id).collect();
+        self.preview.count_parts_for(self.part_looks(&ids));
         self.update_preview(monitored.and_then(|id| settings.get(id)));
     }
 
@@ -336,6 +341,15 @@ impl OutputsControl for OutputsHandle {
         self.preview.submit(program);
     }
 
+    fn parts(&self, of: &[OutputId]) -> (PresentRev, Parts) {
+        let p = self.live.count_now(&self.part_looks(of));
+        (p.rev, Parts(p.by_output.into_iter().collect()))
+    }
+
+    fn preview_parts(&self, of: &[OutputId]) -> Parts {
+        Parts(self.preview.count_now(&self.part_looks(of)).by_output.into_iter().collect())
+    }
+
     fn poll(&mut self) -> Vec<OutputEvent> {
         if self.screens.is_busy() {
             self.step_screens(false);
@@ -352,7 +366,10 @@ impl OutputsControl for OutputsHandle {
         }
         self.list_displays();
         let mut out = std::mem::take(&mut self.waiting);
-        out.extend(self.news.try_iter());
+        for n in self.news.try_iter() {
+            self.status.heard();
+            out.push(n);
+        }
         out
     }
 
@@ -362,7 +379,8 @@ impl OutputsControl for OutputsHandle {
 
     fn is_settled(&self) -> bool {
         let lanes = self.lanes.values().all(Lane::is_idle) && self.desk.is_idle();
-        lanes && !self.screens.is_busy() && self.live.wait_idle(Duration::ZERO) && self.preview.wait_idle(Duration::ZERO)
+        let drawn = self.live.wait_idle(Duration::ZERO) && self.preview.wait_idle(Duration::ZERO);
+        lanes && !self.screens.is_busy() && drawn && self.waiting.is_empty() && self.status.is_heard()
     }
 }
 

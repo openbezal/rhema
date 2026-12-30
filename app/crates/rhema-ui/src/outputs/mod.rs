@@ -22,6 +22,10 @@ pub trait OutputsControl {
     fn retry(&mut self, id: Option<OutputId>);
     /// Draw this in the Preview monitor. It never reaches an output (OUT-46).
     fn preview(&mut self, program: Arc<ProgramState>);
+    /// How these outputs split what is Live right now, and what is in Preview. Asked before every
+    /// step, so it is never out of date; it measures a verse the first time only.
+    fn parts(&self, of: &[OutputId]) -> (PresentRev, Parts);
+    fn preview_parts(&self, of: &[OutputId]) -> Parts;
     /// What happened since the last call.
     fn poll(&mut self) -> Vec<OutputEvent>;
     /// A display was connected, removed or changed.
@@ -41,9 +45,10 @@ pub enum OutputEvent {
     Audience(bool),
     /// Drawing has a problem, in words for the operator; `None` = all well.
     Problem(Option<String>),
-    /// How the outputs split what is Live at `rev`.
-    Parts { rev: PresentRev, parts: Parts },
-    PreviewInfo(PreviewInfo),
+    /// A new verse was split, for the screen or for Preview.
+    Split,
+    /// Some words in Preview do not fit, even at the smallest size.
+    PreviewCutOff(bool),
     /// The picture each output sends, to show in the desk.
     Pictures(BTreeMap<OutputId, Pixels>),
     /// What each full-screen window shows.
@@ -175,6 +180,13 @@ impl Outputs {
     /// Whether stopping `id` could be noticed: it is running, or nobody knows (OUT-62).
     pub fn may_be_seen(&self, id: OutputId) -> bool {
         matches!(self.report(id).state, OutputState::Live | OutputState::Opening)
+    }
+
+    /// The outputs whose parts make the steps: the ones that are running. While none is, it is the
+    /// one on the desk, so that a verse can be tried out; nobody else sees it.
+    fn counted(&self) -> Vec<OutputId> {
+        let on: Vec<OutputId> = self.settings.outputs.iter().map(|o| o.id).filter(|id| self.may_be_seen(*id)).collect();
+        if on.is_empty() { self.settings.monitored().map(|o| o.id).into_iter().collect() } else { on }
     }
 
     /// Whether something needs the operator's attention (UI-32).
@@ -332,7 +344,10 @@ pub(crate) fn poll(s: &mut AppState) -> bool {
 /// Apply one piece of news.
 pub fn event(s: &mut AppState, e: OutputEvent) {
     match e {
-        OutputEvent::Status(r) => s.outputs.reports = r,
+        OutputEvent::Status(r) => {
+            s.outputs.reports = r;
+            count_parts(s);
+        }
         OutputEvent::Displays(d) => s.outputs.displays = d,
         OutputEvent::Audience(yes) => {
             crate::apply(s, Input::OutputsAvailable(yes));
@@ -342,16 +357,33 @@ pub fn event(s: &mut AppState, e: OutputEvent) {
             }
         }
         OutputEvent::Problem(p) => s.outputs.problem = p,
-        OutputEvent::Parts { rev, parts } => {
-            let count = parts.count();
-            s.outputs.parts = parts;
-            crate::apply(s, Input::LivePages { rev, count });
-        }
-        OutputEvent::PreviewInfo(p) => s.outputs.preview_info = p,
+        OutputEvent::Split => count_parts(s),
+        OutputEvent::PreviewCutOff(yes) => s.outputs.preview_info.cut_off = yes,
         OutputEvent::Pictures(p) => s.outputs.pictures = p,
         OutputEvent::Screens(p) => s.outputs.screens = p,
         OutputEvent::PreviewPicture(p) => s.outputs.preview = Some(p),
         OutputEvent::Notice(text) => s.toast(text),
+    }
+}
+
+/// Count the steps through what is Live. Every way to press Next or Previous comes through here
+/// first, so a press never goes by an old count: not right after a verse is shown, nor after an
+/// output changed (OUT-08).
+pub(crate) fn count_live(s: &mut AppState) {
+    let of = s.outputs.counted();
+    let Some((rev, parts)) = s.outputs.control.as_ref().map(|c| c.parts(&of)) else { return };
+    let count = parts.count();
+    s.outputs.parts = parts;
+    if (s.core.pages.rev, s.core.pages.count) != (rev, count) {
+        crate::apply(s, Input::LivePages { rev, count });
+    }
+}
+
+fn count_parts(s: &mut AppState) {
+    count_live(s);
+    let of = s.outputs.counted();
+    if let Some(c) = &s.outputs.control {
+        s.outputs.preview_info.parts = c.preview_parts(&of);
     }
 }
 

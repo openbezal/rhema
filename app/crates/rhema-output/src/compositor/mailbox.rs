@@ -124,6 +124,11 @@ impl Mailbox {
         });
     }
 
+    /// What is wanted now.
+    pub fn latest(&self) -> Desired {
+        self.inner.lock().want.clone()
+    }
+
     /// Run `f` under the lock, then wake every waiter.
     pub fn with<R>(&self, f: impl FnOnce(&mut Inner) -> R) -> R {
         let r = f(&mut self.inner.lock());
