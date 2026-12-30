@@ -13,7 +13,7 @@ use rune::{Cx, El, Tx, col, el, row, text};
 use crate::icons;
 use crate::keymap::{self, BINDINGS};
 use crate::theme::{NAVE, h, r, sp, ty};
-use crate::{AppState, Product, dispatch};
+use crate::{AppState, Product, Toast, dispatch, undo_clear};
 use widgets::{Size, Variant, button, dot, grow, zone};
 
 /// Hover tracking for cards whose actions appear on hover.
@@ -93,7 +93,7 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
     if let Some(c) = &s.ui.confirm {
         root = root.child(confirm_dialog(&c.question));
     }
-    if let Some((msg, _)) = &s.ui.toast {
+    if let Some(msg) = &s.ui.toast {
         root = root.child(toast(msg, w, hgt));
     }
     root
@@ -321,7 +321,7 @@ fn desk_columns(s: &AppState, w: f32, hgt: f32) -> El {
         .child(
             column(c2)
                 .child(detections::direct(s))
-                .child(detections::paraphrases(s, body_h)),
+                .child(detections::paraphrases(s, c2, body_h)),
         )
         .child(column(c3).child(bible::panel(s, c3)))
         .child(
@@ -442,33 +442,44 @@ fn help_sheet() -> El {
         .child(card)
 }
 
-fn toast(msg: &str, w: f32, hgt: f32) -> El {
+fn toast(msg: &Toast, w: f32, hgt: f32) -> El {
     let t = &*NAVE;
     let width = 420.0_f32.min(w - 32.0);
-    row()
+    let mut card = row()
+        .h(h::BUTTON + 6.0)
+        .px(sp::S4)
+        .gap(sp::S2)
+        .radius(r::MD)
+        .items_center()
+        .fill(t.raise)
+        .box_shadow(rune::Shadow {
+            x: 0.0,
+            y: 1.0,
+            blur: 2.0,
+            spread: 0.0,
+            color: t.drop,
+            inset: false,
+        })
+        .child(text(msg.text.clone()).font(ty::BASE_MEDIUM).color(t.ink));
+    if !msg.undo.is_empty() {
+        card = card.pr(6.0).child(
+            button(Some("Undo"), None, Variant::Quiet, Size::Small)
+                .key("toast-undo")
+                .on_press(undo_clear),
+        );
+    }
+    let place = row()
         .key("toast")
         .role("status")
         .absolute((w - width) / 2.0, hgt - 64.0)
         .w(width)
         .justify_center()
-        .child(
-            row()
-                .h(h::BUTTON + 6.0)
-                .px(sp::S4)
-                .radius(r::MD)
-                .items_center()
-                .fill(t.raise)
-                .box_shadow(rune::Shadow {
-                    x: 0.0,
-                    y: 1.0,
-                    blur: 2.0,
-                    spread: 0.0,
-                    color: t.drop,
-                    inset: false,
-                })
-                .child(text(msg.to_owned()).font(ty::BASE_MEDIUM).color(t.ink)),
-        )
-        .inert()
+        .child(card);
+    if msg.undo.is_empty() {
+        place.inert()
+    } else {
+        place
+    }
 }
 
 #[cfg(test)]

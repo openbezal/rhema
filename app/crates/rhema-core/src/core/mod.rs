@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use crate::feeds::{Feeds, Millis, RunId};
+use crate::feeds::{CardKind, Feeds, Millis, RunId};
 use crate::ident::{Passage, PassageRef, TranslationCode};
 
 mod action;
@@ -241,6 +241,17 @@ impl Core {
     pub fn apply_at(&mut self, input: Input, now: Millis, bible: &dyn VerseLookup) -> (Outcome, Vec<Effect>) {
         self.now = self.now.max(now);
         self.feeds.expire(self.now);
+        self.feeds.note_order(self.now, false);
+        let own_change = matches!(
+            &input,
+            Input::Action {
+                action: Action::DetectionsClear(_)
+                    | Action::DetectionsUndoClear(_)
+                    | Action::DetectionsDismiss(_)
+                    | Action::SuggestionsApply,
+                source: Source::Operator(_),
+            }
+        );
         let before = (self.live.clone(), self.on_air, self.black);
         let outcome = match input {
             Input::Action { action, source } => self.action(action, source, bible, false),
@@ -325,7 +336,9 @@ impl Core {
                 self.reading = v;
                 Outcome::Applied
             }
+            Input::Tick => Outcome::NoOp("time passed"),
         };
+        self.feeds.note_order(self.now, own_change);
         if let Some(p) = self.live_passage()
             && before.0.rev != self.live.rev
         {

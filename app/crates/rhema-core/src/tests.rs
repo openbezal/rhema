@@ -257,13 +257,13 @@ fn clear_can_be_undone_for_eight_seconds() {
     let (b, mut c) = (Fake::new(), Core::new(kjv()));
     direct(&mut c, &b, 0, j(3, 16));
     paras(&mut c, &b, 0, &[j(4, 1)]);
-    assert_eq!(act_at(&mut c, &b, 1_000, Action::DetectionsClear).0, Outcome::Applied);
+    assert_eq!(act_at(&mut c, &b, 1_000, Action::DetectionsClear(None)).0, Outcome::Applied);
     assert!(c.feeds.direct.is_empty() && c.feeds.paraphrases.is_empty());
     direct(&mut c, &b, 2_000, j(21, 1));
-    assert_eq!(act_at(&mut c, &b, 3_000, Action::DetectionsUndoClear).0, Outcome::Applied);
+    assert_eq!(act_at(&mut c, &b, 3_000, Action::DetectionsUndoClear(None)).0, Outcome::Applied);
     assert_eq!(c.feeds.direct.iter().map(|d| d.passage).collect::<Vec<_>>(), vec![j(21, 1), j(3, 16)]);
-    act_at(&mut c, &b, 4_000, Action::DetectionsClear);
-    assert_eq!(act_at(&mut c, &b, 12_001, Action::DetectionsUndoClear).0, Outcome::NoOp("nothing to restore"));
+    act_at(&mut c, &b, 4_000, Action::DetectionsClear(None));
+    assert_eq!(act_at(&mut c, &b, 12_001, Action::DetectionsUndoClear(None)).0, Outcome::NoOp("nothing to restore"));
 }
 
 #[test]
@@ -506,4 +506,74 @@ fn operator_present_also_stages_preview() {
     let (b, mut c) = (Fake::new(), Core::new(kjv()));
     c.apply(Input::Action { action: Action::PresentPassage(j(3, 16)), source: Source::Operator(OperatorVia::Remote) }, &b);
     assert_eq!(c.preview, Some(j(3, 16)));
+}
+
+#[test]
+fn one_section_clears_and_comes_back_without_the_other() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    let (d, p) = (Some(CardKind::Direct), Some(CardKind::Paraphrase));
+    direct(&mut c, &b, 0, j(3, 16));
+    paras(&mut c, &b, 0, &[j(3, 17), j(3, 18)]);
+    act_at(&mut c, &b, 100, Action::ParaphrasesFreeze(true));
+    paras(&mut c, &b, 200, &[j(4, 1)]);
+    let cards = c.feeds.paraphrases.clone();
+
+    assert_eq!(act_at(&mut c, &b, 1_000, Action::DetectionsClear(p)).0, Outcome::Applied);
+    assert!(c.feeds.paraphrases.is_empty() && c.feeds.pending_count() == 0);
+    assert_eq!(c.feeds.direct.len(), 1, "Direct references are untouched");
+    assert_eq!(act_at(&mut c, &b, 1_001, Action::DetectionsClear(p)).0, Outcome::NoOp("lists are empty"));
+
+    // Clearing the other section later does not lose this section's undo.
+    act_at(&mut c, &b, 3_000, Action::DetectionsClear(d));
+    assert_eq!(act_at(&mut c, &b, 4_000, Action::DetectionsUndoClear(p)).0, Outcome::Applied);
+    assert_eq!(c.feeds.paraphrases, cards);
+    assert_eq!(c.feeds.pending_count(), 1, "waiting updates come back too");
+    assert!(c.feeds.direct.is_empty() && c.feeds.can_undo_clear(CardKind::Direct, Millis(4_000)));
+    assert_eq!(act_at(&mut c, &b, 11_000, Action::DetectionsUndoClear(d)).0, Outcome::NoOp("nothing to restore"));
+}
+
+#[test]
+fn a_card_arriving_just_before_the_number_key_does_not_change_what_goes_on_air() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    direct(&mut c, &b, 0, j(3, 16));
+    direct(&mut c, &b, 10_000, j(4, 1));
+    direct(&mut c, &b, 10_300, j(4, 2));
+    // Both arrivals are too fresh to have been read: 1 still means John 3:16.
+    act_at(&mut c, &b, 10_500, Action::PresentDetection(1));
+    assert_eq!(c.live_passage(), Some(j(3, 16)));
+    // The first arrival has been on screen long enough, the second has not.
+    act_at(&mut c, &b, 10_800, Action::PresentDetection(1));
+    assert_eq!(c.live_passage(), Some(j(4, 1)));
+    act_at(&mut c, &b, 11_000, Action::PresentDetection(1));
+    assert_eq!(c.live_passage(), Some(j(4, 2)));
+    // Only the new list has a fourth card, so 4 can only mean that one.
+    direct(&mut c, &b, 20_000, j(4, 3));
+    act_at(&mut c, &b, 20_100, Action::PresentDetection(4));
+    assert_eq!(c.live_passage(), Some(j(3, 16)));
+}
+
+#[test]
+fn number_keys_follow_the_operators_own_changes_at_once() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    paras(&mut c, &b, 0, &[j(3, 16), j(3, 17)]);
+    let first = c.feeds.paraphrases[0].id;
+    act_at(&mut c, &b, 5_000, Action::DetectionsDismiss(first));
+    act_at(&mut c, &b, 5_100, Action::PresentParaphrase(1));
+    assert_eq!(c.live_passage(), Some(j(3, 17)));
+    // Updates released by the freeze ending are not the operator's change.
+    act_at(&mut c, &b, 6_000, Action::ParaphrasesFreeze(true));
+    paras(&mut c, &b, 6_100, &[j(4, 1)]);
+    act_at(&mut c, &b, 9_000, Action::ParaphrasesFreeze(false));
+    act_at(&mut c, &b, 9_100, Action::PresentParaphrase(1));
+    assert_eq!(c.live_passage(), Some(j(3, 17)));
+}
+
+#[test]
+fn time_alone_expires_paraphrases() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    paras(&mut c, &b, 0, &[j(3, 16)]);
+    c.apply_at(Input::Tick, Millis(59_999), &b);
+    assert_eq!(c.feeds.paraphrases.len(), 1);
+    c.apply_at(Input::Tick, Millis(60_000), &b);
+    assert!(c.feeds.paraphrases.is_empty());
 }

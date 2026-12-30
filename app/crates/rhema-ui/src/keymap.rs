@@ -1,11 +1,11 @@
 //! The window-wide keymap (07-control §2), installed with `App::on_key_capture`. Single-key verbs
-//! never fire while a text field has focus; modifier chords (⌘K) work everywhere.
+//! never fire while a text field has focus or a menu or dialog is open (CTL-14), nor as part of a
+//! modifier chord; ⌘K works everywhere.
 
 use rhema_core::{Action, OperatorVia};
-use rune::{Key, KeyEvent, Tx};
+use rune::{Key, KeyEvent, Mods, Tx};
 
-use crate::feeds::Section;
-use crate::{AppState, dispatch, escape};
+use crate::{AppState, dispatch, escape, toggle_listening};
 
 /// Every binding, for the shortcut sheet and tooltips (UI-98).
 pub const BINDINGS: &[(&str, &str)] = &[
@@ -37,122 +37,141 @@ pub fn tip(label: &str, key: &str) -> String {
 pub const SEARCH_KEY: &str = "bible-search";
 
 /// `App::on_key_capture` handler. Returns true when the key was consumed.
+///
+/// Rune keeps keys that belong to an input-method composition away from this hook.
 pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    let kb = OperatorVia::Keyboard;
     // Chords work everywhere, even in a field.
     if let Key::Command(c) = ev.key {
-        if c == 'k' {
-            tx.focus(SEARCH_KEY, true);
-            return true;
+        if c != 'k' {
+            return false;
         }
+        // A question waits for its answer; menus give way to the search field.
+        if s.ui.confirm.is_none() {
+            s.ui.picker_open = false;
+            s.ui.help_open = false;
+            tx.focus(SEARCH_KEY, true);
+        }
+        return true;
+    }
+    if chorded(ev) {
         return false;
     }
+    // The first press acts; holding the key must not flip a toggle back, walk Escape on to Clear,
+    // or answer a question the same press asked.
+    let held = tx.key_repeat();
     if matches!(ev.key, Key::Escape) {
-        escape(s, tx);
+        if !held {
+            escape(s, tx);
+        }
         return true;
     }
     if tx.text_focused() {
         return false;
     }
     if s.ui.confirm.is_some() {
-        if matches!(ev.key, Key::Enter) {
-            crate::confirm(s);
+        // A focused dialog button keeps its own Enter.
+        if matches!(ev.key, Key::Enter) && !tx.focus_within("confirm") {
+            if !held {
+                crate::confirm(s);
+            }
             return true;
         }
         return false;
     }
-    // A focused button keeps its own Space/Enter activation (CTL §2).
+    let help_key = matches!(&ev.key, Key::Text(t) if t == "?");
+    if s.ui.picker_open || (s.ui.help_open && !help_key) {
+        return false;
+    }
+    // A focused control keeps the keys it uses itself: Space, Enter and the arrows (CTL §2).
     let on_control = tx.focused().is_some();
     let action = match &ev.key {
-        Key::Enter if !on_control => Some(Action::PresentPreview),
-        Key::Right => Some(Action::VerseNext),
-        Key::Left => Some(Action::VersePrev),
-        Key::Down => Some(Action::PreviewNext),
-        Key::Up => Some(Action::PreviewPrev),
+        Key::Enter | Key::Right | Key::Left | Key::Down | Key::Up if on_control => return false,
+        Key::Enter => Action::PresentPreview,
+        Key::Right => Action::VerseNext,
+        Key::Left => Action::VersePrev,
+        Key::Down => Action::PreviewNext,
+        Key::Up => Action::PreviewPrev,
         Key::Text(t) => match (t.as_str(), ev.mods.shift) {
-            (" ", _) if !on_control => Some(Action::VerseNext),
-            ("l" | "L", false) => Some(Action::LiveToggle),
-            ("b" | "B", false) => Some(Action::Black),
-            ("c" | "C", false) => Some(Action::Clear),
-            ("q" | "Q", false) => Some(Action::QueueAdd),
-            ("f" | "F", false) => Some(Action::FollowToggle),
-            ("a" | "A", true) => Some(Action::AutoToggle),
-            ("]", _) => Some(Action::QueueNext),
-            ("[", _) => Some(Action::QueuePrev),
-            ("}", _) => Some(Action::ChapterNext),
-            ("{", _) => Some(Action::ChapterPrev),
-            ("s" | "S", false) => {
-                toggle_listening(s);
-                return true;
-            }
+            (" ", _) if on_control => return false,
+            (" ", _) => Action::VerseNext,
+            ("l" | "L", false) => Action::LiveToggle,
+            ("b" | "B", false) => Action::Black,
+            ("c" | "C", false) => Action::Clear,
+            ("q" | "Q", false) => Action::QueueAdd,
+            ("f" | "F", false) => Action::FollowToggle,
+            ("a" | "A", true) => Action::AutoToggle,
+            ("s" | "S", false) => Action::ListenToggle,
+            ("]", _) => Action::QueueNext,
+            ("[", _) => Action::QueuePrev,
+            ("}", _) => Action::ChapterNext,
+            ("{", _) => Action::ChapterPrev,
             ("/", _) => {
                 tx.focus(SEARCH_KEY, true);
                 return true;
             }
             ("?", _) => {
-                s.ui.help_open = !s.ui.help_open;
+                if !held {
+                    s.ui.help_open = !s.ui.help_open;
+                }
                 return true;
             }
-            (d, _) => {
-                if let Some((n, shifted)) = digit(d, ev.mods.shift) {
-                    present_nth(
-                        s,
-                        if shifted {
-                            Section::Paraphrase
-                        } else {
-                            Section::Direct
-                        },
-                        n,
-                    );
-                    return true;
-                }
-                None
-            }
+            (d, shift) => match digit(d, shift) {
+                Some((n, false)) => Action::PresentDetection(n),
+                Some((n, true)) => Action::PresentParaphrase(n),
+                None => return false,
+            },
         },
-        _ => None,
+        _ => return false,
     };
-    match action {
-        Some(a) => {
-            dispatch(s, a, kb);
-            true
-        }
-        None => false,
+    if held && !steps(&action) {
+        return true;
     }
+    if action == Action::ListenToggle {
+        toggle_listening(s, OperatorVia::Keyboard);
+    } else {
+        dispatch(s, action, OperatorVia::Keyboard);
+    }
+    true
 }
 
-/// `1`–`9` (and their shifted US-layout symbols) → (n, shifted).
-fn digit(t: &str, shift: bool) -> Option<(usize, bool)> {
+/// Whether the key is part of a Ctrl / Alt / Cmd / Windows-key chord rather than a plain press.
+/// Brackets are the exception with Alt or AltGr, which many European keyboards need to type them.
+fn chorded(ev: &KeyEvent) -> bool {
+    let Mods {
+        cmd,
+        alt,
+        ctrl,
+        logo,
+        ..
+    } = ev.mods;
+    let types_bracket = matches!(&ev.key, Key::Text(t) if matches!(t.as_str(), "[" | "]" | "{" | "}"))
+        && alt
+        && !logo
+        && (ctrl || !cmd);
+    (cmd || alt || ctrl || logo) && !types_bracket
+}
+
+/// Actions that move one step per press, and keep moving while the key is held.
+fn steps(a: &Action) -> bool {
+    matches!(
+        a,
+        Action::VerseNext
+            | Action::VersePrev
+            | Action::PreviewNext
+            | Action::PreviewPrev
+            | Action::ChapterNext
+            | Action::ChapterPrev
+            | Action::QueueNext
+            | Action::QueuePrev
+    )
+}
+
+/// `1`–`9` (and the symbols Shift gives them on a US layout) → (n, shifted).
+fn digit(t: &str, shift: bool) -> Option<(u8, bool)> {
     const SHIFTED: [&str; 9] = ["!", "@", "#", "$", "%", "^", "&", "*", "("];
-    let mut chars = t.chars();
-    let c = chars.next()?;
-    if chars.next().is_some() {
-        return None;
+    match t.as_bytes() {
+        [d @ b'1'..=b'9'] => Some((d - b'0', shift)),
+        _ if shift => SHIFTED.iter().position(|s| *s == t).map(|i| (i as u8 + 1, true)),
+        _ => None,
     }
-    if let Some(d) = c.to_digit(10).filter(|d| (1..=9).contains(d)) {
-        return Some((d as usize, shift));
-    }
-    SHIFTED.iter().position(|s| *s == t).map(|i| (i + 1, true))
-}
-
-/// `present.detection(n)` / `present.paraphrase(n)`.
-pub fn present_nth(s: &mut AppState, section: Section, n: usize) {
-    let Some(d) = s.feeds.list(section).get(n.wrapping_sub(1)) else {
-        return;
-    };
-    let p = d.passage;
-    dispatch(s, Action::PresentPassage(p), OperatorVia::Keyboard);
-}
-
-/// `listen.toggle`. The STT service is not wired yet; the listening bar reflects the request.
-pub fn toggle_listening(s: &mut AppState) {
-    use crate::feeds::Listen;
-    s.feeds.listen = match &s.feeds.listen {
-        Listen::Listening { since }
-        | Listen::QuietMic { since }
-        | Listen::Reconnecting { since } => Listen::Stopped {
-            secs: s.feeds.now - since,
-        },
-        Listen::Connecting => Listen::Idle,
-        _ => Listen::Listening { since: s.feeds.now },
-    };
 }

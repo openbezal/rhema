@@ -1,8 +1,11 @@
 //! Headless desk tests: real views, layout and input routing on Rune's `Runtime`.
 
-use rhema_core::{LiveContent, Passage, PassageRef};
+use rhema_core::{CardIn, Input, LiveContent, Passage, PassageRef, Score};
 use rhema_ui::AppState;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+mod keyboard;
+mod paraphrases;
 
 fn v(book: u8, chapter: u16, verse: u16) -> Passage {
     Passage::verse(PassageRef::new(book, chapter, verse).unwrap())
@@ -29,6 +32,37 @@ fn press(rt: &mut Runtime<AppState>, key: Key, shift: bool) {
         },
     });
     settle(rt);
+}
+
+/// Let `secs` pass on the app clock, in steps a real window would draw at most.
+fn wait(rt: &mut Runtime<AppState>, secs: f64) {
+    let mut left = secs;
+    while left > 0.0 {
+        rt.frame(left.min(0.1));
+        left -= 0.1;
+    }
+}
+
+/// A service event, applied as the detector will apply it.
+fn feed(rt: &mut Runtime<AppState>, input: Input) {
+    rt.update(|s, _| {
+        rhema_ui::apply(s, input);
+    });
+    settle(rt);
+}
+
+fn card(passage: Passage) -> CardIn {
+    CardIn { passage, score: Score::Confidence(800), heard: None, reason: None }
+}
+
+fn hear_direct(rt: &mut Runtime<AppState>, p: Passage) {
+    let session = rt.state.core.session;
+    feed(rt, Input::DirectCard { card: card(p), session });
+}
+
+fn hear_paraphrases(rt: &mut Runtime<AppState>, ps: &[Passage]) {
+    let session = rt.state.core.session;
+    feed(rt, Input::Paraphrases { batch: ps.iter().copied().map(card).collect(), session });
 }
 
 fn text_key(rt: &mut Runtime<AppState>, t: &str) {
@@ -75,7 +109,7 @@ fn double_click_presents_and_preview_follows() {
 #[test]
 fn clicking_a_detection_stages_it_and_present_puts_it_live() {
     let mut rt = desk(true);
-    let id = rt.state.feeds.direct[1].id; // John 3:16
+    let id = rt.state.core.feeds.direct[1].id; // John 3:16
     click(&mut rt, &format!("direct-{id}"));
     assert_eq!(rt.state.core.preview, Some(v(43, 3, 16)));
     assert_eq!(
@@ -83,7 +117,7 @@ fn clicking_a_detection_stages_it_and_present_puts_it_live() {
         Some(v(1, 1, 9)),
         "still Genesis 1:9 on screen"
     );
-    let newest = rt.state.feeds.direct[0].id;
+    let newest = rt.state.core.feeds.direct[0].id;
     click(&mut rt, &format!("direct-{newest}-present"));
     assert_eq!(rt.state.core.live_passage(), Some(v(1, 1, 9)));
     click(&mut rt, &format!("direct-{id}"));

@@ -1,7 +1,7 @@
 //! Column 3: the Bible (UI-67–81): translation picker, Keyword | AI search, reference field,
 //! chapter stepping and the verse list.
 
-use rhema_core::{Action, OperatorVia, Passage, PassageRef, TranslationCode};
+use rhema_core::{Action, OperatorVia, Passage, PassageRef, QueueOrigin, TranslationCode};
 use rune::{El, ScrollSpec, col, el, icon, row, text, text_input};
 
 use super::widgets::{Size, Variant, button, disabled, grow, switch, zone, zone_header};
@@ -277,7 +277,7 @@ fn chapter_list(s: &AppState, book: u8, chapter: u16) -> El {
                     button(None, Some(&icons::PLUS), Variant::Quiet, Size::Small)
                         .label("Add to the Queue")
                         .help("Add to the Queue (Q)")
-                        .on_press(move |s: &mut AppState| queue_passage(s, p, "Added by you"))
+                        .on_press(move |s: &mut AppState| queue_passage(s, p, QueueOrigin::Manual))
                 };
                 row_el = row_el.child(b.key(format!("{key}-queue")).mt(-2.0).mr(-4.0));
             }
