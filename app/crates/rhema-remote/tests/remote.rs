@@ -441,7 +441,7 @@ fn needs_confirm_and_rejected_are_409_with_the_reason() {
     assert_eq!(r.body["outcome"], "needs_confirm");
     assert_eq!(
         r.body["reason"],
-        "No visible display or active NDI feed. Go live anyway?"
+        rhema_core::CONFIRM_GO_LIVE
     );
     let r = cmd(addr, r#"{"command":"theme","value":"Nope"}"#);
     assert_eq!(

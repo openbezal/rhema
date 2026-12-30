@@ -32,8 +32,9 @@ pub struct Runner<O: OutputSink> {
 impl<O: OutputSink> EffectSink for Runner<O> {
     fn run(&mut self, effects: Vec<Effect>) {
         for e in effects {
-            match e {
-                Effect::Render(p) => self.output.render(p),
+            // Services (STT, detector, journal, themes) are not wired into the app yet.
+            if let Effect::Render(p) = e {
+                self.output.render(p);
             }
         }
     }

@@ -2,9 +2,11 @@
 
 pub mod canon;
 pub mod core;
+pub mod feeds;
 pub mod ident;
 
 pub use crate::core::*;
+pub use feeds::{Card, CardIn, CardKind, Feeds, Millis, ParaphraseLimits, RunId, Score, Segment, Transcript};
 pub use ident::{Passage, PassageRef, TranslationCode, VerseRef};
 
 #[cfg(test)]

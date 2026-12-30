@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use crate::canon;
+use crate::feeds::{CardIn, Feeds, Millis, RunId, Segment};
 use crate::ident::{Passage, PassageRef, TranslationCode};
 
 /// Read-only verse access, implemented by `rhema-bible::VerseStore`.
@@ -93,7 +94,18 @@ pub struct QueueItem {
     pub id: u64,
     pub passage: Passage,
     pub origin: QueueOrigin,
+    pub added_at: Millis,
 }
+
+/// Something on the desk a click can present (CTL `present.item`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemRef {
+    Card(u64),
+    Queue(u64),
+}
+
+/// The go-live question when nothing is connected (UI-29).
+pub const CONFIRM_GO_LIVE: &str = "Nothing is connected to show this. Go live anyway?";
 
 /// Operator and remote commands (CTL §1). Ids are listed in [`Action::id`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,6 +137,27 @@ pub enum Action {
     FollowToggle,
     TranslationSet(TranslationCode),
     SecondarySet(Option<TranslationCode>),
+    /// Master program opacity in thousandths, clamped to 0–1000.
+    OutputFade(u16),
+    /// Present the n-th Direct reference / Paraphrase, 1-based as numbered on screen.
+    PresentDetection(u8),
+    PresentParaphrase(u8),
+    PresentItem(ItemRef),
+    /// Queue a specific passage (a card's Queue button). Never presents.
+    QueueAddPassage(Passage, QueueOrigin),
+    DetectionsClear,
+    DetectionsUndoClear,
+    DetectionsDismiss(u64),
+    SuggestionsApply,
+    /// The Paraphrases list is being looked at (UI-60); unfreezing applies pending updates.
+    ParaphrasesFreeze(bool),
+    ListenToggle,
+    /// Main output theme by name, matched case-insensitively.
+    ThemeSet(String),
+    /// Automatic-present confidence threshold in thousandths, clamped to 500–1000.
+    DetectThreshold(u16),
+    ReadingStop,
+    SessionNew,
 }
 
 impl Action {
@@ -143,6 +176,13 @@ impl Action {
             AutoSet(_) => "auto.set", AutoToggle => "auto.toggle",
             FollowSet(_) => "follow.set", FollowToggle => "follow.toggle",
             TranslationSet(_) => "translation.set", SecondarySet(_) => "translation.secondary",
+            OutputFade(_) => "output.fade", PresentDetection(_) => "present.detection",
+            PresentParaphrase(_) => "present.paraphrase", PresentItem(_) => "present.item",
+            QueueAddPassage(..) => "queue.add", DetectionsClear => "detections.clear",
+            DetectionsUndoClear => "detections.undo_clear", DetectionsDismiss(_) => "detections.dismiss",
+            SuggestionsApply => "suggestions.apply", ParaphrasesFreeze(_) => "suggestions.freeze",
+            ListenToggle => "listen.toggle", ThemeSet(_) => "theme.set",
+            DetectThreshold(_) => "detect.threshold", ReadingStop => "reading.stop", SessionNew => "session.new",
         }
     }
 }
@@ -157,6 +197,21 @@ pub enum Input {
     Confirmed(Action),
     /// Facts about outputs the reducer needs for preconditions (pushed by the output service).
     OutputsAvailable(bool),
+    /// A direct reference card (shown even when Auto is off).
+    DirectCard { card: CardIn, session: SessionRev },
+    /// A card first shown on a partial that the final did not confirm.
+    DirectWithdrawn { passage: Passage, session: SessionRev },
+    /// One paraphrase search batch, by relevance.
+    Paraphrases { batch: Vec<CardIn>, session: SessionRev },
+    Transcript { segment: Segment, is_final: bool, session: SessionRev, run: RunId },
+    /// Transcription confirmed live under `run` / ended.
+    RunStarted(RunId),
+    RunEnded(RunId),
+    /// Why Listen cannot start (no input device, no key), or `None` when it can.
+    ListenBlocked(Option<String>),
+    /// Installed theme names, for `theme.set`.
+    ThemesAvailable(Vec<Arc<str>>),
+    ReadingActive(bool),
 }
 
 /// What `apply` decided.
@@ -173,6 +228,17 @@ pub enum Outcome {
 pub enum Effect {
     /// Compose and send a new program frame from this Live state.
     Render(Arc<ProgramState>),
+    /// Master program opacity in thousandths.
+    Fade(u16),
+    MainTheme(Arc<str>),
+    DetectThreshold(u16),
+    /// Start (true) or stop transcription.
+    Listen(bool),
+    ReadingStop,
+    /// Tell the detector and journal a new session began; drop older context.
+    SessionReset(SessionRev),
+    /// Persist a new final transcript segment (ARCH-25).
+    Journal { segment: Segment, session: SessionRev },
 }
 
 /// The program snapshot handed to the compositor.
@@ -199,8 +265,27 @@ pub struct Core {
     pub follow: bool,
     pub session: SessionRev,
     pub outputs_available: bool,
+    pub feeds: Feeds,
+    /// Thousandths; 1000 = fully visible.
+    pub fade: u16,
+    pub main_theme: Option<Arc<str>>,
+    pub themes: Vec<Arc<str>>,
+    /// Thousandths, 500–1000.
+    pub detect_threshold: u16,
+    /// Current transcription run, set once the provider confirms it.
+    pub run: Option<RunId>,
+    /// Listening was asked for (desired state; `run` is the observed one).
+    pub listening: bool,
+    pub listen_blocked: Option<String>,
+    pub reading: bool,
+    /// Time of the last `apply_at`.
+    pub now: Millis,
     next_id: u64,
+    effects: Vec<Effect>,
 }
+
+/// Default automatic-present threshold (DET-72).
+pub const DEFAULT_THRESHOLD: u16 = 850;
 
 impl Core {
     pub fn new(primary: TranslationCode) -> Self {
@@ -218,7 +303,18 @@ impl Core {
             follow: false,
             session: SessionRev(0),
             outputs_available: false,
+            feeds: Feeds::default(),
+            fade: 1000,
+            main_theme: None,
+            themes: Vec::new(),
+            detect_threshold: DEFAULT_THRESHOLD,
+            run: None,
+            listening: false,
+            listen_blocked: None,
+            reading: false,
+            now: Millis(0),
             next_id: 1,
+            effects: Vec::new(),
         }
     }
 
@@ -234,7 +330,15 @@ impl Core {
         Arc::new(ProgramState { live: self.live.clone(), on_air: self.on_air, black: self.black })
     }
 
+    /// `apply_at` at the time of the previous call.
     pub fn apply(&mut self, input: Input, bible: &dyn VerseLookup) -> (Outcome, Vec<Effect>) {
+        self.apply_at(input, self.now, bible)
+    }
+
+    /// The reducer. `now` is monotonic and never goes backwards here.
+    pub fn apply_at(&mut self, input: Input, now: Millis, bible: &dyn VerseLookup) -> (Outcome, Vec<Effect>) {
+        self.now = self.now.max(now);
+        self.feeds.expire(self.now);
         let before = (self.live.clone(), self.on_air, self.black);
         let outcome = match input {
             Input::Action { action, source } => self.action(action, source, bible, false),
@@ -244,9 +348,83 @@ impl Core {
                 self.outputs_available = v;
                 Outcome::Applied
             }
+            Input::DirectCard { card, session } => {
+                if session != self.session {
+                    return (Outcome::NoOp("stale session"), Vec::new());
+                }
+                if self.resolve(card.passage, bible).is_none() {
+                    Outcome::NoOp("no verified text")
+                } else if self.feeds.add_direct(card, self.now) {
+                    Outcome::Applied
+                } else {
+                    Outcome::NoOp("dismissed recently")
+                }
+            }
+            Input::DirectWithdrawn { passage, session } => {
+                if session != self.session {
+                    Outcome::NoOp("stale session")
+                } else if self.feeds.withdraw(&passage) {
+                    Outcome::Applied
+                } else {
+                    Outcome::NoOp("nothing to withdraw")
+                }
+            }
+            Input::Paraphrases { batch, session } => {
+                if session != self.session {
+                    Outcome::NoOp("stale session")
+                } else {
+                    let batch = batch.into_iter().filter(|c| self.resolve(c.passage, bible).is_some()).collect();
+                    self.feeds.add_paraphrases(batch, self.now);
+                    Outcome::Applied
+                }
+            }
+            Input::Transcript { segment, is_final, session, run } => {
+                if session != self.session || self.run != Some(run) {
+                    Outcome::NoOp("stale run")
+                } else {
+                    if let Some(seg) = self.feeds.transcript(segment, is_final) {
+                        self.effects.push(Effect::Journal { segment: seg, session });
+                    }
+                    Outcome::Applied
+                }
+            }
+            Input::RunStarted(run) => {
+                self.run = Some(run);
+                self.listening = true;
+                Outcome::Applied
+            }
+            Input::RunEnded(run) => {
+                if self.run == Some(run) {
+                    self.run = None;
+                    self.listening = false;
+                    self.feeds.transcript.partial = None;
+                    Outcome::Applied
+                } else {
+                    Outcome::NoOp("stale run")
+                }
+            }
+            Input::ListenBlocked(b) => {
+                self.listen_blocked = b;
+                Outcome::Applied
+            }
+            Input::ThemesAvailable(t) => {
+                self.themes = t;
+                Outcome::Applied
+            }
+            Input::ReadingActive(v) => {
+                self.reading = v;
+                Outcome::Applied
+            }
         };
-        let changed = before != (self.live.clone(), self.on_air, self.black);
-        let effects = if changed { vec![Effect::Render(self.program())] } else { Vec::new() };
+        if let Some(p) = self.live_passage()
+            && before.0.rev != self.live.rev
+        {
+            self.feeds.mark_presented(&p);
+        }
+        let mut effects = std::mem::take(&mut self.effects);
+        if before != (self.live.clone(), self.on_air, self.black) {
+            effects.insert(0, Effect::Render(self.program()));
+        }
         (outcome, effects)
     }
 
@@ -376,6 +554,110 @@ impl Core {
                 }
                 Outcome::Applied
             }
+            OutputFade(v) => {
+                let v = v.min(1000);
+                if v == self.fade {
+                    return Outcome::NoOp("already set");
+                }
+                self.fade = v;
+                self.effects.push(Effect::Fade(v));
+                Outcome::Applied
+            }
+            PresentDetection(n) | PresentParaphrase(n) => {
+                let list = if matches!(action, PresentDetection(_)) { &self.feeds.direct } else { &self.feeds.paraphrases };
+                match (n as usize).checked_sub(1).and_then(|i| list.get(i)) {
+                    Some(c) => self.present(c.passage, op, bible),
+                    None => Outcome::NoOp("no such item"),
+                }
+            }
+            PresentItem(ItemRef::Card(id)) => match self.feeds.card(id) {
+                Some(c) => self.present(c.passage, op, bible),
+                None => Outcome::NoOp("no such item"),
+            },
+            PresentItem(ItemRef::Queue(id)) => match self.queue.iter().find(|q| q.id == id) {
+                Some(q) => {
+                    let p = q.passage;
+                    let out = self.present(p, op, bible);
+                    if out == Outcome::Applied {
+                        self.queue_active = Some(id);
+                    }
+                    out
+                }
+                None => Outcome::NoOp("no such row"),
+            },
+            QueueAddPassage(p, origin) => {
+                if self.resolve(p, bible).is_none() {
+                    return Outcome::Rejected(format!("{p} is not in {}", self.primary));
+                }
+                self.queue_add(p, origin)
+            }
+            DetectionsClear => {
+                if self.feeds.clear(self.now) { Outcome::Applied } else { Outcome::NoOp("lists are empty") }
+            }
+            DetectionsUndoClear => {
+                if self.feeds.undo_clear(self.now) { Outcome::Applied } else { Outcome::NoOp("nothing to restore") }
+            }
+            DetectionsDismiss(id) => {
+                if self.feeds.dismiss(id, self.now) { Outcome::Applied } else { Outcome::NoOp("no such item") }
+            }
+            SuggestionsApply => {
+                if self.feeds.apply_pending(self.now) { Outcome::Applied } else { Outcome::NoOp("no updates") }
+            }
+            ParaphrasesFreeze(v) => {
+                if self.feeds.paraphrases_frozen == v {
+                    return Outcome::NoOp("already set");
+                }
+                self.feeds.paraphrases_frozen = v;
+                if !v {
+                    self.feeds.apply_pending(self.now);
+                    self.feeds.expire(self.now);
+                }
+                Outcome::Applied
+            }
+            ListenToggle => {
+                if !self.listening
+                    && let Some(why) = &self.listen_blocked {
+                        return Outcome::Rejected(why.clone());
+                    }
+                self.listening = !self.listening;
+                self.effects.push(Effect::Listen(self.listening));
+                Outcome::Applied
+            }
+            ThemeSet(name) => {
+                let Some(t) = self.themes.iter().find(|t| t.eq_ignore_ascii_case(name.trim())).cloned() else {
+                    return Outcome::Rejected(format!("No theme called {name:?}"));
+                };
+                self.main_theme = Some(t.clone());
+                self.effects.push(Effect::MainTheme(t));
+                Outcome::Applied
+            }
+            DetectThreshold(v) => {
+                let v = v.clamp(500, 1000);
+                self.detect_threshold = v;
+                self.effects.push(Effect::DetectThreshold(v));
+                Outcome::Applied
+            }
+            ReadingStop => {
+                if !self.reading {
+                    return Outcome::NoOp("not following a reading");
+                }
+                self.reading = false;
+                self.effects.push(Effect::ReadingStop);
+                Outcome::Applied
+            }
+            SessionNew => {
+                if self.listening || self.run.is_some() {
+                    return Outcome::Rejected("Stop listening before starting a new session".into());
+                }
+                if self.on_air {
+                    return Outcome::Rejected("Go off air before starting a new session".into());
+                }
+                self.session = SessionRev(self.session.0 + 1);
+                self.feeds.reset();
+                self.reading = false;
+                self.effects.push(Effect::SessionReset(self.session));
+                Outcome::Applied
+            }
         }
     }
 
@@ -407,7 +689,7 @@ impl Core {
 
     fn set_on_air(&mut self, on: bool, bible: &dyn VerseLookup, confirmed: bool) -> Outcome {
         if on && !self.outputs_available && !confirmed {
-            return Outcome::NeedsConfirm("No visible display or active NDI feed. Go live anyway?");
+            return Outcome::NeedsConfirm(CONFIRM_GO_LIVE);
         }
         self.on_air = on;
         if on {
@@ -488,7 +770,7 @@ impl Core {
         }
         let id = self.next_id;
         self.next_id += 1;
-        self.queue.push(QueueItem { id, passage: p, origin });
+        self.queue.push(QueueItem { id, passage: p, origin, added_at: self.now });
         Outcome::Applied
     }
 

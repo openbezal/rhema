@@ -200,3 +200,174 @@ fn translation_change_re_resolves_live_and_secondary_never_blocks_primary() {
     match &c.live.content { LiveContent::Scripture { verses, primary, .. } => { assert_eq!(primary.as_str(), "KJV"); assert_eq!(&*verses[0].primary, "KJV 3:16"); } _ => panic!() }
     assert!(matches!(act(&mut c, &b, Action::SecondarySet(Some(kjv()))).0, Outcome::Rejected(_)));
 }
+
+// ---- feeds, transcript and the newer actions ----
+
+fn card(p: Passage, conf: u16) -> CardIn { CardIn { passage: p, score: Score::Confidence(conf), heard: None, reason: None } }
+fn at(c: &mut Core, b: &Fake, ms: u64, i: Input) -> (Outcome, Vec<Effect>) { c.apply_at(i, Millis(ms), b) }
+fn act_at(c: &mut Core, b: &Fake, ms: u64, a: Action) -> (Outcome, Vec<Effect>) { at(c, b, ms, Input::Action { action: a, source: UI }) }
+fn direct(c: &mut Core, b: &Fake, ms: u64, p: Passage) -> Outcome { let s = c.session; at(c, b, ms, Input::DirectCard { card: card(p, 950), session: s }).0 }
+fn paras(c: &mut Core, b: &Fake, ms: u64, ps: &[Passage]) { let s = c.session; at(c, b, ms, Input::Paraphrases { batch: ps.iter().map(|p| card(*p, 600)).collect(), session: s }); }
+
+#[test]
+fn direct_cards_are_newest_first_deduped_capped_and_need_verified_text() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    assert_eq!(direct(&mut c, &b, 0, j(3, 16)), Outcome::Applied);
+    direct(&mut c, &b, 10, j(4, 1));
+    direct(&mut c, &b, 20, j(3, 16));
+    let order: Vec<_> = c.feeds.direct.iter().map(|d| d.passage).collect();
+    assert_eq!(order, vec![j(3, 16), j(4, 1)], "a repeat moves to the top, no duplicate");
+    assert_eq!(direct(&mut c, &b, 30, j(4, 60)), Outcome::NoOp("no verified text"));
+    for v in 1..=30 { direct(&mut c, &b, 40 + v as u64, j(21, v.min(25))); }
+    assert!(c.feeds.direct.len() <= 25);
+    let old = c.session;
+    act(&mut c, &b, Action::LiveSet(false));
+    assert_eq!(c.apply(Input::DirectCard { card: card(j(3, 1), 900), session: SessionRev(old.0 + 7) }, &b).0, Outcome::NoOp("stale session"));
+}
+
+#[test]
+fn number_keys_present_the_nth_card_and_mark_it_presented() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    direct(&mut c, &b, 0, j(3, 16));
+    direct(&mut c, &b, 1, j(4, 1));
+    assert_eq!(act(&mut c, &b, Action::PresentDetection(2)).0, Outcome::Applied);
+    assert_eq!(c.live_passage(), Some(j(3, 16)));
+    assert!(c.feeds.direct.iter().find(|d| d.passage == j(3, 16)).unwrap().presented);
+    assert_eq!(act(&mut c, &b, Action::PresentDetection(9)).0, Outcome::NoOp("no such item"));
+    assert_eq!(act(&mut c, &b, Action::PresentDetection(0)).0, Outcome::NoOp("no such item"));
+    // A presented card survives a withdraw; an unpresented one does not.
+    let s = c.session;
+    c.apply(Input::DirectWithdrawn { passage: j(3, 16), session: s }, &b);
+    c.apply(Input::DirectWithdrawn { passage: j(4, 1), session: s }, &b);
+    assert_eq!(c.feeds.direct.iter().map(|d| d.passage).collect::<Vec<_>>(), vec![j(3, 16)]);
+}
+
+#[test]
+fn dismiss_suppresses_the_same_reference_for_ten_seconds() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    direct(&mut c, &b, 0, j(3, 16));
+    let id = c.feeds.direct[0].id;
+    assert_eq!(act_at(&mut c, &b, 100, Action::DetectionsDismiss(id)).0, Outcome::Applied);
+    assert_eq!(direct(&mut c, &b, 5_000, j(3, 16)), Outcome::NoOp("dismissed recently"));
+    assert_eq!(direct(&mut c, &b, 10_100, j(3, 16)), Outcome::Applied);
+}
+
+#[test]
+fn clear_can_be_undone_for_eight_seconds() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    direct(&mut c, &b, 0, j(3, 16));
+    paras(&mut c, &b, 0, &[j(4, 1)]);
+    assert_eq!(act_at(&mut c, &b, 1_000, Action::DetectionsClear).0, Outcome::Applied);
+    assert!(c.feeds.direct.is_empty() && c.feeds.paraphrases.is_empty());
+    direct(&mut c, &b, 2_000, j(21, 1));
+    assert_eq!(act_at(&mut c, &b, 3_000, Action::DetectionsUndoClear).0, Outcome::Applied);
+    assert_eq!(c.feeds.direct.iter().map(|d| d.passage).collect::<Vec<_>>(), vec![j(21, 1), j(3, 16)]);
+    act_at(&mut c, &b, 4_000, Action::DetectionsClear);
+    assert_eq!(act_at(&mut c, &b, 12_001, Action::DetectionsUndoClear).0, Outcome::NoOp("nothing to restore"));
+}
+
+#[test]
+fn frozen_paraphrases_hold_updates_until_applied_and_expire_after_retention() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    paras(&mut c, &b, 0, &[j(3, 16), j(3, 17)]);
+    act_at(&mut c, &b, 10, Action::ParaphrasesFreeze(true));
+    paras(&mut c, &b, 20, &[j(4, 1), j(3, 16)]);
+    assert_eq!(c.feeds.paraphrases.len(), 2, "nothing added while frozen");
+    assert_eq!(c.feeds.pending_count(), 1);
+    // Retention does not run while frozen.
+    act_at(&mut c, &b, 70_000, Action::AutoSet(false));
+    assert_eq!(c.feeds.paraphrases.len(), 2);
+    assert_eq!(act_at(&mut c, &b, 70_001, Action::SuggestionsApply).0, Outcome::Applied);
+    assert_eq!(c.feeds.paraphrases[0].passage, j(4, 1), "new cards enter at the top");
+    // Unfreeze: retention runs again; 3:17 was last heard at 0 and is gone.
+    act_at(&mut c, &b, 70_002, Action::ParaphrasesFreeze(false));
+    assert!(!c.feeds.paraphrases.iter().any(|p| p.passage == j(3, 17)));
+    assert!(c.feeds.paraphrases.iter().any(|p| p.passage == j(4, 1)));
+}
+
+#[test]
+fn paraphrases_never_present_automatically() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    act(&mut c, &b, Action::AutoSet(true));
+    paras(&mut c, &b, 0, &[j(3, 16)]);
+    assert_eq!(c.live_passage(), None);
+}
+
+#[test]
+fn queue_add_passage_records_origin_and_time_and_never_presents() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    let (o, fx) = act_at(&mut c, &b, 5, Action::QueueAddPassage(j(3, 16), QueueOrigin::Paraphrase));
+    assert_eq!(o, Outcome::Applied);
+    assert!(fx.is_empty());
+    assert_eq!(c.preview, None, "Preview is not touched");
+    assert_eq!((c.queue[0].origin, c.queue[0].added_at), (QueueOrigin::Paraphrase, Millis(5)));
+    assert_eq!(act(&mut c, &b, Action::QueueAddPassage(j(3, 16), QueueOrigin::Manual)).0, Outcome::NoOp("already in the queue"));
+    let id = c.queue[0].id;
+    assert_eq!(act(&mut c, &b, Action::PresentItem(ItemRef::Queue(id))).0, Outcome::Applied);
+    assert_eq!(c.queue_active, Some(id));
+}
+
+#[test]
+fn transcript_accepts_only_the_current_run_and_journals_each_final_once() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    let seg = |u: u64, t: &str| Segment { utterance: u, text: t.into(), start_ms: 0, end_ms: 1, replayed: false };
+    let s = c.session;
+    assert_eq!(c.apply(Input::Transcript { segment: seg(1, "a"), is_final: true, session: s, run: RunId(1) }, &b).0, Outcome::NoOp("stale run"));
+    c.apply(Input::RunStarted(RunId(1)), &b);
+    c.apply(Input::Transcript { segment: seg(1, "John three"), is_final: false, session: s, run: RunId(1) }, &b);
+    assert!(c.feeds.transcript.partial.is_some());
+    let (_, fx) = c.apply(Input::Transcript { segment: seg(1, "John three sixteen"), is_final: true, session: s, run: RunId(1) }, &b);
+    assert!(matches!(&fx[..], [Effect::Journal { .. }]));
+    assert!(c.feeds.transcript.partial.is_none());
+    let (_, fx) = c.apply(Input::Transcript { segment: seg(1, "again"), is_final: true, session: s, run: RunId(1) }, &b);
+    assert!(fx.is_empty(), "a re-delivered final is ignored");
+    c.apply(Input::RunStarted(RunId(2)), &b);
+    assert_eq!(c.apply(Input::Transcript { segment: seg(2, "old"), is_final: true, session: s, run: RunId(1) }, &b).0, Outcome::NoOp("stale run"));
+}
+
+#[test]
+fn fade_theme_threshold_and_listen_emit_effects_with_clamping() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    assert_eq!(act(&mut c, &b, Action::OutputFade(1500)).0, Outcome::NoOp("already set"));
+    assert_eq!(act(&mut c, &b, Action::OutputFade(400)).1, vec![Effect::Fade(400)]);
+    assert!(matches!(act(&mut c, &b, Action::ThemeSet("classic".into())).0, Outcome::Rejected(_)));
+    c.apply(Input::ThemesAvailable(vec!["Classic Dark".into()]), &b);
+    assert_eq!(act(&mut c, &b, Action::ThemeSet(" classic dark ".into())).1, vec![Effect::MainTheme("Classic Dark".into())]);
+    assert_eq!(act(&mut c, &b, Action::DetectThreshold(100)).1, vec![Effect::DetectThreshold(500)]);
+    assert_eq!(act(&mut c, &b, Action::DetectThreshold(2000)).1, vec![Effect::DetectThreshold(1000)]);
+    c.apply(Input::ListenBlocked(Some("Add a Deepgram key in Settings".into())), &b);
+    assert!(matches!(act(&mut c, &b, Action::ListenToggle).0, Outcome::Rejected(_)));
+    c.apply(Input::ListenBlocked(None), &b);
+    assert_eq!(act(&mut c, &b, Action::ListenToggle).1, vec![Effect::Listen(true)]);
+}
+
+#[test]
+fn new_session_requires_stopped_and_off_air_then_resets_feeds() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    direct(&mut c, &b, 0, j(3, 16));
+    c.apply(Input::RunStarted(RunId(1)), &b);
+    assert!(matches!(act(&mut c, &b, Action::SessionNew).0, Outcome::Rejected(_)));
+    c.apply(Input::RunEnded(RunId(1)), &b);
+    let (o, fx) = act(&mut c, &b, Action::SessionNew);
+    assert_eq!(o, Outcome::Applied);
+    assert_eq!(fx, vec![Effect::SessionReset(SessionRev(1))]);
+    assert!(c.feeds.direct.is_empty());
+}
+
+#[test]
+fn go_live_question_uses_operator_wording() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    assert_eq!(act(&mut c, &b, Action::LiveToggle).0, Outcome::NeedsConfirm(CONFIRM_GO_LIVE));
+}
+
+#[test]
+fn paraphrase_cards_keep_their_place_when_new_batches_arrive() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    paras(&mut c, &b, 0, &[j(3, 16), j(3, 17), j(3, 18)]);
+    let before: Vec<_> = c.feeds.paraphrases.iter().map(|p| (p.id, p.passage)).collect();
+    // A later batch ranks them in the opposite order and adds one: nothing already shown moves.
+    paras(&mut c, &b, 1_000, &[j(3, 18), j(4, 1), j(3, 16)]);
+    let after: Vec<_> = c.feeds.paraphrases.iter().map(|p| (p.id, p.passage)).collect();
+    assert_eq!(after[0].1, j(4, 1));
+    assert_eq!(&after[1..], &before[..]);
+}
