@@ -1,0 +1,17 @@
+[package]
+name = "rhema-audio"
+description = "Input devices, capture, 16 kHz resampling, levels and silence detection."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rhema-core = { workspace = true }
+
+# FFI crate: unsafe is denied by default and allowed only with #[allow(unsafe_code)] at the call site.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

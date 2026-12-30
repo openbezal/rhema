@@ -1,0 +1,14 @@
+[package]
+name = "rhema-stt"
+description = "Speech-to-text provider trait and the Deepgram streaming client."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rhema-core = { workspace = true }
+rhema-audio = { workspace = true }
+
+[lints]
+workspace = true

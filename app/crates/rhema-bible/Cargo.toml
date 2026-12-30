@@ -1,0 +1,15 @@
+[package]
+name = "rhema-bible"
+description = "Read-only Bible database, in-memory VerseStore, versification and search."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rhema-core = { workspace = true }
+rusqlite = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

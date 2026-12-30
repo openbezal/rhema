@@ -1,0 +1,13 @@
+[package]
+name = "rhema-remote"
+description = "HTTP and OSC remote control, mapped to rhema-core actions."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rhema-core = { workspace = true }
+
+[lints]
+workspace = true

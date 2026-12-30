@@ -1,0 +1,15 @@
+[package]
+name = "rhema-ui"
+description = "Operator views, panels, settings, palette and keymap."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rhema-core = { workspace = true }
+rhema-program = { workspace = true }
+rune = { workspace = true }
+
+[lints]
+workspace = true

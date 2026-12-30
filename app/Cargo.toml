@@ -1,0 +1,38 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "tools/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+# One Rune git URL and one rev for every rune* dependency (ARCH §2).
+rune = { git = "https://github.com/anomalyco/rune.git", rev = "df5f7f73" }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+rhema-core = { path = "crates/rhema-core" }
+rhema-bible = { path = "crates/rhema-bible" }
+rhema-detect = { path = "crates/rhema-detect" }
+rhema-audio = { path = "crates/rhema-audio" }
+rhema-stt = { path = "crates/rhema-stt" }
+rhema-store = { path = "crates/rhema-store" }
+rhema-remote = { path = "crates/rhema-remote" }
+rhema-ndi = { path = "crates/rhema-ndi" }
+rhema-program = { path = "crates/rhema-program" }
+rhema-output = { path = "crates/rhema-output" }
+rhema-diag = { path = "crates/rhema-diag" }
+rhema-ui = { path = "crates/rhema-ui" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+debug = "line-tables-only"

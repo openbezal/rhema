@@ -1,0 +1,26 @@
+[package]
+name = "rhema-app"
+description = "The Rhema binary: app wiring, effect runner and service supervisor."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rhema"
+path = "src/main.rs"
+
+[dependencies]
+rhema-core = { workspace = true }
+rhema-bible = { workspace = true }
+rhema-detect = { workspace = true }
+rhema-stt = { workspace = true }
+rhema-store = { workspace = true }
+rhema-remote = { workspace = true }
+rhema-output = { workspace = true }
+rhema-diag = { workspace = true }
+rhema-ui = { workspace = true }
+rune = { workspace = true }
+
+[lints]
+workspace = true
