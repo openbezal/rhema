@@ -59,6 +59,11 @@ pub const SCENES: &[Scene] = &[
     ("songs-singers", crate::demo_songs::singers),
     ("songs-no-words", crate::demo_songs::no_words),
     ("settings", |s| settings(s, Section::Listening)),
+    ("settings-language", |s| {
+        settings(s, Section::Listening);
+        s.ui.mic.language = "yo";
+        s.ui.settings.languages_open = true;
+    }),
     ("settings-no-key", |s| {
         settings(s, Section::Listening);
         s.ui.settings.key = KeyState::Missing;

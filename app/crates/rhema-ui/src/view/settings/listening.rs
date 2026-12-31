@@ -1,8 +1,8 @@
 //! Listening: which microphone, how loud it is, and the key for transcription.
 
-use rune::{El, col, el, row, secret_input, text};
+use rune::{Align, El, Side, col, el, icon, row, secret_input, text};
 
-use super::super::widgets::{Size, Variant, button, disabled, grow, zone, zone_header};
+use super::super::widgets::{self, Size, Variant, button, disabled, grow, menu, zone, zone_header};
 use super::parts::{
     Number, body, choice, choices, group, half, note, segments, setting, sliding, state_line,
     toggle,
@@ -16,7 +16,7 @@ use crate::{AppState, icons};
 
 pub fn view(s: &AppState, room: f32, hgt: f32) -> El {
     let w = half(room);
-    row().gap(sp::S2).child(microphones(s).w(w).h(hgt)).child(
+    let page = row().gap(sp::S2).child(microphones(s).w(w).h(hgt)).child(
         col()
             .w(w)
             .h(hgt)
@@ -24,7 +24,8 @@ pub fn view(s: &AppState, room: f32, hgt: f32) -> El {
             .min_h(0.0)
             .child(sound(s))
             .child(transcription(s).grow(1.0)),
-    )
+    );
+    if s.ui.settings.languages_open { page.child(language_menu(s, w - 2.0 * sp::S4)) } else { page }
 }
 
 fn microphones(s: &AppState) -> El {
@@ -251,12 +252,65 @@ fn transcription(s: &AppState) -> El {
     };
     zone("settings-transcription").child(zone_header("Transcription", None)).child(
         body("transcription")
+            .child(group("Language spoken", language(s)))
             .child(group("Deepgram key", [card]))
             .child(note(
                 "Deepgram turns speech into text. While Rhema is listening, the microphone’s sound is sent to \
                  Deepgram. When it is not, nothing is sent. You get a key from your account at deepgram.com.",
             )),
     )
+}
+
+fn language(s: &AppState) -> Vec<El> {
+    let t = &*NAVE;
+    let (code, name) = settings::language(s.ui.mic.language);
+    let pick = row()
+        .key("language")
+        .role("button")
+        .label(format!("Language spoken: {name}. Choose another"))
+        .focusable(true)
+        .h(h::BUTTON)
+        .px(10.0)
+        .gap(sp::S2)
+        .radius(r::MD)
+        .fill(t.well)
+        .hover_fill(t.hover)
+        .items_center()
+        .child(text(name).font(ty::BASE_MEDIUM).color(t.ink).grow(1.0).min_w(0.0).truncate())
+        .child(icon(&icons::DOWN, sp::ICON).color(t.mute))
+        .on_press(|s: &mut AppState| s.ui.settings.languages_open = !s.ui.settings.languages_open);
+    let mut out = vec![pick];
+    if settings::listening(s) {
+        out.push(state_line(t.warn, "Rhema is listening. A different language is used from the next time you press Start."));
+    }
+    if code != "en" {
+        out.push(note("Rhema writes the words down and can follow songs. It only finds Bible verses that are said in English."));
+    }
+    out
+}
+
+/// Two columns, so that all of it fits below its button in the smallest window; the mixed one is
+/// long and has a line to itself.
+fn language_menu(s: &AppState, w: f32) -> El {
+    let t = &*NAVE;
+    let item = |&(code, name): &(&'static str, &'static str)| {
+        widgets::choice(format!("language-{code}"), "menuitemradio", name, None, code == s.ui.mic.language).on_press(move |s: &mut AppState| {
+            s.ui.settings.languages_open = false;
+            settings::set_mic(s, |m| m.language = code);
+        })
+    };
+    let (mixed, single) = settings::LANGUAGES.split_last().expect("the list is not empty");
+    let half = single.len().div_ceil(2);
+    let column = |l: &[(&'static str, &'static str)]| col().grow(1.0).flex_basis(0.0).min_w(0.0).gap(2.0).children(l.iter().map(item));
+    menu("language-menu")
+        .label("Language spoken")
+        .w(w)
+        .border(1.0, t.line)
+        .child(row().gap(2.0).child(column(&single[..half])).child(column(&single[half..])))
+        .child(item(mixed))
+        .child(note("Igbo is missing because Deepgram cannot write it down yet.").px(sp::S2).py(sp::S1))
+        .anchored("language".to_owned(), Side::Bottom, Align::Start, sp::S1)
+        .modal(true, |s: &mut AppState| s.ui.settings.languages_open = false)
 }
 
 fn key(s: &AppState) -> El {

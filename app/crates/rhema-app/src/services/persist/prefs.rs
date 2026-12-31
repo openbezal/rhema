@@ -118,6 +118,7 @@ pub fn load(
                     .find(|(_, n)| *n == s.channel_mode)
                     .map_or(Channel::Auto, |(c, _)| *c),
                 gain: (s.gain_db * 10.0).round() as i16,
+                language: rhema_ui::settings::language(&s.language).0,
             },
         };
     }
@@ -173,6 +174,7 @@ pub fn save(profile: &mut Profile, old: Option<&Prefs>, new: &Prefs, translation
         let mic = &new.options.mic;
         s.gain_db = f32::from(mic.gain) / 10.0;
         s.auto_switch = mic.auto_switch;
+        s.language = mic.language.into();
         s.channel_mode = CHANNELS
             .iter()
             .find(|(c, _)| *c == mic.channel)

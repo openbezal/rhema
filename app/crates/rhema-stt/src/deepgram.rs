@@ -83,7 +83,8 @@ pub fn listen_url(base: &str, language: &str, keyterms: &[String]) -> String {
         ("punctuate", "true"),
         ("smart_format", "true"),
         ("numerals", "true"),
-        ("endpointing", "300"),
+        // Deepgram asks for a shorter pause when languages are mixed.
+        ("endpointing", if language == "multi" { "100" } else { "300" }),
         ("utterance_end_ms", "1000"),
         ("vad_events", "true"),
     ];

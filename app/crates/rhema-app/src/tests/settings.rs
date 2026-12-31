@@ -55,6 +55,12 @@ fn every_setting_changes_the_app_at_once_and_comes_back() {
     show(&mut rt, Page::Listening);
     click(&mut rt, "mic-auto-switch");
     click(&mut rt, "mic-channel-1");
+    click(&mut rt, "language");
+    press(&mut rt, Key::Escape, false);
+    assert!(rt.find("language-menu").is_none() && rt.find("language").is_some(), "Escape closes the list only");
+    click(&mut rt, "language");
+    click(&mut rt, "language-yo");
+    assert!(rt.find("language-menu").is_none());
     type_in(&mut rt, "mic-gain", "4.5");
     let pick = MicChoice { id: "coreaudio:pulpit".into(), name: "Pulpit".into() };
     rt.update(|s, _| settings::set_mic(s, |m| m.device = Some(pick.clone())));
@@ -67,7 +73,7 @@ fn every_setting_changes_the_app_at_once_and_comes_back() {
         assert_eq!((c.feeds.limits.capacity, c.feeds.limits.retain_ms), (7, 90_000));
         assert_eq!((&c.primary, &c.secondary), (&code("ESV"), &Some(code("NIV"))));
         let m = &s.ui.mic;
-        assert_eq!((m.auto_switch, m.channel, m.gain), (false, Channel::Left, 45));
+        assert_eq!((m.auto_switch, m.channel, m.gain, m.language), (false, Channel::Left, 45, "yo"));
         assert_eq!(m.device, Some(MicChoice { id: "coreaudio:pulpit".into(), name: "Pulpit".into() }));
     };
     check(&rt.state);

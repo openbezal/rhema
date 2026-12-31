@@ -200,7 +200,11 @@ impl<B: Backend> Engine<B> {
     async fn transcribe(&self, start: &Start, capture: CaptureHandle) -> Option<String> {
         let token = &start.token;
         let mut cfg = SttRunConfig::new(start.session, (self.key)());
-        cfg.keyterms = keyterms(DEEPGRAM_CAP);
+        cfg.language = self.options.borrow().language.into();
+        // The names of the Bible's books are English; in another language they would mislead.
+        if matches!(cfg.language.as_str(), "en" | "multi") {
+            cfg.keyterms = keyterms(DEEPGRAM_CAP);
+        }
         let (tx, events) = flume::bounded(EVENTS);
         let mic = capture.events();
         let mut starting = self.provider.start(cfg, capture.frames(), tx, token.clone());

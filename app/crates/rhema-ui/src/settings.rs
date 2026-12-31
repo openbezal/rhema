@@ -92,6 +92,31 @@ pub struct MicOptions {
     pub channel: Channel,
     /// Tenths of a dB.
     pub gain: i16,
+    /// The language being spoken: a code from [`LANGUAGES`].
+    pub language: &'static str,
+}
+
+/// What can be written down as it is spoken: Deepgram's code and the name shown. Deepgram has no
+/// Igbo (it refuses `ig`); `multi` covers European and Asian languages but no West African one.
+pub const LANGUAGES: [(&str, &str); 13] = [
+    ("en", "English"),
+    ("yo", "Yoruba"),
+    ("ha", "Hausa"),
+    ("ak", "Akan (Twi)"),
+    ("sw", "Swahili"),
+    ("am", "Amharic"),
+    ("zu", "Zulu"),
+    ("af", "Afrikaans"),
+    ("fr", "French"),
+    ("pt", "Portuguese"),
+    ("es", "Spanish"),
+    ("de", "German"),
+    ("multi", "English mixed with French, Spanish or others"),
+];
+
+/// The listed language with this code; English when a saved one is not known.
+pub fn language(code: &str) -> (&'static str, &'static str) {
+    LANGUAGES.into_iter().find(|(c, _)| *c == code).unwrap_or(LANGUAGES[0])
 }
 
 impl Default for MicOptions {
@@ -101,6 +126,7 @@ impl Default for MicOptions {
             auto_switch: true,
             channel: Channel::Auto,
             gain: 0,
+            language: LANGUAGES[0].0,
         }
     }
 }
@@ -200,6 +226,8 @@ pub struct SettingsUi {
     pub open: Option<Section>,
     /// The section to come back to.
     pub last: Section,
+    /// The list of languages is open.
+    pub languages_open: bool,
     pub key: KeyState,
     pub key_mode: KeyMode,
     pub key_check: KeyCheck,
@@ -257,6 +285,7 @@ pub fn close(s: &mut AppState) {
     test(s, false);
     stop_typing(s);
     s.ui.settings.open = None;
+    s.ui.settings.languages_open = false;
     s.ui.settings.ask_network = false;
     s.ui.settings.show_code = false;
 }
@@ -301,7 +330,7 @@ pub(crate) fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> Option<boo
 /// Escape, one layer at a time; it never reaches the outputs from here.
 fn escape(s: &mut AppState, tx: &mut Tx) {
     let ui = &mut s.ui.settings;
-    if std::mem::take(&mut ui.ask_network) {
+    if std::mem::take(&mut ui.languages_open) || std::mem::take(&mut ui.ask_network) {
         return;
     }
     if ui.typing.take().is_some() || ui.key_mode != KeyMode::Shown || tx.text_focused() {

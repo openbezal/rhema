@@ -265,6 +265,8 @@ fn url_carries_params_and_keyterms_but_never_the_key() {
     }
     assert!(url.contains("&keyterm=First%20Samuel&keyterm=Song%20of%20Songs"));
     assert_eq!(url.matches("keyterm=").count(), 2, "blank keyterms skipped");
+    assert!(listen_url(DEEPGRAM_ENDPOINT, "yo", &[]).contains("&language=yo&"));
+    assert!(listen_url(DEEPGRAM_ENDPOINT, "multi", &[]).contains("endpointing=100"));
 }
 
 #[tokio::test(start_paused = true)]

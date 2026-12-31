@@ -151,6 +151,7 @@ struct PuppetState {
     /// Connections open right now.
     open: AtomicUsize,
     keyterms: AtomicUsize,
+    language: Mutex<String>,
 }
 
 struct Connection(Arc<PuppetState>);
@@ -184,6 +185,7 @@ impl SttProvider for Puppet {
         Box::pin(async move {
             self.0.open.fetch_add(1, Ordering::SeqCst);
             self.0.keyterms.store(cfg.keyterms.len(), Ordering::SeqCst);
+            self.0.language.lock().unwrap().clone_from(&cfg.language);
             let connection = Connection(self.0.clone());
             if self.0.stuck {
                 token.cancelled().await;
@@ -355,6 +357,18 @@ fn a_new_session_right_after_stop_hears_nothing_from_the_old_one() {
     let s = &r.rt.state;
     assert!(!s.core.listening && s.core.run.is_none());
     assert_eq!(s.listening.bar, Bar::Idle);
+}
+
+#[test]
+fn the_chosen_language_is_listened_for_from_the_next_start() {
+    let puppet = Puppet::default();
+    let mut r = rig(puppet.clone());
+    r.rt.update(|s, _| settings::set_mic(s, |m| m.language = "yo"));
+    r.toggle();
+    let p = puppet.clone();
+    r.until("connecting", move |_| p.open() == 1);
+    assert_eq!(*puppet.0.language.lock().unwrap(), "yo");
+    assert_eq!(puppet.0.keyterms.load(Ordering::SeqCst), 0, "no English hints");
 }
 
 #[test]
