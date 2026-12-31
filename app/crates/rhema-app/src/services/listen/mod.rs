@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use rhema_audio::{Backend, CaptureConfig, CpalBackend};
-use rhema_core::{Effect, LiveContent, Passage, ProgramState, RunId, VerseLookup};
+use rhema_core::{Effect, Feeds, LiveContent, Passage, ProgramState, RunId, VerseLookup};
 use rhema_detect::PassageSearch;
 use rhema_stt::{DeepgramProvider, RunToken, SttProvider};
 use rhema_ui::AppState;
@@ -175,6 +175,13 @@ impl Listen {
     }
 }
 
+/// The number for the next line heard. Lines brought back from an earlier session are numbered from
+/// the top down, and are not counted on from: there is nothing above them.
+fn next_utterance(feeds: &Feeds) -> u64 {
+    let lines = [&feeds.transcript, &feeds.sung].into_iter().flat_map(|t| t.finals.iter().chain(&t.partial));
+    lines.map(|l| l.utterance).filter(|u| *u < u64::MAX / 2).max().unwrap_or(0) + 1
+}
+
 impl Inner {
     fn send(&self, w: detect::Work) {
         detect::send(&self.detect, w);
@@ -224,12 +231,6 @@ impl Inner {
             old.cancel();
         }
         s.listening.run = Some(run);
-        let feeds = &s.core.feeds;
-        let last = [&feeds.transcript, &feeds.sung]
-            .into_iter()
-            .flat_map(|t| t.finals.iter().chain(&t.partial))
-            .map(|seg| seg.utterance)
-            .max();
         let _ = self
             .engine
             .commands
@@ -237,18 +238,20 @@ impl Inner {
                 token,
                 session: s.core.session,
                 meter: s.listening.meter.clone(),
-                first_utterance: last.map_or(1, |u| u + 1),
+                first_utterance: next_utterance(&s.core.feeds),
             }));
     }
 
     /// The operator presenting a verse is where a reading is followed from (DET-80).
     fn rendered(&self, p: &ProgramState) {
-        let passage = match &p.live.content {
+        // A song put up since, on another output, leaves the verse where it is.
+        let verse = p.verse();
+        let passage = match &verse.content {
             LiveContent::Scripture { passage, .. } => Some(*passage),
             LiveContent::Song(_) | LiveContent::Cleared(_) => None,
         };
         let before = std::mem::replace(&mut *lock(&self.on_screen), passage);
-        if let Some(passage) = passage.filter(|_| p.live.by_operator && passage != before) {
+        if let Some(passage) = passage.filter(|_| verse.by_operator && passage != before) {
             self.send(detect::Work::OperatorPresent(passage));
         }
     }
@@ -258,5 +261,21 @@ impl Drop for Inner {
     fn drop(&mut self) {
         self.stop_test();
         self.cancel();
+    }
+}
+
+#[cfg(test)]
+mod numbering {
+    use super::*;
+
+    #[test]
+    fn lines_from_an_earlier_session_are_not_counted_on_from() {
+        let line = |utterance| rhema_core::Segment { utterance, text: "words".into(), start_ms: 0, end_ms: 0, replayed: false };
+        let mut feeds = Feeds::default();
+        assert_eq!(next_utterance(&feeds), 1);
+        feeds.transcript.finals.extend([line(u64::MAX - 1), line(u64::MAX)]);
+        assert_eq!(next_utterance(&feeds), 1);
+        feeds.sung.finals.push_back(line(7));
+        assert_eq!(next_utterance(&feeds), 8);
     }
 }
