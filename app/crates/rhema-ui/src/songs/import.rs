@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use rhema_songs::exchange::Book;
-use rhema_songs::model::PlaylistId;
+use rhema_songs::model::{PlaylistId, SongId};
 use rhema_songs::store::Choice;
 use rune::{FileDialogOptions, TextEdit, Tx};
 
@@ -22,7 +22,7 @@ pub enum Ask {
     /// What could not be brought in, and why.
     Skipped { summary: String, lines: Vec<String> },
     /// The song in the editor.
-    DeleteSong,
+    DeleteSong { song: SongId, title: String },
     DeletePlaylist(PlaylistId),
     /// Rhema is closing with a song that is not saved.
     Leaving(Then),

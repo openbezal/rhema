@@ -67,10 +67,11 @@ pub fn show(s: &mut AppState) {
     songs::receive(s, SongEvent::Library(library));
     songs::show_desk(s);
     songs::present(s, 3);
-    songs::step_preview(s, true);
     dispatch(s, Action::LiveSet(true), OperatorVia::Ui);
     s.songs.search = TextEdit::new("morning");
     s.ui.toast = None;
+    // The pointer is on a song, so that its buttons are in the picture.
+    s.ui.hovered = s.songs.library.songs.values().find(|x| x.song.title == "Mercy at the Dawn").map(|x| format!("song-{}", x.song.id));
 }
 
 pub fn hymnal_settings(s: &mut AppState) {

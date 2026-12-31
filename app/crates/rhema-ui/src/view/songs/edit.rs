@@ -55,8 +55,9 @@ pub fn panel(s: &AppState, e: &Editor, width: f32) -> El {
         if e.is_new() {
             h = h.child(button(Some("Show without saving"), None, Variant::Neutral, Size::Regular).key("show-unsaved").on_press(songs::show_unsaved));
         } else {
+            let (song, title) = (e.song.id, e.song.title.clone());
             h = h.child(text(if e.changed() { "Not saved yet" } else { "Saved" }).font(ty::META).color(t.mute)).child(
-                button(None, Some(&icons::TRASH), Variant::Quiet, Size::Regular).key("delete-song").label("Delete song").help("Delete this song").on_press(|s: &mut AppState| s.songs.ask = Some(songs::Ask::DeleteSong)),
+                button(None, Some(&icons::TRASH), Variant::Quiet, Size::Regular).key("delete-song").label("Delete song").help("Delete this song").on_press(move |s: &mut AppState| s.songs.ask = Some(songs::Ask::DeleteSong { song, title: title.clone() })),
             );
         }
         h.child(save)

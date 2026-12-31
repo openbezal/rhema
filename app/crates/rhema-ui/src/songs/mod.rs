@@ -225,6 +225,27 @@ pub fn live_key(s: &AppState) -> Option<&CueKey> {
     }
 }
 
+/// Whether people can see a song slide now: it is live, and not Cleared, Black or off air.
+pub fn is_showing(s: &AppState) -> bool {
+    s.core.on_air && !s.core.black && s.core.live_song().is_some()
+}
+
+/// Whether slide `at` is of the song people can see now.
+fn is_of_song_showing(s: &AppState, at: usize) -> bool {
+    let run = &s.core.songs.run;
+    let (Some(live), Some(cue)) = (live_key(s).filter(|_| is_showing(s)), run.get(at)) else { return false };
+    match run.iter().find(|c| c.key == *live) {
+        Some(l) => l.item == cue.item,
+        // The song on screen was opened another way since.
+        None => running::song_of(live).is_some_and(|id| running::song_of(&cue.key) == Some(id)),
+    }
+}
+
+/// Whether Preview has something to say: not while it would only repeat the slide on screen.
+pub fn wants_preview(s: &AppState) -> bool {
+    !is_showing(s) || s.core.songs.preview.as_ref().is_some_and(|k| live_key(s) != Some(k))
+}
+
 /// The song or text the operator is working on: the one Preview is in.
 pub fn focus(s: &AppState) -> Option<usize> {
     let item = s.core.songs.preview_cue()?.item as usize;
@@ -272,7 +293,10 @@ pub fn receive(s: &mut AppState, ev: SongEvent) {
             if s.songs.open.as_ref().is_some_and(|o| o.stored.song.id == song) {
                 s.songs.open = None;
             }
-            s.songs.mode = Mode::Show;
+            // Another song may be in the editor, with changes not saved yet.
+            if s.songs.editing().is_some_and(|e| e.song.id == song) {
+                s.songs.mode = Mode::Show;
+            }
             running::rebuild(s, None);
             s.toast(format!("Deleted \u{201c}{title}\u{201d}"));
         }
@@ -362,10 +386,11 @@ fn preview_at(s: &mut AppState, at: usize) {
     }
 }
 
-/// A click on a slide: Preview, or the screen with One-click live.
+/// A click on a slide. In the song on screen it goes on screen; in any other it goes to Preview,
+/// unless One-click live is on (SONG-65).
 pub fn pick(s: &mut AppState, at: usize) {
     let Some(key) = s.core.songs.run.get(at).map(|c| c.key.clone()) else { return };
-    let action = if s.ui.one_click_live { Action::SongPresent(key) } else { Action::SongPreview(key) };
+    let action = if s.ui.one_click_live || is_of_song_showing(s, at) { Action::SongPresent(key) } else { Action::SongPreview(key) };
     dispatch(s, action, OperatorVia::Ui);
 }
 
@@ -381,6 +406,18 @@ pub fn jump(s: &mut AppState, at: usize) {
         reveal(s, &key);
     }
     pick(s, at);
+}
+
+/// A click on a slide of "Next": it follows the one on screen, so it goes on screen as well, even
+/// when it is the next song's.
+pub fn pick_next(s: &mut AppState, at: usize) {
+    if !is_showing(s) {
+        return jump(s, at);
+    }
+    if let Some(key) = s.core.songs.run.get(at).map(|c| c.key.clone()) {
+        reveal(s, &key);
+    }
+    present(s, at);
 }
 
 /// ↑ and ↓.
@@ -450,9 +487,8 @@ pub fn finish_naming(s: &mut AppState, tx: &mut Tx) {
     }
 }
 
-pub fn delete_open(s: &mut AppState) {
-    let Some(e) = s.songs.editing().filter(|e| !e.is_new()) else { return };
-    let song = e.song.id;
+/// Delete a song for good, once the operator has said yes.
+pub fn delete(s: &mut AppState, song: SongId) {
     let on_air = live_key(s).filter(|k| running::song_of(k) == Some(song)).map(|_| song);
     ask(s, SongRequest::Delete { song, on_air });
 }

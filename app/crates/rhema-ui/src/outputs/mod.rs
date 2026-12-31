@@ -12,7 +12,7 @@ use rune::{Pixels, TextEdit};
 use crate::AppState;
 
 mod changes;
-pub use changes::{add, answer, cancel_edit, choose_display, duplicate, edit, remove, retry, save, select, set_enabled, set_monitor, uncover_desk};
+pub use changes::{add, answer, cancel_edit, choose_display, covers_desk, duplicate, edit, remove, retry, save, select, set_enabled, set_monitor, uncover_desk};
 
 /// The output service, as the desk drives it. Nothing here may block the desk.
 pub trait OutputsControl {

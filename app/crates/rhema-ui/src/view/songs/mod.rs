@@ -13,7 +13,7 @@ use rune::{Color, El, TextEdit, col, row, text, text_input};
 
 use super::screens;
 use super::widgets::{Size, Variant, button};
-use crate::songs::Mode;
+use crate::songs::{self, Mode};
 use crate::theme::{NAVE, h, r, sp, ty};
 use crate::{AppState, columns};
 
@@ -44,6 +44,11 @@ pub fn desk(s: &AppState, w: f32, body_h: f32) -> El {
         Mode::Find(f) => find::panel(s, f, middle),
         Mode::Text => quick::panel(s, middle),
     };
+    let mut right = column(c4).child(screens::main_output(s, c4));
+    if songs::wants_preview(s) {
+        right = right.child(screens::preview(s, c4));
+    }
+    let right = right.child(screens::live_display(s));
     row()
         .key("songs-columns")
         .gap(sp::S2)
@@ -52,7 +57,7 @@ pub fn desk(s: &AppState, w: f32, body_h: f32) -> El {
         .min_h(0.0)
         .child(column(c1).child(list::playlist(s, c1)).child(list::songs(s)))
         .child(column(middle).child(work))
-        .child(column(c4).child(screens::main_output(s, c4)).child(screens::preview(s, c4)).child(screens::live_display(s)))
+        .child(right)
 }
 
 /// A well with a one-line text field in it.

@@ -1,8 +1,8 @@
 //! The Songs desk with a real library in a temporary folder. The words were written for these tests.
 
-use rhema_core::{LiveContent, SongCue};
+use rhema_core::{Action, LiveContent, OperatorVia, SongCue};
 use rhema_songs::parse::GroupKind;
-use rhema_ui::AppState;
+use rhema_ui::{AppState, dispatch};
 use rhema_ui::songs::{self, Ask, Mode, SongEvent};
 use rune::{Key, QuitReason, QuitResponse, Runtime, TextEdit};
 
@@ -544,4 +544,56 @@ fn a_song_is_picked_from_a_singers_list() {
     let e = rt.state.songs.editing().expect("a new song to paste words into");
     assert_eq!((e.title.text.as_str(), e.singer.text.as_str()), (title.as_str(), "Sinach"));
     assert_eq!(shown(&rt.state), None);
+}
+
+#[test]
+fn once_a_song_is_on_screen_a_click_moves_it_and_preview_steps_aside() {
+    let home = Home::new();
+    let mut rt = desk(&home);
+    add_song(&mut rt, "River Song", WORDS);
+    let card = |rt: &Runtime<AppState>, at: usize| songs::card_key(&rt.state.core.songs.run[at].key);
+    assert!(rt.find("monitor-preview").is_some());
+    let first = card(&rt, 0);
+    double_click(&mut rt, &first);
+    assert!(rt.find("monitor-preview").is_some(), "off air, a click still goes to Preview");
+    // Without a screen connected, LIVE asks first.
+    rt.update(|s, _| s.core.on_air = true);
+    settle(&mut rt);
+    assert!(rt.find("monitor-preview").is_none(), "it would only repeat the screen");
+    let third = card(&rt, 2);
+    click(&mut rt, &third);
+    assert_eq!(shown(&rt.state).unwrap().number, 3);
+    click(&mut rt, "jump-0");
+    assert_eq!(shown(&rt.state).unwrap().number, 1);
+    click(&mut rt, "next-1");
+    assert_eq!(shown(&rt.state).unwrap().number, 2);
+    // Staged with the keys, it is there again.
+    rt.update(|s, _| songs::step_preview(s, true));
+    settle(&mut rt);
+    assert!(rt.find("monitor-preview").is_some());
+    assert_eq!(shown(&rt.state).unwrap().number, 2);
+    // A click never undoes Clear.
+    rt.update(|s, _| {
+        dispatch(s, Action::Clear, OperatorVia::Ui);
+    });
+    settle(&mut rt);
+    click(&mut rt, &third);
+    assert!(shown(&rt.state).is_none());
+    assert!(rt.find("monitor-preview").is_some());
+}
+
+#[test]
+fn a_song_is_deleted_from_the_list_after_asking() {
+    let home = Home::new();
+    let mut rt = desk(&home);
+    add_song(&mut rt, "River Song", WORDS);
+    let id = rt.state.songs.open.as_ref().unwrap().stored.song.id;
+    rt.update(|s, _| s.ui.hovered = Some(format!("song-{id}")));
+    settle(&mut rt);
+    click(&mut rt, &format!("delete-{id}"));
+    assert!(rt.find("song-ask").is_some());
+    click(&mut rt, "song-delete-ok");
+    service(&mut rt);
+    assert!(rt.find(&format!("song-{id}")).is_none());
+    assert!(rt.state.songs.open.is_none());
 }

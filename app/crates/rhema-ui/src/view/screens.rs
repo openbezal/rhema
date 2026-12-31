@@ -52,6 +52,7 @@ fn not_showing(s: &AppState) -> Option<El> {
     }
     let why = match &state {
         OutputState::Off => "it is turned off".to_owned(),
+        OutputState::Opening if outputs::covers_desk(s, o) => "it is set to the screen Rhema is on".to_owned(),
         OutputState::Opening => "it is starting".to_owned(),
         _ => s.outputs.status_line(id),
     };
@@ -296,7 +297,7 @@ fn up_next(s: &AppState) -> El {
     if at + 1 == run.len() {
         return list.child(text("End of playlist").font(ty::META).color(t.mute).px(sp::S2).py(6.0));
     }
-    for (i, c) in run.iter().enumerate().skip(at + 1).take(2) {
+    for (i, c) in run.iter().enumerate().skip(at + 1).take(if songs::wants_preview(s) { 2 } else { 8 }) {
         let kind = s.songs.run.get(i).and_then(|r| r.kind);
         let words = if c.item != run[at].item { c.title.to_string() } else if c.words.is_empty() { "No words".into() } else { songs::first_line(&c.words) };
         list = list.child(
@@ -313,7 +314,7 @@ fn up_next(s: &AppState) -> El {
                 .child(text(if i == at + 1 { "Next" } else { "" }).font(ty::META).color(t.mute).w(28.0))
                 .child(text(c.group.to_string()).font(ty::SMALL_BUTTON).color(super::songs::part_colour(kind)).w(64.0).truncate())
                 .child(text(words).font(ty::BASE).color(t.soft).shrink().truncate())
-                .on_press(move |s: &mut AppState| songs::jump(s, i))
+                .on_press(move |s: &mut AppState| songs::pick_next(s, i))
                 .on_double_press(move |s: &mut AppState| songs::present(s, i)),
         );
     }

@@ -157,7 +157,8 @@ pub fn uncover_desk(s: &mut AppState) -> bool {
     !covering.is_empty()
 }
 
-fn covers_desk(s: &AppState, spec: &OutputSpec) -> bool {
+/// Whether this output is set to the display the Rhema window is on.
+pub fn covers_desk(s: &AppState, spec: &OutputSpec) -> bool {
     spec.kind == OutputKind::Display && s.outputs.display_of(spec).is_some_and(|d| d.has_desk)
 }
 
