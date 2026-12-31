@@ -64,6 +64,15 @@ pub enum Action {
     DetectThreshold(u16),
     ReadingStop,
     SessionNew,
+    /// Stage a song slide in the Songs Preview.
+    SongPreview(CueKey),
+    SongPresent(CueKey),
+    SongNext,
+    SongPrev,
+    /// Present the n-th "Jump to" part of the song in Preview, 1-based.
+    SongJump(u16),
+    SongNextItem,
+    SongPrevItem,
 }
 
 impl Action {
@@ -90,6 +99,9 @@ impl Action {
             DirectApply => "detections.apply", DirectFreeze(_) => "detections.freeze",
             ListenToggle => "listen.toggle", ThemeSet(_) => "theme.set",
             DetectThreshold(_) => "detect.threshold", ReadingStop => "reading.stop", SessionNew => "session.new",
+            SongPreview(_) => "song.preview_slide", SongPresent(_) => "song.present_slide",
+            SongNext => "song.next", SongPrev => "song.prev", SongJump(_) => "song.jump",
+            SongNextItem => "song.next_item", SongPrevItem => "song.prev_item",
         }
     }
 }
@@ -127,6 +139,11 @@ pub enum Input {
     PreferencesLoaded(Preferences),
     /// The operator chose to continue a session left open by the last run. Live stays as it is.
     SessionRestored(Box<SavedSession>),
+    /// The slides Next walks through, after a song or playlist was opened or edited. Never touches
+    /// Live. `preview` is where Preview goes; without it Preview stays if its slide is still there.
+    SongRun { run: Arc<[SongCue]>, preview: Option<CueKey> },
+    /// The operator switched between Bible and Songs.
+    DeskShown(Desk),
     /// Time passed: expires old cards and undo windows when nothing else is happening.
     Tick,
 }

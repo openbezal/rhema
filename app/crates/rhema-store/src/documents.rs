@@ -139,6 +139,9 @@ pub struct LiveLogEntry {
     pub reference: Option<VerseRef>,
     #[serde(default)]
     pub end: Option<u16>,
+    /// The title of the song shown, once per song.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub song: Option<String>,
     #[serde(default)]
     pub clear_mode: Option<String>,
 }

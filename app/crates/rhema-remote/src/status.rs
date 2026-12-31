@@ -43,6 +43,19 @@ pub struct LiveStatus {
     pub translation: Option<String>,
     pub secondary: Option<String>,
     pub verses: Vec<u16>,
+    /// The song slide on screen. Left out when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub song: Option<SongStatus>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SongStatus {
+    pub title: String,
+    /// "Verse 1", "Chorus", "Blank"…
+    pub part: String,
+    /// 1-based place in the song.
+    pub slide: u16,
+    pub slides: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -98,11 +111,26 @@ impl StatusSnapshot {
                         translation: Some(primary.to_string()),
                         secondary: secondary.as_ref().map(ToString::to_string),
                         verses: verses.iter().map(|v| v.verse.verse).collect(),
+                        song: None,
                     },
                     Some(format!("{reference} ({primary})")),
                     false,
                 )
             }
+            LiveContent::Song(cue) => (
+                LiveStatus {
+                    revision: core.live.rev.0,
+                    song: Some(SongStatus {
+                        title: cue.title.to_string(),
+                        part: cue.group.to_string(),
+                        slide: cue.number,
+                        slides: cue.total,
+                    }),
+                    ..LiveStatus::default()
+                },
+                None,
+                false,
+            ),
             LiveContent::Cleared(_) => (
                 LiveStatus {
                     revision: core.live.rev.0,

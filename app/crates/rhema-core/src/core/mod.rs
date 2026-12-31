@@ -17,10 +17,12 @@ mod queue;
 mod reduce;
 mod resolve;
 mod restore;
+mod songs;
 
 pub use action::{Action, Effect, Input, Outcome};
 pub use resolve::verified_texts;
 pub use restore::{Preferences, SavedCard, SavedSession};
+pub use songs::{BeforeClear, CueKey, Desk, SongCue, SongDesk};
 
 /// Read-only verse access, implemented by `rhema-bible::VerseStore`.
 pub trait VerseLookup {
@@ -97,6 +99,8 @@ pub enum LiveContent {
         secondary: Option<TranslationCode>,
         verses: Vec<LiveVerse>,
     },
+    /// One slide of a song or a quick text. Its words may be empty (Blank).
+    Song(Arc<SongCue>),
     Cleared(ClearMode),
 }
 
@@ -181,9 +185,11 @@ pub struct Core {
     /// Live holds an explicit operator Clear (not the empty start state).
     pub explicit_clear: bool,
     /// What the last Clear took off the screen; pressing the lit Clear button brings it back (UI-30).
-    pub before_clear: Option<Passage>,
+    pub before_clear: Option<BeforeClear>,
     /// The part it was at.
     pub(crate) before_clear_page: u16,
+    pub songs: SongDesk,
+    pub desk: Desk,
     next_id: u64,
     effects: Vec<Effect>,
 }
@@ -225,6 +231,8 @@ impl Core {
             explicit_clear: false,
             before_clear: None,
             before_clear_page: 0,
+            songs: SongDesk::default(),
+            desk: Desk::default(),
             next_id: 1,
             effects: Vec::new(),
         }
@@ -234,7 +242,7 @@ impl Core {
     pub fn live_passage(&self) -> Option<Passage> {
         match &self.live.content {
             LiveContent::Scripture { passage, .. } => Some(*passage),
-            LiveContent::Cleared(_) => None,
+            LiveContent::Song(_) | LiveContent::Cleared(_) => None,
         }
     }
 
@@ -375,6 +383,14 @@ impl Core {
             }
             Input::SessionRestored(saved) => {
                 self.restore_session(*saved, bible);
+                Outcome::Applied
+            }
+            Input::SongRun { run, preview } => {
+                self.set_song_run(run, preview);
+                Outcome::Applied
+            }
+            Input::DeskShown(desk) => {
+                self.desk = desk;
                 Outcome::Applied
             }
             Input::Tick => Outcome::NoOp("time passed"),

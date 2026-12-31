@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use rhema_core::{ClearMode, LiveContent, LiveVerse, ProgramState};
+use rhema_core::{ClearMode, LiveContent, LiveVerse, ProgramState, SongCue};
 
 use crate::fit::{self, PageText};
 use crate::layout::{self, Geometry};
@@ -110,6 +110,8 @@ pub struct Pagination {
     pub reference: String,
     pub primary: Vec<PageText>,
     pub secondary: Option<Vec<PageText>>,
+    /// Never split, so it may shrink as far as the theme's smallest size (SONG-83).
+    pub whole: bool,
 }
 
 impl Pagination {
@@ -169,8 +171,8 @@ impl Pagination {
             // is too small to read, so it needs another page. One that never splits may go down
             // to its floor.
             let smallest = match theme.overflow {
-                OverflowPolicy::Page => layout::min_size(theme, &geo, base.size),
-                OverflowPolicy::Shrink => (theme.floor_px * geo.scale).min(base.size),
+                OverflowPolicy::Page if !self.whole => layout::min_size(theme, &geo, base.size),
+                _ => (theme.floor_px * geo.scale).min(base.size),
             };
             pages.iter().all(|page| {
                 (skip_lone_words && page.text.split_ascii_whitespace().nth(1).is_none()) || fit::fits(m, &page.text, &page.marks, &base.at(smallest), region.w, region.h)
@@ -184,8 +186,10 @@ impl Pagination {
     }
 
     fn compute_min(content: &LiveContent, theme: &Theme, width: u32, height: u32, m: &dyn Measurer, min_pages: usize) -> Option<Pagination> {
-        let LiveContent::Scripture { passage, primary, secondary, verses } = content else {
-            return None;
+        let (passage, primary, secondary, verses) = match content {
+            LiveContent::Scripture { passage, primary, secondary, verses } => (passage, primary, secondary, verses),
+            LiveContent::Song(cue) => return Self::of_song(cue, theme),
+            LiveContent::Cleared(_) => return None,
         };
         let numbers = theme.verse_numbers.show && verses.len() > 1;
         let mut ptext = PageText::from_verses(verses.iter().map(|v| (v.verse.verse, &*v.primary)), numbers);
@@ -216,7 +220,7 @@ impl Pagination {
         let pspec = Resolved::from_spec(&theme.primary, geo.scale, theme.verse_numbers.scale);
         let min = layout::min_size(theme, &geo, pspec.size);
         if theme.overflow == OverflowPolicy::Shrink {
-            return Some(Pagination { reference, primary: vec![ptext], secondary: stext.map(|s| vec![s]) });
+            return Some(Pagination { reference, primary: vec![ptext], secondary: stext.map(|s| vec![s]), whole: true });
         }
         let mut pages = fit::paginate_min(m, &ptext, &pspec.at(min), regions.primary.w, regions.primary.h, min_pages);
         let mut secondary_ranges = stext.as_ref().map(|s| fit::split_like(&ptext, &pages, s));
@@ -242,7 +246,26 @@ impl Pagination {
         }
         let primary_pages: Vec<PageText> = pages.iter().map(|r| ptext.slice(r.clone())).collect();
         let secondary_pages = stext.zip(secondary_ranges).map(|(s, ranges)| ranges.into_iter().map(|r| s.slice(r)).collect());
-        Some(Pagination { reference, primary: primary_pages, secondary: secondary_pages })
+        Some(Pagination { reference, primary: primary_pages, secondary: secondary_pages, whole: false })
+    }
+
+    /// A song slide is one part on every output (SONG-83): the operator chose its lines. The
+    /// caption goes where a second language would. `None` for Blank: only the background.
+    fn of_song(cue: &SongCue, theme: &Theme) -> Option<Pagination> {
+        if cue.words.trim().is_empty() {
+            return None;
+        }
+        let text = |s: &str, upper: bool| {
+            let t = PageText::plain(s);
+            vec![if upper { t.uppercased() } else { t }]
+        };
+        let caption = cue.caption.as_deref().filter(|c| !c.trim().is_empty());
+        Some(Pagination {
+            reference: String::new(),
+            primary: text(&cue.words, theme.primary.uppercase),
+            secondary: caption.map(|c| text(c, theme.secondary_spec().uppercase)),
+            whole: true,
+        })
     }
 }
 
@@ -274,7 +297,7 @@ impl ProgramScene {
         }
         match (&state.live.content, pages) {
             (LiveContent::Cleared(mode), _) => scene.backdrop = clear(*mode),
-            (LiveContent::Scripture { .. }, Some(p)) => {
+            (LiveContent::Scripture { .. } | LiveContent::Song(_), Some(p)) => {
                 let n = p.pages();
                 let page = page.min(n - 1);
                 scene.text = Some(SceneText {
@@ -285,8 +308,8 @@ impl ProgramScene {
                     pages: n,
                 });
             }
-            // Scripture without pagination: show the background (the caller always paginates).
-            (LiveContent::Scripture { .. }, None) => {}
+            // Blank, or scripture without pagination (the caller always paginates): the background.
+            (LiveContent::Scripture { .. } | LiveContent::Song(_), None) => {}
         }
         scene
     }
@@ -363,6 +386,46 @@ mod tests {
             primary: TranslationCode::new("KJV").unwrap(),
             secondary: None,
             verses,
+        }
+    }
+
+    fn song(words: &str, caption: Option<&str>) -> LiveContent {
+        LiveContent::Song(Arc::new(SongCue {
+            key: rhema_core::CueKey("1".into()),
+            item: 0,
+            chip: 1,
+            title: "A song".into(),
+            group: "Verse 1".into(),
+            words: words.into(),
+            caption: caption.map(Into::into),
+            number: 1,
+            total: 2,
+        }))
+    }
+
+    /// SONG-83, SONG-77: a slide is never split again and has no reference; Blank has no words.
+    #[test]
+    fn a_song_slide_is_one_part_on_every_output() {
+        let m = MonoMeasurer;
+        let long = ["We lift our voices in the morning light"; 12].join("\n");
+        for theme in Theme::builtins() {
+            let theme = Arc::new(theme);
+            for (words, caption) in [("Line one\nLine two", None), ("Line one\nLine two", Some("What it means")), (&*long, None)] {
+                let content = song(words, caption);
+                let p = Pagination::compute(&content, &theme, 1920, 1080, &m).unwrap();
+                assert_eq!((p.pages(), &*p.primary[0].text), (1, words), "{}", theme.id);
+                let state = ProgramState { live: Live { rev: PresentRev(1), content, by_operator: true }, on_air: true, black: false };
+                let l = layout::layout(&ProgramScene::derive(&state, &theme, &LookSpec::keyed(1920, 1080), Some(&p), 3), &m);
+                let words = l.primary.unwrap();
+                assert!(l.reference.is_none() && l.reference_plate.is_none());
+                assert_eq!(l.secondary.map(|b| b.text.text), caption.map(str::to_owned));
+                assert_eq!(p.cuts_text(&theme, 1920, 1080, &m), !words.fits, "{}: the desk is told exactly when words are cut", theme.id);
+            }
+            let blank = song("", None);
+            assert!(Pagination::compute(&blank, &theme, 1920, 1080, &m).is_none());
+            let state = ProgramState { live: Live { rev: PresentRev(1), content: blank, by_operator: true }, on_air: true, black: false };
+            let s = ProgramScene::compose(&state, &theme, &LookSpec::opaque(1920, 1080), 0, &m);
+            assert!(s.text.is_none() && s.backdrop == Backdrop::Theme);
         }
     }
 

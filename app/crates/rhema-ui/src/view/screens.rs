@@ -333,6 +333,34 @@ pub fn live_display(s: &AppState) -> El {
             LiveContent::Cleared(_) if core.live.rev.0 == 0 => state_line("Nothing on screen"),
             LiveContent::Cleared(ClearMode::Black) => state_line("Cleared to black"),
             LiveContent::Cleared(_) => state_line("Cleared — background only"),
+            LiveContent::Song(cue) => {
+                let words = if cue.words.is_empty() { "No words — background only" } else { &*cue.words };
+                let mut block = col()
+                    .key("on-screen")
+                    .role("status")
+                    .mx(sp::S2)
+                    .pt(12.0)
+                    .pb(14.0)
+                    .px(sp::S2)
+                    .radius(r::MD)
+                    .fill(t.live_tint_soft)
+                    .child(
+                        row()
+                            .gap(sp::S2)
+                            .items_center()
+                            .child(dot(7.0, t.live_text))
+                            .child(text(format!("On screen · {}", cue.title)).font(ty::LIVE_HEADING).color(t.live_text).shrink().truncate()),
+                    )
+                    .child(text(format!("{} · {} of {}", cue.group, cue.number, cue.total)).font(ty::META).color(t.soft).mb(sp::S2))
+                    .child(text(words.to_owned()).font(ty::BASE_MEDIUM).color(if cue.words.is_empty() { t.mute } else { t.ink }).wrap());
+                if let Some(c) = &cue.caption {
+                    block = block.child(text(c.to_string()).font(ty::META).color(t.soft).wrap());
+                }
+                if !core.on_air {
+                    block = block.child(text("Off air: outputs show standby until LIVE is on.").font(ty::META).color(t.mute).mt(sp::S2));
+                }
+                col().key(LIVE_LIST_KEY).grow(1.0).min_h(0.0).pb(sp::S2).scroll(ScrollSpec::default()).child(block)
+            }
             LiveContent::Scripture {
                 passage, verses, ..
             } => {

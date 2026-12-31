@@ -17,6 +17,10 @@ impl Core {
             self.preview = Some(passage);
             did = true;
         }
+        // SONG-101: a verse heard during a song is listed, but never replaces the slide.
+        if self.auto && self.live_song().is_some() {
+            return if did { Outcome::Applied } else { Outcome::NoOp("a song is on screen") };
+        }
         if self.auto {
             // Auto re-armed after this was produced: wait for a new candidate.
             if seen.auto != self.auto_epoch {
@@ -113,6 +117,8 @@ impl Core {
                     )));
                 }
             },
+            // Song words do not depend on the Bible translation.
+            None if self.live_song().is_some() => {}
             None => self.live.rev = PresentRev(self.live.rev.0 + 1),
         }
     }
@@ -124,11 +130,20 @@ impl Core {
         self.on_air = on;
         if on {
             // Going on with no explicit Clear and no Live content seeds Live from Preview.
-            if self.live_passage().is_none() && !self.explicit_clear
-                && let Some(p) = self.preview
-                    && let Some(c) = self.resolve(p, bible) {
-                        self.commit(c, true);
+            if matches!(self.live.content, LiveContent::Cleared(_)) && !self.explicit_clear {
+                match self.desk {
+                    Desk::Songs => {
+                        if let Some(cue) = self.songs.preview_cue().cloned() {
+                            self.show_song(Arc::new(cue));
+                        }
                     }
+                    Desk::Bible => {
+                        if let Some(c) = self.preview.and_then(|p| self.resolve(p, bible)) {
+                            self.commit(c, true);
+                        }
+                    }
+                }
+            }
         } else {
             // Hiding the screen is an operator decision a stale detection must not undo.
             self.renew();

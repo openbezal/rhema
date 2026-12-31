@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use rhema_core::{ClearMode, Live, LiveContent, LiveVerse, Passage, PassageRef, PresentRev, ProgramState, TranslationCode};
+use rhema_core::{ClearMode, CueKey, Live, LiveContent, LiveVerse, Passage, PassageRef, PresentRev, ProgramState, SongCue, TranslationCode};
 use rhema_program::{LookSpec, Pagination, ProgramScene, RuneMeasurer, Stage, Theme};
 
 const ESTHER_8_9: &str = "Then were the king's scribes called at that time in the third month, that is, the month Sivan, on the three and twentieth day thereof; and it was written according to all that Mordecai commanded unto the Jews, and to the lieutenants, and the deputies and rulers of the provinces which are from India unto Ethiopia, an hundred twenty and seven provinces, unto every province according to the writing thereof, and unto every people after their language, and to the Jews according to their writing, and according to their language.";
@@ -20,6 +20,20 @@ fn content(verses: &[(u8, u16, u16, &str, Option<&str>)], secondary: Option<&str
         secondary: secondary.map(|c| TranslationCode::new(c).unwrap()),
         verses: vs,
     }
+}
+
+fn song(words: &str, caption: Option<&str>) -> LiveContent {
+    LiveContent::Song(Arc::new(SongCue {
+        key: CueKey("1".into()),
+        item: 0,
+        chip: 1,
+        title: "Sample song".into(),
+        group: "Verse 1".into(),
+        words: words.into(),
+        caption: caption.map(Into::into),
+        number: 1,
+        total: 1,
+    }))
 }
 
 fn main() {
@@ -40,6 +54,9 @@ fn main() {
             ),
         ),
         ("dual", content(&[(1, 1, 1, "In the beginning God created the heaven and the earth.", Some("Ní àtètèkọ́ṣe Ọlọ́run dá àwọn ọ̀run àti ayé."))], Some("YOR"))),
+        ("song", song("We lift our voices in the morning light\nYour mercy meets us here", None)),
+        ("song-caption", song("We lift our voices in the morning light\nYour mercy meets us here", Some("Sung twice"))),
+        ("song-blank", song("", None)),
         ("cleared", LiveContent::Cleared(ClearMode::Background)),
     ];
     let mut stage = Stage::new(1920, 1080, None).unwrap();

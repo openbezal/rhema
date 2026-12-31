@@ -17,6 +17,9 @@ impl Core {
             if presents && self.live.by_operator && self.explicit_clear {
                 return Outcome::NoOp("operator cleared the screen");
             }
+            if presents && self.live_song().is_some() {
+                return Outcome::NoOp("a song is on screen");
+            }
         }
         match action {
             LiveToggle => self.set_on_air(!self.on_air, bible, confirmed),
@@ -32,8 +35,10 @@ impl Core {
                 }
                 // Changing only the clear mode keeps the verse that was there before.
                 if let Some(p) = self.live_passage() {
-                    self.before_clear = Some(p);
+                    self.before_clear = Some(BeforeClear::Passage(p));
                     self.before_clear_page = self.page_asked();
+                } else if let Some(cue) = self.live_song() {
+                    self.before_clear = Some(BeforeClear::Song(cue.clone()));
                 }
                 self.commit(LiveContent::Cleared(self.clear_mode), op);
                 self.explicit_clear = true;
@@ -64,13 +69,21 @@ impl Core {
                     None => Outcome::NoOp(if action == PreviewNext { "End of book" } else { "Start of book" }),
                 }
             }
+            PresentPreview if self.desk == Desk::Songs => self.present_song_preview(),
             PresentPreview => match self.preview {
                 Some(p) => self.present(p, op, bible),
                 None => Outcome::NoOp("nothing in Preview"),
             },
             PresentPassage(p) => self.present(p, op, bible),
             Restore => {
-                let Some(p) = self.before_clear else { return Outcome::NoOp("nothing was cleared") };
+                let p = match self.before_clear.clone() {
+                    None => return Outcome::NoOp("nothing was cleared"),
+                    Some(BeforeClear::Song(cue)) => {
+                        self.show_song(cue);
+                        return Outcome::Applied;
+                    }
+                    Some(BeforeClear::Passage(p)) => p,
+                };
                 let page = self.before_clear_page;
                 let out = self.present(p, op, bible);
                 if out == Outcome::Applied {
@@ -276,6 +289,11 @@ impl Core {
                 self.effects.push(Effect::ReadingStop);
                 Outcome::Applied
             }
+            SongPreview(key) => self.preview_song(key),
+            SongPresent(key) => self.present_song(&key),
+            SongNext | SongPrev => self.step_song(action == SongNext),
+            SongJump(n) => self.jump_song(n),
+            SongNextItem | SongPrevItem => self.step_song_item(action == SongNextItem),
             SessionNew => {
                 if self.listening || self.run.is_some() {
                     return Outcome::Rejected("Stop listening before starting a new session".into());
@@ -292,11 +310,12 @@ impl Core {
                 self.queue_start = false;
                 self.preview = None;
                 self.preview_rev += 1;
-                if self.live_passage().is_some() {
+                if !matches!(self.live.content, LiveContent::Cleared(_)) {
                     self.commit(LiveContent::Cleared(ClearMode::Background), true);
                 }
                 self.explicit_clear = false;
                 self.before_clear = None;
+                self.songs.last = None;
                 self.effects.push(Effect::SessionReset(self.session));
                 Outcome::Applied
             }

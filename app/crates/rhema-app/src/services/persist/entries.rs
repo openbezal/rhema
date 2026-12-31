@@ -131,23 +131,33 @@ pub fn paraphrases(core: &Core, bible: &dyn BibleView, clock: Clock) -> Value {
     json(&list)
 }
 
-/// The verse the congregation can see, if any.
-pub type Shown = Option<(TranslationCode, Passage)>;
+/// What the congregation can see, as the service record keeps it: a song counts once, not per slide.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OnScreen {
+    Verse(TranslationCode, Passage),
+    Song(std::sync::Arc<str>),
+}
+pub type Shown = Option<OnScreen>;
 
 pub fn shown(core: &Core) -> Shown {
     match &core.live.content {
         LiveContent::Scripture { passage, primary, .. } if core.on_air && !core.black => {
-            Some((primary.clone(), *passage))
+            Some(OnScreen::Verse(primary.clone(), *passage))
         }
+        LiveContent::Song(cue) if core.on_air && !core.black => Some(OnScreen::Song(cue.title.clone())),
         _ => None,
     }
 }
 
 pub fn live(core: &Core, shown: &Shown) -> (EventKind, Value) {
     let at = clock::now();
-    if let Some((primary, passage)) = shown {
+    if let Some(OnScreen::Song(title)) = shown {
+        let e = LiveLogEntry { at, action: LiveAction::Present, reference: None, end: None, song: Some(title.to_string()), clear_mode: None };
+        return (EventKind::LivePresent, json(&e));
+    }
+    if let Some(OnScreen::Verse(primary, passage)) = shown {
         let (r, end) = reference(primary, *passage);
-        let e = LiveLogEntry { at, action: LiveAction::Present, reference: Some(r), end, clear_mode: None };
+        let e = LiveLogEntry { at, action: LiveAction::Present, reference: Some(r), end, song: None, clear_mode: None };
         return (EventKind::LivePresent, json(&e));
     }
     let clear_mode = match &core.live.content {
@@ -156,13 +166,14 @@ pub fn live(core: &Core, shown: &Shown) -> (EventKind, Value) {
         LiveContent::Cleared(ClearMode::Black) => Some("black"),
         LiveContent::Cleared(ClearMode::Background) => Some("background"),
         // Still loaded, but off air.
-        LiveContent::Scripture { .. } => None,
+        LiveContent::Scripture { .. } | LiveContent::Song(_) => None,
     };
     let e = LiveLogEntry {
         at,
         action: LiveAction::Clear,
         reference: None,
         end: None,
+        song: None,
         clear_mode: clear_mode.map(Into::into),
     };
     (EventKind::LiveClear, json(&e))
@@ -242,5 +253,41 @@ pub fn limits(capacity: u32, retain_ms: u32) -> ParaphraseLimits {
     ParaphraseLimits {
         capacity: (capacity as usize).clamp(1, 100),
         retain_ms: u64::from(retain_ms).max(1_000),
+    }
+}
+
+#[cfg(test)]
+mod song_record {
+    use std::sync::Arc;
+
+    use rhema_core::{CueKey, SongCue};
+
+    use super::*;
+
+    #[test]
+    fn a_song_is_recorded_once_by_title_and_never_as_a_clear() {
+        let mut core = Core::new(TranslationCode::new("KJV").unwrap());
+        core.on_air = true;
+        let slide = |n: u16| {
+            LiveContent::Song(Arc::new(SongCue {
+                key: CueKey(n.to_string().into()),
+                item: 0,
+                chip: n,
+                title: "A song".into(),
+                group: "Verse".into(),
+                words: "words".into(),
+                caption: None,
+                number: n,
+                total: 2,
+            }))
+        };
+        core.live.content = slide(1);
+        let first = shown(&core);
+        let (kind, entry) = live(&core, &first);
+        assert_eq!((kind, entry["song"].as_str()), (EventKind::LivePresent, Some("A song")));
+        core.live.content = slide(2);
+        assert_eq!(shown(&core), first, "the next slide is the same song");
+        core.black = true;
+        assert_eq!(live(&core, &shown(&core)).0, EventKind::LiveClear);
     }
 }

@@ -100,6 +100,11 @@ impl MonoMeasurer {
     fn wrap(text: &str, style: &Resolved, max_width: f32) -> (usize, f32) {
         let cw = style.size * 0.5;
         let per_line = ((max_width / cw).floor() as usize).max(1);
+        let (lines, widest) = text.lines().map(|l| Self::wrap_line(l, per_line)).fold((0, 0), |(n, w), (ln, lw)| (n + ln, w.max(lw)));
+        (lines, widest as f32 * cw)
+    }
+
+    fn wrap_line(text: &str, per_line: usize) -> (usize, usize) {
         let mut lines = 1usize;
         let mut cur = 0usize;
         let mut widest = 0usize;
@@ -114,8 +119,7 @@ impl MonoMeasurer {
                 cur = n;
             }
         }
-        widest = widest.max(cur);
-        (lines, widest as f32 * cw)
+        (lines, widest.max(cur))
     }
 }
 

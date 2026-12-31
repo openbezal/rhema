@@ -1,6 +1,7 @@
 //! Reducer tests: Present / Preview / Clear / Black / Queue / Follow × Auto / intent precedence.
 
 mod pages;
+mod songs;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -127,7 +128,7 @@ fn clear_remembers_what_it_took_off() {
     let (b, mut c) = (Fake::new(), Core::new(kjv()));
     act(&mut c, &b, Action::PresentPassage(j(3, 16)));
     act(&mut c, &b, Action::Clear);
-    assert_eq!(c.before_clear, Some(j(3, 16)));
+    assert_eq!(c.before_clear, Some(BeforeClear::Passage(j(3, 16))));
     act(&mut c, &b, Action::Clear);
     assert_eq!(c.live_passage(), None, "Clear twice still means clear");
     act(&mut c, &b, Action::PresentPassage(j(3, 17)));

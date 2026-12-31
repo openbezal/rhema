@@ -232,7 +232,7 @@ impl Inner {
     fn rendered(&self, p: &ProgramState) {
         let passage = match &p.live.content {
             LiveContent::Scripture { passage, .. } => Some(*passage),
-            LiveContent::Cleared(_) => None,
+            LiveContent::Song(_) | LiveContent::Cleared(_) => None,
         };
         let before = std::mem::replace(&mut *lock(&self.on_screen), passage);
         if let Some(passage) = passage.filter(|_| p.live.by_operator && passage != before) {
