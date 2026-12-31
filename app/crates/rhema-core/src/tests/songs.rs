@@ -174,6 +174,25 @@ fn clear_black_and_a_newer_choice_stop_the_singing_from_moving_anything() {
 }
 
 #[test]
+fn the_singing_and_the_preaching_are_kept_apart() {
+    let (b, mut c) = desk();
+    c.apply(Input::RunStarted(RunId(1)), &b);
+    let hear = |c: &mut Core, utterance, text: &str, is_final| {
+        let segment = Segment { utterance, text: text.into(), start_ms: 0, end_ms: 1, replayed: false };
+        c.apply(Input::Transcript { segment, is_final, session: c.session, run: RunId(1) }, &b).1
+    };
+    let lines = |t: &Transcript| t.finals.iter().map(|l| l.text.to_string()).collect::<Vec<_>>();
+    assert!(hear(&mut c, 1, "the river sings", true).is_empty(), "singing is not saved");
+    hear(&mut c, 2, "open your", false);
+    c.apply(Input::DeskShown(Desk::Bible), &b);
+    assert_eq!(hear(&mut c, 2, "open your bibles", true).len(), 1);
+    assert!(c.feeds.sung.partial.is_none());
+    assert_eq!((lines(&c.feeds.sung), lines(&c.feeds.transcript)), (vec!["the river sings".to_string()], vec!["open your bibles".to_string()]));
+    hear(&mut c, 1, "the river sings", true);
+    assert_eq!(c.feeds.transcript.finals.len(), 1, "a line sent again does not change sides");
+}
+
+#[test]
 fn the_song_is_followed_while_another_one_is_open() {
     let (b, mut c) = desk();
     act(&mut c, &b, Action::SongFollowSet(true));

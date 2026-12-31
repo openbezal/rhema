@@ -327,7 +327,7 @@ impl Core {
                 if session != self.session || self.run != Some(run) {
                     Outcome::NoOp("stale run")
                 } else {
-                    if let Some(seg) = self.feeds.transcript(segment, is_final) {
+                    if let Some(seg) = self.feeds.transcript(segment, is_final, self.desk == Desk::Songs) {
                         self.effects.push(Effect::Journal { segment: seg, session });
                     }
                     Outcome::Applied
@@ -345,6 +345,7 @@ impl Core {
                     self.listening = self.listening && self.restart;
                     self.restart = false;
                     self.feeds.transcript.partial = None;
+                    self.feeds.sung.partial = None;
                     Outcome::Applied
                 } else {
                     Outcome::NoOp("stale run")

@@ -2,7 +2,7 @@
 //! run it speaks for is still the one the operator is listening to.
 
 use rhema_audio::{AudioNotice, NoticeKind};
-use rhema_core::{Action, AutoKind, CardIn, Input, Outcome, Passage, RunId, Score, Seen, Segment, SessionRev, Source, TranslationCode};
+use rhema_core::{Action, AutoKind, CardIn, Desk, Input, Outcome, Passage, RunId, Score, Seen, Segment, SessionRev, Source, TranslationCode};
 use rhema_detect::{DetectionEvent, Emitted, ReadingEvent, Transcript};
 use rhema_stt::SttStatus;
 use rhema_ui::listening::{Bar, Mic, Note, since};
@@ -63,6 +63,10 @@ pub fn heard(s: &mut AppState, run: RunId, session: SessionRev, segment: Segment
     if s.core.live.rev != before {
         let slide = s.core.live_song().map_or(0, |c| c.number);
         tracing::info!(target: "listen", "the singing brought slide {slide} at {:.1} s", segment.end_ms as f64 / 1000.0);
+    }
+    // Lyrics are full of scripture, and none of it is a verse to show.
+    if s.core.desk == Desk::Songs && s.core.live_song().is_some() {
+        return;
     }
     let stamp = Stamp { run, seen: s.core.seen(), primary: s.core.primary.clone(), replayed: segment.replayed };
     detect::send(

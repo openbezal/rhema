@@ -77,7 +77,7 @@ pub fn show(s: &mut AppState) {
 /// Words as they come while people sing.
 fn sing(s: &mut AppState, text: &str) {
     let run = s.core.run.unwrap_or(RunId(1));
-    let utterance = s.core.feeds.transcript.finals.iter().map(|f| f.utterance).max().unwrap_or(0) + 1;
+    let utterance = s.core.feeds.transcript.finals.iter().chain(&s.core.feeds.sung.finals).map(|f| f.utterance).max().unwrap_or(0) + 1;
     s.now = s.now.plus(6_000);
     let segment = Segment { utterance, text: text.into(), start_ms: s.now.0 - 6_000, end_ms: s.now.0, replayed: false };
     let session = s.core.session;

@@ -213,11 +213,10 @@ impl Inner {
             old.cancel();
         }
         s.listening.run = Some(run);
-        let heard = &s.core.feeds.transcript;
-        let last = heard
-            .finals
-            .iter()
-            .chain(&heard.partial)
+        let feeds = &s.core.feeds;
+        let last = [&feeds.transcript, &feeds.sung]
+            .into_iter()
+            .flat_map(|t| t.finals.iter().chain(&t.partial))
             .map(|seg| seg.utterance)
             .max();
         let _ = self

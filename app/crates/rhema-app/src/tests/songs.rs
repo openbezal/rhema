@@ -550,7 +550,8 @@ fn a_song_is_picked_from_a_singers_list() {
 fn sing(rt: &mut Runtime<AppState>, text: &str) {
     let words: Vec<&str> = text.split(' ').collect();
     let run = rhema_core::RunId(1);
-    let utterance = rt.state.core.feeds.transcript.finals.len() as u64 + 1;
+    let feeds = &rt.state.core.feeds;
+    let utterance = (feeds.transcript.finals.len() + feeds.sung.finals.len()) as u64 + 1;
     for n in 1..=words.len() + 1 {
         wait(rt, 0.4);
         let (detector, _keep) = flume::unbounded();
@@ -673,7 +674,7 @@ fn the_words_being_sung_show_on_the_songs_page() {
     add_song(&mut rt, "River Song", WORDS);
     assert!(rt.find("live-display").is_none());
     assert!(rt.find("listen-toggle").or(rt.find("listen-settings")).is_some(), "listening starts from here");
-    let lines = |rt: &Runtime<AppState>| songs::words_heard(&rt.state).0.map(|l| l.text.to_string()).collect::<Vec<_>>();
+    let lines = |rt: &Runtime<AppState>| rt.state.core.feeds.sung.finals.iter().map(|l| l.text.to_string()).collect::<Vec<_>>();
     // What was preached stays on the Bible page.
     rt.update(|s, _| s.listening.run = Some(rhema_core::RunId(1)));
     click(&mut rt, "product-bible");
@@ -684,6 +685,7 @@ fn the_words_being_sung_show_on_the_songs_page() {
     sing(&mut rt, "the river sings a song of grace");
     assert!(rt.find("transcript-scroll").is_some());
     assert_eq!(lines(&rt), ["the river sings a song of grace"]);
+    assert_eq!(rt.state.core.feeds.transcript.finals.len(), 1, "and the singing stays off the Bible page");
     rt.update(|s, _| {
         rhema_ui::apply(s, rhema_core::Input::RunEnded(rhema_core::RunId(1)));
         dispatch(s, Action::SessionNew, OperatorVia::Ui);

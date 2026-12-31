@@ -140,7 +140,10 @@ pub struct Feeds {
     /// The newest batch that arrived while frozen.
     pub(crate) pending: Option<Vec<CardIn>>,
     pub limits: ParaphraseLimits,
+    /// What was heard with the Bible desk in front; the journal keeps it.
     pub transcript: Transcript,
+    /// What was heard with the Songs desk in front: the singing. Never saved (SONG-72).
+    pub sung: Transcript,
     pub(crate) dismissed: Vec<(CardKind, Passage, Millis)>,
     /// At most one entry per section.
     pub(crate) cleared: Vec<Cleared>,
@@ -467,9 +470,14 @@ impl Feeds {
         }
     }
 
-    /// Returns the final when it is new (for the journal).
-    pub(crate) fn transcript(&mut self, seg: Segment, is_final: bool) -> Option<Segment> {
-        let t = &mut self.transcript;
+    /// Returns the final when it is new and belongs in the journal. A phrase that began on one desk
+    /// and ends on the other is kept where it ends.
+    pub(crate) fn transcript(&mut self, seg: Segment, is_final: bool, sung: bool) -> Option<Segment> {
+        if self.transcript.finals.iter().chain(&self.sung.finals).any(|f| f.utterance == seg.utterance) {
+            return None;
+        }
+        let (t, other) = if sung { (&mut self.sung, &mut self.transcript) } else { (&mut self.transcript, &mut self.sung) };
+        other.partial = None;
         if !is_final {
             t.partial = Some(seg);
             return None;
@@ -477,14 +485,11 @@ impl Feeds {
         if t.partial.as_ref().is_some_and(|p| p.utterance == seg.utterance) {
             t.partial = None;
         }
-        if t.finals.iter().any(|f| f.utterance == seg.utterance) {
-            return None;
-        }
         t.finals.push_back(seg.clone());
         while t.finals.len() > TRANSCRIPT_KEEP {
             t.finals.pop_front();
         }
-        Some(seg)
+        (!sung).then_some(seg)
     }
 
     pub(crate) fn reset(&mut self) {

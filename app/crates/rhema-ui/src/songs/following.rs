@@ -1,13 +1,12 @@
 //! Follow: the song on screen moves along with the singing (SONG-142 – SONG-149). The place in the
 //! song is found by [`rhema_songs::following`]; `Core` has the last word on every move.
 
-use std::collections::VecDeque;
 use std::sync::Arc;
 
-use rhema_core::{Input, Outcome, PresentRev, Segment, SessionRev, SongCue};
+use rhema_core::{Input, Outcome, PresentRev, Segment, SongCue};
 use rhema_songs::following::{Follower, Slide, State};
 
-use crate::{AppState, Product, apply};
+use crate::{AppState, apply};
 
 /// What the operator sees beside the switch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,44 +29,6 @@ pub(crate) struct Following {
     seen: PresentRev,
     /// What it was when the desk was last drawn.
     drawn: Option<Follow>,
-}
-
-/// What was heard while the Songs desk was in front. The session's transcript is the Bible desk's
-/// and holds the preaching too, also from before Rhema was last closed.
-#[derive(Debug, Default)]
-pub(crate) struct Heard {
-    session: Option<SessionRev>,
-    finals: VecDeque<Segment>,
-    partial: Option<Segment>,
-}
-
-const HEARD_KEEP: usize = 100;
-
-fn keep(s: &mut AppState, segment: &Segment, is_final: bool) {
-    let session = s.core.session;
-    let here = s.ui.product == Product::Songs;
-    let h = &mut s.songs.heard;
-    if h.session != Some(session) {
-        *h = Heard { session: Some(session), ..Heard::default() };
-    }
-    h.partial = None;
-    if !here {
-        return;
-    }
-    if !is_final {
-        h.partial = Some(segment.clone());
-    } else if h.finals.back().is_none_or(|l| l.utterance != segment.utterance) {
-        h.finals.push_back(segment.clone());
-        if h.finals.len() > HEARD_KEEP {
-            h.finals.pop_front();
-        }
-    }
-}
-
-/// The lines of the Songs desk's transcript, and the one still being heard.
-pub fn words_heard(s: &AppState) -> (impl Iterator<Item = &Segment>, Option<&Segment>) {
-    let h = Some(&s.songs.heard).filter(|h| h.session == Some(s.core.session));
-    (h.into_iter().flat_map(|h| &h.finals), h.and_then(|h| h.partial.as_ref()).filter(|_| s.core.run.is_some()))
 }
 
 fn has_words(song: &[SongCue]) -> bool {
@@ -125,7 +86,6 @@ fn catch_up(s: &mut AppState) {
 
 /// Words were heard. Called once `Core` has taken them.
 pub fn heard(s: &mut AppState, segment: &Segment, is_final: bool) {
-    keep(s, segment, is_final);
     catch_up(s);
     let now = s.now.0;
     // Text sent again after a break in the connection is old: the singers are further on.
