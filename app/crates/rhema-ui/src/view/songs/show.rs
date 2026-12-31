@@ -1,16 +1,20 @@
 //! Show: the slides of the song in focus and what follows it, three across.
 
+use rhema_core::{Action, OperatorVia};
+use rhema_songs::following::State;
 use rune::{El, ScrollSpec, col, icon, row, text};
 
-use super::super::widgets::{Size, Variant, button, choice, grow, menu, segments, zone, zone_header};
+use super::super::widgets::{Size, Variant, button, choice, dot, grow, menu, segments, switch, zone, zone_header};
 use super::{note, part_colour, small};
-use crate::songs::{self, GRID_KEY, Item, Menu};
+use crate::songs::{self, Follow, GRID_KEY, Item, Menu};
 use crate::theme::{NAVE, h, r, sp, ty};
-use crate::{AppState, icons};
+use crate::{AppState, dispatch, icons};
 
 /// A longer playlist shows the song in focus and the next one (SONG-49).
 const WHOLE: usize = 30;
 const CARD_MIN: f32 = 220.0;
+/// Room for the longest [`following`] text, so the parts beside it never move.
+const FOLLOWING: f32 = 128.0;
 
 pub(super) fn mode_switch(s: &AppState) -> El {
     segments("song-mode", "Show or edit", &["Show", "Edit"], Some(s.songs.editing().is_some() as usize), |s, i| if i == 0 { songs::cancel_edit(s) } else { songs::edit_open(s) }).w(116.0)
@@ -65,7 +69,7 @@ pub fn panel(s: &AppState, width: f32) -> El {
     let live = songs::live_key(s).and_then(|k| s.core.songs.run.iter().position(|c| c.key == *k));
     let staged = s.core.songs.preview.as_ref().and_then(|k| s.core.songs.run.iter().position(|c| c.key == *k));
     let live_here = live.is_some_and(|l| (item.first..item.first + item.len).contains(&l));
-    let chips = row().px(sp::S4).pb(sp::S2).gap(6.0).flex_wrap().children(item.chips.iter().enumerate().map(|(i, c)| {
+    let chips = row().grow(1.0).shrink().min_w(0.0).gap(6.0).flex_wrap().children(item.chips.iter().enumerate().map(|(i, c)| {
         let holds = |at: Option<usize>| at.is_some_and(|at| (c.first..c.first + c.len).contains(&at));
         let on = if live_here { holds(live) } else { holds(staged) };
         let colour = part_colour(c.kind);
@@ -80,6 +84,7 @@ pub fn panel(s: &AppState, width: f32) -> El {
             .on_press(move |s: &mut AppState| songs::jump(s, first))
             .on_double_press(move |s: &mut AppState| songs::present(s, first))
     }));
+    let chips = row().px(sp::S4).pb(sp::S2).gap(sp::S3).child(chips).child(following(s));
     let shown = if u.items.len() <= WHOLE { 0..u.items.len() } else { at..(at + 2).min(u.items.len()) };
     let mut grid = col().key(GRID_KEY).grow(1.0).min_h(0.0).px(sp::S4).pt(sp::S1).pb(sp::S4).gap(sp::S2).scroll(ScrollSpec::default());
     for i in shown {
@@ -92,6 +97,30 @@ pub fn panel(s: &AppState, width: f32) -> El {
     }
     let z = zone("show").grow(1.0).child(header).child(chips).child(grid);
     if u.menu == Some(Menu::Arrangements) { z.child(arrangements(s, item)) } else { z }
+}
+
+/// The Follow switch, and how it is going (SONG-145).
+fn following(s: &AppState) -> El {
+    let t = &*NAVE;
+    let how = songs::following(s);
+    let (words, about, colour) = match how {
+        Follow::Off => ("", "", t.mute),
+        Follow::NoSong => ("No song on screen", "Put a slide on screen and it is followed from there", t.mute),
+        Follow::Stopped => ("Paused", "Slides move again when the words are back on screen", t.mute),
+        Follow::NotListening => ("Not listening", "Start listening (S) to follow the singing", t.warn),
+        Follow::On(State::Waiting) => ("Waiting for singing", "The slide stays until words are heard", t.mute),
+        Follow::On(State::Following) => ("Following", "Slides move along with the singing", t.accent),
+        Follow::On(State::Unsure) => ("Not sure", "What is heard does not fit the song well. The slide stays.", t.warn),
+        Follow::On(State::Lost) => ("Lost the place", "Go to the right slide, or wait until the singing fits the song again", t.warn),
+    };
+    let mut line = row().h(30.0).gap(sp::S2).items_center();
+    if how != Follow::Off {
+        let state = row().key("song-following").role("status").w(FOLLOWING).gap(6.0).items_center().justify_end().help(about).child(dot(7.0, colour)).child(text(words).font(ty::META).color(if colour == t.mute { t.mute } else { t.soft }).truncate());
+        line = line.child(state);
+    }
+    line.child(switch("song-follow", "Follow", s.core.songs.follow).help("Move the slides along with the singing (F)").on_press(|s: &mut AppState| {
+        dispatch(s, Action::SongFollowToggle, OperatorVia::Ui);
+    }))
 }
 
 fn heading(i: &Item, next: bool, first: bool) -> El {

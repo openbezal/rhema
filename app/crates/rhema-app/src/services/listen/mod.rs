@@ -16,6 +16,9 @@ mod mic;
 pub mod search;
 mod wording;
 
+#[cfg(test)]
+pub(crate) use desk::heard as hear;
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 

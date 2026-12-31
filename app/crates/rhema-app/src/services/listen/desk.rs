@@ -58,6 +58,7 @@ pub fn heard(s: &mut AppState, run: RunId, session: SessionRev, segment: Segment
     if apply(s, input) != Outcome::Applied {
         return;
     }
+    rhema_ui::songs::heard(s, &segment, is_final);
     let stamp = Stamp { run, seen: s.core.seen(), primary: s.core.primary.clone(), replayed: segment.replayed };
     detect::send(
         detector,

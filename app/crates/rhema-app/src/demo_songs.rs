@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use rhema_core::{Action, OperatorVia};
+use rhema_core::{Action, Input, OperatorVia, RunId, Segment};
 use rhema_songs::model::{EntryId, EntryItem, HymnNumber, LibraryId, Playlist, PlaylistEntry, PlaylistId, PlaylistInfo, QuickText, Song};
 use rhema_songs::online::Found;
 use rhema_songs::parse::{ParseOptions, parse};
@@ -71,6 +71,37 @@ pub fn show(s: &mut AppState) {
     dispatch(s, Action::LiveSet(true), OperatorVia::Ui);
     s.songs.search = TextEdit::new("morning");
     s.ui.toast = None;
+}
+
+/// Words as they come while people sing.
+fn sing(s: &mut AppState, text: &str) {
+    let run = s.core.run.unwrap_or(RunId(1));
+    let utterance = s.core.feeds.transcript.finals.iter().map(|f| f.utterance).max().unwrap_or(0) + 1;
+    s.now = s.now.plus(6_000);
+    let segment = Segment { utterance, text: text.into(), start_ms: s.now.0 - 6_000, end_ms: s.now.0, replayed: false };
+    let session = s.core.session;
+    rhema_ui::apply(s, Input::Transcript { segment: segment.clone(), is_final: true, session, run });
+    songs::heard(s, &segment, true);
+}
+
+/// Follow is on, and has gone on from the chorus to the second verse.
+pub fn following(s: &mut AppState) {
+    show(s);
+    rhema_ui::apply(s, Input::RunStarted(RunId(1)));
+    dispatch(s, Action::SongFollowSet(true), OperatorVia::Ui);
+    songs::present(s, 1);
+    sing(s, "so let the morning hear us sing");
+    sing(s, "the stone is rolled the doors are wide");
+    sing(s, "all glory to the risen king");
+    sing(s, "who walks the valley by our side");
+    sing(s, "when every road was closed to me");
+}
+
+/// Somebody has been talking for a while.
+pub fn following_lost(s: &mut AppState) {
+    following(s);
+    sing(s, "thank you so much for being here with us today it means a lot");
+    sing(s, "please find somebody near you shake a hand and tell them welcome");
 }
 
 pub fn hymnal_settings(s: &mut AppState) {

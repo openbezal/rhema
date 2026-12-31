@@ -279,6 +279,7 @@ mod song_record {
                 caption: None,
                 number: n,
                 total: 2,
+                sung: true,
             }))
         };
         core.live.content = slide(1);

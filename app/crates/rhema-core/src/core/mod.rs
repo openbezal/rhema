@@ -389,6 +389,7 @@ impl Core {
                 self.set_song_run(run, preview);
                 Outcome::Applied
             }
+            Input::SongHeard { slide, seen } => self.song_heard(&slide, seen),
             Input::DeskShown(desk) => {
                 self.desk = desk;
                 Outcome::Applied

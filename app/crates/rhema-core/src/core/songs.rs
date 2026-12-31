@@ -26,6 +26,8 @@ pub struct SongCue {
     /// 1-based place in the item, and how many slides the item has.
     pub number: u16,
     pub total: u16,
+    /// False for a title, an instrumental and the like, which nobody sings (SONG-20).
+    pub sung: bool,
 }
 
 /// The product the operator is looking at: it decides which Preview "Show on screen" means.
@@ -42,11 +44,26 @@ pub struct SongDesk {
     pub preview: Option<CueKey>,
     /// The last slide shown. Clear keeps it, so Next carries on from there (SONG-74).
     pub last: Option<CueKey>,
+    /// All slides of the song on screen. They stay while another song is open on the desk.
+    pub live: Arc<[SongCue]>,
+    /// Follow the singing. Off at every launch (SONG-141).
+    pub follow: bool,
+    /// When Clear took a song off the screen.
+    pub(super) cleared_at: Millis,
 }
+
+/// How long after Clear the words heard are still taken for the song's.
+const STILL_SINGING_MS: u64 = 30_000;
 
 impl SongDesk {
     fn find(&self, key: &CueKey) -> Option<usize> {
         self.run.iter().position(|c| c.key == *key)
+    }
+
+    /// Every slide of the song that the slide at `at` belongs to.
+    fn item_of(&self, at: usize) -> Arc<[SongCue]> {
+        let item = self.run.get(at).map(|c| c.item);
+        self.run.iter().filter(|c| Some(c.item) == item).cloned().collect()
     }
 
     pub fn preview_cue(&self) -> Option<&SongCue> {
@@ -83,6 +100,10 @@ impl Core {
     /// A new running order. It never touches Live (SONG-14). Preview stays where it can.
     pub(super) fn set_song_run(&mut self, run: Arc<[SongCue]>, preview: Option<CueKey>) {
         self.songs.run = run;
+        // An edited song is followed by its new words; the slide on screen stays as it was.
+        if let Some(at) = self.live_song().map(|c| c.key.clone()).and_then(|k| self.songs.find(&k)) {
+            self.songs.live = self.songs.item_of(at);
+        }
         let wanted = preview.or_else(|| self.songs.preview.take());
         self.songs.preview = wanted.filter(|k| self.songs.find(k).is_some()).or_else(|| self.songs.run.first().map(|c| c.key.clone()));
     }
@@ -110,13 +131,51 @@ impl Core {
 
     pub(super) fn show_song(&mut self, cue: Arc<SongCue>) {
         self.songs.last = Some(cue.key.clone());
-        if self.songs.find(&cue.key).is_some() {
+        if let Some(at) = self.songs.find(&cue.key) {
             self.songs.preview = Some(cue.key.clone());
+            self.songs.live = self.songs.item_of(at);
         }
         self.commit(LiveContent::Song(cue), true);
         self.explicit_clear = false;
         self.before_clear = None;
         self.black = false;
+    }
+
+    /// The singing has moved on. It never brings in another song, never undoes the operator, and
+    /// does nothing while the words are not on a screen (SONG-142, SONG-143).
+    pub(super) fn song_heard(&mut self, slide: &CueKey, seen: PresentRev) -> Outcome {
+        if !self.songs.follow {
+            return Outcome::NoOp("following the singing is off");
+        }
+        let Some(now) = self.live_song().map(|c| c.key.clone()) else { return Outcome::NoOp("no song is on screen") };
+        if !self.on_air || self.black {
+            return Outcome::NoOp("nothing is being shown");
+        }
+        if self.live.rev != seen {
+            return Outcome::NoOp("the screen changed since");
+        }
+        if *slide == now {
+            return Outcome::NoOp("already on screen");
+        }
+        let song = &self.songs.live;
+        if !song.iter().any(|c| c.key == now) {
+            return Outcome::NoOp("no such slide");
+        }
+        let Some(cue) = song.iter().find(|c| c.key == *slide).cloned() else { return Outcome::NoOp("no such slide") };
+        // Preview goes along, unless the operator has something else ready in it.
+        if self.songs.preview.as_ref() == Some(&now) && self.songs.find(slide).is_some() {
+            self.songs.preview = Some(slide.clone());
+        }
+        self.songs.last = Some(slide.clone());
+        self.commit(LiveContent::Song(Arc::new(cue)), false);
+        Outcome::Applied
+    }
+
+    /// While the singing is followed, sung words are not taken for Bible verses: not over the song,
+    /// and not just after it was cleared (SONG-144).
+    pub(super) fn is_singing(&self) -> bool {
+        let just_cleared = matches!(self.before_clear, Some(BeforeClear::Song(_))) && self.now.0 < self.songs.cleared_at.0 + STILL_SINGING_MS;
+        self.songs.follow && (self.live_song().is_some() || just_cleared)
     }
 
     pub(super) fn present_song_preview(&mut self) -> Outcome {

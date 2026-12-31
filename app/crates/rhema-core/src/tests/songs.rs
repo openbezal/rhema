@@ -3,7 +3,7 @@
 use super::*;
 
 fn cue(item: u32, chip: u16, n: u16, group: &str, words: &str) -> SongCue {
-    SongCue { key: k(item, n), item, chip, title: format!("Song {item}").into(), group: group.into(), words: words.into(), caption: None, number: n, total: 4 }
+    SongCue { key: k(item, n), item, chip, title: format!("Song {item}").into(), group: group.into(), words: words.into(), caption: None, number: n, total: 4, sung: !words.is_empty() }
 }
 fn k(item: u32, n: u16) -> CueKey { CueKey(format!("{item}/{n}").into()) }
 
@@ -123,4 +123,81 @@ fn live_and_a_translation_change_leave_the_song_alone() {
     act(&mut c, &b, Action::LiveSet(false));
     act(&mut c, &b, Action::SessionNew);
     assert!(live(&c).is_none() && c.songs.last.is_none());
+}
+
+fn sung(c: &mut Core, b: &Fake, slide: CueKey) -> Outcome {
+    let seen = c.live.rev;
+    let (o, fx) = c.apply(Input::SongHeard { slide, seen }, b);
+    assert_eq!(!fx.is_empty(), o == Outcome::Applied, "a refused move draws nothing");
+    o
+}
+
+#[test]
+fn the_singing_moves_the_song_only_when_follow_is_on() {
+    let (b, mut c) = desk();
+    act(&mut c, &b, Action::SongPresent(k(0, 1)));
+    assert!(!c.songs.follow, "off at the start");
+    assert_eq!(sung(&mut c, &b, k(0, 2)), Outcome::NoOp("following the singing is off"));
+    act(&mut c, &b, Action::SongFollowToggle);
+    assert_eq!(sung(&mut c, &b, k(0, 2)), Outcome::Applied);
+    assert_eq!((live(&c), c.songs.preview.clone(), c.live.by_operator), (Some(k(0, 2)), Some(k(0, 2)), false));
+    assert_eq!(sung(&mut c, &b, k(0, 2)), Outcome::NoOp("already on screen"));
+    assert_eq!(sung(&mut c, &b, k(1, 1)), Outcome::NoOp("no such slide"), "never another song");
+    act(&mut c, &b, Action::SongNext);
+    assert_eq!(live(&c), Some(k(0, 3)), "the operator goes on from there");
+}
+
+#[test]
+fn clear_black_off_air_and_a_newer_choice_stop_the_singing_from_moving_anything() {
+    let (b, mut c) = desk();
+    act(&mut c, &b, Action::SongFollowSet(true));
+    assert!(matches!(sung(&mut c, &b, k(0, 1)), Outcome::NoOp(_)), "it never puts a song on an empty screen");
+    act(&mut c, &b, Action::SongPresent(k(0, 1)));
+    for (off, on) in [(Action::Black, Action::Black), (Action::LiveSet(false), Action::LiveSet(true)), (Action::Clear, Action::Restore)] {
+        c.outputs_available = true;
+        act(&mut c, &b, off);
+        let before = c.live.clone();
+        assert!(matches!(sung(&mut c, &b, k(0, 2)), Outcome::NoOp(_)));
+        assert_eq!(c.live, before);
+        act(&mut c, &b, on);
+        assert_eq!(sung(&mut c, &b, k(0, 2)), Outcome::Applied);
+        act(&mut c, &b, Action::SongPresent(k(0, 1)));
+    }
+    let seen = c.live.rev;
+    act(&mut c, &b, Action::SongPresent(k(0, 3)));
+    assert_eq!(c.apply(Input::SongHeard { slide: k(0, 2), seen }, &b).0, Outcome::NoOp("the screen changed since"));
+    act(&mut c, &b, Action::PresentPassage(j(3, 16)));
+    assert!(matches!(sung(&mut c, &b, k(0, 2)), Outcome::NoOp(_)), "a verse is left alone");
+}
+
+#[test]
+fn the_song_is_followed_while_another_one_is_open() {
+    let (b, mut c) = desk();
+    act(&mut c, &b, Action::SongFollowSet(true));
+    act(&mut c, &b, Action::SongPresent(k(0, 1)));
+    // The next song is staged: Preview stays with it.
+    act(&mut c, &b, Action::SongPreview(k(1, 1)));
+    assert_eq!(sung(&mut c, &b, k(0, 2)), Outcome::Applied);
+    assert_eq!(c.songs.preview, Some(k(1, 1)));
+    // Quite another song takes its place on the desk.
+    c.apply(Input::SongRun { run: vec![cue(7, 1, 1, "Verse 1", "x")].into(), preview: None }, &b);
+    assert_eq!(sung(&mut c, &b, k(0, 3)), Outcome::Applied);
+    assert_eq!((live(&c), c.songs.preview.clone()), (Some(k(0, 3)), Some(k(7, 1))));
+}
+
+#[test]
+fn sung_words_are_never_taken_for_verses_while_following() {
+    let (b, mut c) = desk();
+    c.follow = true;
+    act(&mut c, &b, Action::AutoSet(true));
+    act(&mut c, &b, Action::SongFollowSet(true));
+    act(&mut c, &b, Action::SongPresent(k(0, 1)));
+    let preview = c.preview;
+    assert_eq!(heard(&mut c, &b), Outcome::NoOp("following the singing"));
+    act(&mut c, &b, Action::Clear);
+    assert_eq!(heard(&mut c, &b), Outcome::NoOp("following the singing"), "the last words are still in the air");
+    assert_eq!((c.preview, c.live_passage()), (preview, None));
+    let later = Millis(c.now.0 + 31_000);
+    c.apply_at(Input::Tick, later, &b);
+    assert_eq!(heard(&mut c, &b), Outcome::Applied, "the sermon has begun");
 }
