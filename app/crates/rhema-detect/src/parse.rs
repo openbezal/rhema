@@ -36,7 +36,8 @@ pub struct Addr {
     pub end: Option<u16>,
     /// The "chapter" keyword was spoken.
     pub chapter_kw: bool,
-    /// Last number is the utterance's last token and could still grow (DET-111).
+    /// Not to be shown on a partial: the last number is the utterance's last token and could
+    /// still grow (DET-111), or this is a bare number pair (DET-31).
     pub held: bool,
     /// Index after the last consumed token.
     pub next: usize,
@@ -98,6 +99,11 @@ fn is_verse_kw(toks: &[Tok], i: usize) -> bool {
     toks.get(i)
         .and_then(Tok::word)
         .is_some_and(|w| w == "verse" || w == "verses")
+}
+
+/// The word that ties an address to what it is part of ("chapter 3 of", "verse 5 in").
+fn is_of(toks: &[Tok], i: usize) -> bool {
+    is_word(toks, i, "of") || is_word(toks, i, "in")
 }
 
 fn skip_commas(toks: &[Tok], mut i: usize, end: usize) -> usize {
@@ -210,6 +216,29 @@ impl Builder<'_> {
         }
     }
 
+    /// A chapter said before its book: "chapter C [verse V] of <book>", "verse V of chapter C of
+    /// <book>" (DET-24a). Looks back from the book at `book_start` over tokens not yet `used`;
+    /// returns the address and the index it starts at.
+    fn leading_chapter(
+        &self,
+        book_start: usize,
+        used: &[bool],
+        ex: &dyn Exists,
+    ) -> Option<(usize, Addr)> {
+        let toks = self.toks;
+        let of = book_start.checked_sub(1).filter(|&i| is_of(toks, i))?;
+        let floor = (0..of)
+            .rev()
+            .find(|&i| used[i] || toks[i] == Tok::Stop)
+            .map_or(0, |i| i + 1);
+        (floor..of)
+            .filter(|&i| toks[i].is_word("chapter") || is_verse_kw(toks, i))
+            .find_map(|i| {
+                let a = self.addr(i, of, None, ex)?;
+                (a.chapter.is_some() && skip_commas(toks, a.next, of) == of).then_some((i, a))
+            })
+    }
+
     /// An address starting at `p` (after any introduction), bounded by `end`.
     fn addr(&self, p: usize, end: usize, book: Option<u8>, ex: &dyn Exists) -> Option<Addr> {
         let toks = self.toks;
@@ -258,7 +287,19 @@ impl Builder<'_> {
         if is_verse_kw(toks, p) {
             let r = skip_verse_kws(toks, p, end);
             let v = num_at(toks, r, end)?;
-            return Some(self.with_range(Form::VerseOnly, None, v, r, end, false));
+            let mut a = self.with_range(Form::VerseOnly, None, v, r, end, false);
+            // "verse V of chapter C"
+            if is_of(toks, a.next)
+                && is_word(toks, a.next + 1, "chapter")
+                && let Some(c) = num_at(toks, a.next + 2, end)
+            {
+                a.form = Form::ChapterKw;
+                a.chapter = Some(c);
+                a.chapter_kw = true;
+                a.held = self.held(a.next + 2);
+                a.next += 3;
+            }
+            return Some(a);
         }
         let a = num_at(toks, p, end)?;
         // C:V
@@ -369,8 +410,27 @@ fn correction_at(toks: &[Tok], i: usize, books: &[BookSpan]) -> bool {
     }
 }
 
-/// Parse one utterance.
-pub fn analyse(toks: &[Tok], ex: &dyn Exists) -> Analysis {
+/// Words before "verse" that leave it waiting for its number ("look at verse", "reading from
+/// verse"). "that verse" and "the next verse" talk about a verse instead.
+const VERSE_LEADS: &[&str] = &[
+    "at", "from", "to", "in", "is", "and", "with", "on", "now", "read", "reading", "go",
+];
+
+/// The utterance stops right after "verse", before the number was heard.
+pub fn ends_open(toks: &[Tok]) -> bool {
+    let n = toks.len();
+    n > 0
+        && is_verse_kw(toks, n - 1)
+        && match n.checked_sub(2).map(|i| &toks[i]) {
+            None | Some(Tok::Num { .. } | Tok::Stop | Tok::Comma) => true,
+            Some(Tok::Word { w, .. }) => VERSE_LEADS.contains(&w.as_str()),
+            Some(_) => false,
+        }
+}
+
+/// Parse one utterance. `verse_open`: the one before it ended on an open "verse", so a number that
+/// opens this one is that verse.
+pub fn analyse(toks: &[Tok], verse_open: bool, ex: &dyn Exists) -> Analysis {
     let b = Builder { toks };
     let n = toks.len();
     // next_stop[i]: index of the first Stop at or after i (n when none).
@@ -404,7 +464,7 @@ pub fn analyse(toks: &[Tok], ex: &dyn Exists) -> Analysis {
         for c in consumed.iter_mut().take(s.end).skip(s.start) {
             *c = true;
         }
-        let addr = if s.fuzzy {
+        let mut addr = if s.fuzzy {
             fuzzy_addrs[k].filter(|a| a.is_full())
         } else {
             b.addr(s.end, seg_end, Some(s.book), ex).or_else(|| {
@@ -421,6 +481,27 @@ pub fn analyse(toks: &[Tok], ex: &dyn Exists) -> Analysis {
         };
         if s.fuzzy && addr.is_none() {
             continue; // a fuzzy name without a full address is ignored entirely (DET-22)
+        }
+        // "chapter C of <book>": the book's own chapter, when it has one, wins.
+        if addr.is_none_or(|a| a.chapter.is_none())
+            && let Some((from, lead)) = b.leading_chapter(s.start, &consumed, ex)
+        {
+            for c in consumed.iter_mut().take(s.start).skip(from) {
+                *c = true;
+            }
+            addr = Some(match addr {
+                Some(verse) => Addr {
+                    form: Form::ChapterKw,
+                    chapter: lead.chapter,
+                    chapter_kw: true,
+                    ..verse
+                },
+                None => Addr {
+                    held: false,
+                    next: s.end,
+                    ..lead
+                },
+            });
         }
         if let Some(a) = addr {
             for c in consumed.iter_mut().take(a.next.min(n)).skip(s.end) {
@@ -467,6 +548,13 @@ pub fn analyse(toks: &[Tok], ex: &dyn Exists) -> Analysis {
             let mut found: Option<Addr> = None;
             if keyword {
                 found = b.addr(i, bound, None, ex);
+            } else if i == 0
+                && verse_open
+                && toks.get(1) != Some(&Tok::Colon)
+                && !is_verse_kw(toks, 1)
+            {
+                found = num_at(toks, 0, bound)
+                    .map(|v| b.with_range(Form::VerseOnly, None, v, 0, bound, false));
             } else if toks[i].is_num() {
                 let colon = toks.get(i + 1) == Some(&Tok::Colon);
                 let verse_next = i + 1 < bound && is_verse_kw(toks, i + 1);
@@ -478,6 +566,13 @@ pub fn analyse(toks: &[Tok], ex: &dyn Exists) -> Analysis {
                         Form::Pair => pair,
                         _ => false,
                     });
+                    // Counting ("1 2 3 go") arrives as "1 2" first: whether two numbers are a
+                    // pair is known only once the sentence is whole.
+                    if let Some(a) = &mut found
+                        && a.form == Form::Pair
+                    {
+                        a.held = true;
+                    }
                 }
                 if found.is_none()
                     && i == 0
@@ -535,7 +630,7 @@ mod tests {
     }
 
     fn first_addr(text: &str) -> Addr {
-        let a = analyse(&tokenize(text), &All);
+        let a = analyse(&tokenize(text), false, &All);
         for it in a.items {
             if let Item::Mention {
                 kind: MentionKind::Book { addr: Some(a), .. } | MentionKind::Bookless(a),
@@ -578,9 +673,9 @@ mod tests {
 
     #[test]
     fn times_are_not_references() {
-        let a = analyse(&tokenize("the service starts at 10:30"), &All);
+        let a = analyse(&tokenize("the service starts at 10:30"), false, &All);
         assert!(a.items.is_empty());
-        let a = analyse(&tokenize("10:30 am tomorrow"), &All);
+        let a = analyse(&tokenize("10:30 am tomorrow"), false, &All);
         assert!(a.items.is_empty(), "{:?}", a.items);
     }
 }
