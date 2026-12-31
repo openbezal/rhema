@@ -17,7 +17,7 @@ const MAX_NODES: u32 = 100_000;
 const MAX_DEPTH: usize = 64;
 
 /// Counts open elements without building anything, so that nesting cannot exhaust the stack.
-fn too_deep(xml: &str) -> bool {
+pub(super) fn too_deep(xml: &str) -> bool {
     let bytes = xml.as_bytes();
     let mut depth = 0_usize;
     for at in memchr::memchr_iter(b'<', bytes) {
