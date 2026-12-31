@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 pub(crate) use bundle::Bundle;
 pub use bundle::{Asset, BundleEntry, BundleLibrary, BundlePlaylist, export_bundle, write_file};
 
-use foreign::{easyworship, openlp, propresenter, videopsalm};
+use foreign::{easyworship, openlp, propresenter, song_list, videopsalm};
 
 use crate::model::{Rights, Song, SongError};
 use crate::parse::{DEFAULT_LINES_PER_SLIDE, Removed};
@@ -63,6 +63,8 @@ pub enum Format {
     LabelledHymn,
     /// One song's words.
     PlainText,
+    /// `[{"title": "…", "sections": [{"label": "Verse 1", "lyrics": "…"}]}]`
+    SongListJson,
     EasyWorship,
     ProPresenter,
     VideoPsalm,
@@ -483,6 +485,8 @@ fn open(f: &SourceFile) -> Result<Opened, SkipReason> {
     {
         return if book_json::is_array_of_hymns(&v) {
             Ok(Opened::Json(Format::HymnArrayJson, v))
+        } else if song_list::is_list(&v) {
+            Ok(Opened::Json(Format::SongListJson, v))
         } else {
             Err(SkipReason::UnknownFormat)
         };
@@ -578,6 +582,10 @@ pub fn read_files(sources: &Sources, options: &ReadOptions) -> Result<Incoming, 
             }
             Opened::Json(Format::HymnArrayJson, v) => {
                 book_json::read_array(&v, &f.name, &mut hymns);
+                Ok(None)
+            }
+            Opened::Json(Format::SongListJson, v) => {
+                song_list::read(&v, &f.name, options, &mut out);
                 Ok(None)
             }
             Opened::Json(_, v) => {

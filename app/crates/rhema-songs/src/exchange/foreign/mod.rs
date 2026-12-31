@@ -6,6 +6,7 @@ pub(super) mod easyworship;
 pub(super) mod openlp;
 pub(super) mod propresenter;
 mod rtf;
+pub(super) mod song_list;
 pub(super) mod videopsalm;
 
 use std::collections::HashSet;
