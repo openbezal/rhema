@@ -41,6 +41,8 @@ pub(super) struct Draft {
     pub title: String,
     pub authors: Vec<String>,
     pub copyright: Option<String>,
+    /// The printed book the words come from.
+    pub publisher: Option<String>,
     pub ccli_number: Option<String>,
     pub topics: Vec<String>,
     pub rights: Rights,
@@ -272,6 +274,7 @@ impl Draft {
             c.authors = self.authors;
         }
         c.copyright = self.copyright.or(c.copyright.take());
+        c.publisher = self.publisher.or(c.publisher.take());
         c.ccli_number = self.ccli_number.or(c.ccli_number.take());
         if self.rights != Rights::Unknown {
             c.rights = self.rights;

@@ -368,6 +368,22 @@ fn a_list_with_verses_and_one_chorus() {
     assert_eq!(order(&i.songs[2].song), ["Verse 1", "Chorus", "Tag"]);
 }
 
+#[test]
+fn a_list_that_says_where_the_words_come_from() {
+    let hymn = |n: u32, copyright: &str| {
+        json!({"number": n, "title": "Lamp Song", "copyright": copyright, "publisher": "Lamp Hymns (Ibadan, 1899)",
+            "lyrics": [{"type": "verse", "lines": ["Trim the lamp tonight"]}]})
+    };
+    let text = json!([hymn(1, "Public domain"), hymn(2, "Ask the printer")]);
+    let i = read("a.json", &text.to_string(), &book());
+    let c = &i.songs[0].song.credits;
+    assert_eq!(c.rights, Rights::PublicDomain);
+    assert_eq!(c.publisher.as_deref(), Some("Lamp Hymns (Ibadan, 1899)"));
+    let other = &i.songs[1];
+    assert_eq!(other.song.credits.rights, Rights::Unknown);
+    assert_eq!(other.notes, [Note::UnknownRights("Ask the printer".into())]);
+}
+
 // --- OpenLyrics ---
 
 const XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>

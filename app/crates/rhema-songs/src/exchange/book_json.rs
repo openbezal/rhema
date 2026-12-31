@@ -5,8 +5,9 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use super::SkipReason;
 use super::book::{Collector, Draft, Order, Part, PartName, tidy_number};
+use super::{Note, SkipReason};
+use crate::model::Rights;
 use crate::parse::{Removed, Why, normalise, split_authors, split_lines};
 
 /// Text of a string or number field.
@@ -180,14 +181,21 @@ pub(super) fn is_array_of_hymns(v: &Value) -> bool {
 
 /// Two kinds of plain list. `[{number, title, lyrics: [{type, lines}]}]` has the refrain written
 /// out after each verse; `[{id, title, author, verses, chorus, addedChorus}]` has it once.
+/// Both may name the `copyright` status and the `publisher`: the printed book the words come from.
 pub(super) fn read_array(v: &Value, source: &str, out: &mut Collector<'_>) {
     for h in v.as_array().into_iter().flatten() {
         let mut draft = Draft {
             source: source.to_owned(),
             title: text(h.get("title")),
             authors: split_authors(&text(h.get("author"))),
+            publisher: Some(text(h.get("publisher"))).filter(|p| !p.is_empty()),
             ..Draft::default()
         };
+        let rights = text(h.get("copyright"));
+        match Rights::read(&rights) {
+            Some(r) => draft.rights = r,
+            None => draft.notes.push(Note::UnknownRights(rights)),
+        }
         if let Some(lyrics) = h.get("lyrics").and_then(Value::as_array) {
             draft.number = text(h.get("number"));
             draft.order = Order::AsWritten;
