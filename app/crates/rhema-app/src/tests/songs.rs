@@ -481,6 +481,30 @@ fn the_real_hymnals_come_in_with_one_click() {
 }
 
 #[test]
+fn singers_are_narrowed_by_genre_and_letter() {
+    let home = Home::new();
+    let mut rt = desk(&home);
+    click(&mut rt, "find-online-open");
+    click(&mut rt, "find-by-1");
+    let shown = |rt: &Runtime<AppState>| match &rt.state.songs.mode {
+        Mode::Find(f) => f.singers.as_ref().unwrap().shown().map(|(_, a)| a).collect::<Vec<_>>(),
+        _ => panic!("not finding"),
+    };
+    let every = shown(&rt).len();
+    click(&mut rt, "genre-0");
+    let afro = shown(&rt);
+    assert!(!afro.is_empty() && afro.len() < every && afro.iter().all(|a| a.is_genre(0)));
+    click(&mut rt, "letter-S");
+    let with_s = shown(&rt);
+    assert!(with_s.iter().any(|a| a.name == "Sinach") && with_s.iter().all(|a| a.is_genre(0) && a.letter() == 'S'));
+    // The same letter again shows them all; so does "All".
+    click(&mut rt, "letter-S");
+    assert_eq!(shown(&rt).len(), afro.len());
+    click(&mut rt, "genre-all");
+    assert_eq!(shown(&rt).len(), every);
+}
+
+#[test]
 fn a_song_is_picked_from_a_singers_list() {
     let home = Home::new();
     let mut rt = desk(&home);

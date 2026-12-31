@@ -2,6 +2,7 @@
 //! words on the right.
 
 use rhema_songs::online::FindError;
+use rhema_songs::singers::GENRES;
 use rune::{El, ScrollSpec, col, icon, row, text, text_input};
 
 use super::super::widgets::{Size, Variant, button, disabled, grow, segments, zone, zone_header};
@@ -15,7 +16,7 @@ pub fn panel(s: &AppState, f: &Find, width: f32) -> El {
     let header = zone_header("Find a song online", None).child(way).child(grow()).child(show::quiet("cancel-find", "Cancel").on_press(songs::close_find));
     let z = zone("find-song").grow(1.0).child(header);
     match &f.singers {
-        Some(b) if b.wanted.is_none() => z.child(filter(b)).child(singers(s, b, width)),
+        Some(b) if b.wanted.is_none() => z.child(filter(b)).child(genres(b)).child(letters(b)).child(singers(s, b, width)),
         Some(b) => z.child(back(b)).child(answer(s, f, width)).child(foot(f)),
         None => z.child(search(f)).child(answer(s, f, width)).child(foot(f)),
     }
@@ -63,6 +64,30 @@ fn filter(b: &Singers) -> El {
     )
 }
 
+/// One of a row of choices that narrow the list.
+fn pick(key: String, label: &str, on: bool) -> El {
+    let t = &*NAVE;
+    let words = text(label.to_owned()).font(ty::META_STRONG).color(if on { t.ink } else { t.mute });
+    let one = row().key(key).role("radio").label(label.to_owned()).focusable(true).h(28.0).px(sp::S2).radius(r::SM).items_center().justify_center().child(words);
+    if on { one.fill(t.sel) } else { one.hover_fill(t.zone2) }
+}
+
+fn genres(b: &Singers) -> El {
+    let all = pick("genre-all".into(), "All", b.genre.is_none()).on_press(|s: &mut AppState| songs::pick_genre(s, None));
+    // "Contemporary" is enough beside "Gospel", and keeps them all on one line.
+    let short = |g: &'static str| if g.starts_with("Afro") { g } else { g.strip_suffix(" gospel").unwrap_or(g) };
+    let each = GENRES.iter().enumerate().map(|(i, g)| pick(format!("genre-{i}"), short(g), b.genre == Some(i)).label(*g).on_press(move |s: &mut AppState| songs::pick_genre(s, Some(i))));
+    row().key("genres").role("radiogroup").label("Genre").px(sp::S2).flex_wrap().child(all).children(each)
+}
+
+fn letters(b: &Singers) -> El {
+    let each = ('A'..='Z').chain(['#']).map(|l| {
+        let one = pick(format!("letter-{l}"), &l.to_string(), b.letter == Some(l)).px(0.0).grow(1.0).flex_basis(0.0);
+        if b.has_letter(l) { one.on_press(move |s: &mut AppState| songs::pick_letter(s, l)) } else { disabled(one) }
+    });
+    row().key("letters").role("radiogroup").label("First letter").px(sp::S2).pb(sp::S2).children(each)
+}
+
 /// The song being looked for; a click goes back to the singer's songs.
 fn back(b: &Singers) -> El {
     let t = &*NAVE;
@@ -108,17 +133,10 @@ fn answer(s: &AppState, f: &Find, width: f32) -> El {
 fn singers(s: &AppState, b: &Singers, width: f32) -> El {
     let t = &*NAVE;
     if b.singer().is_none() {
-        return say("No singer or song here has that name. Try By name, which searches every song on the lyrics site.");
+        return say("Nobody here matches that. Try another genre, or By name, which searches every song on the lyrics site.");
     }
-    let mut kind = "";
     let mut left = col().key("singer-list").w((width * 0.4).floor() - sp::S2).min_h(0.0).pl(sp::S2).pb(sp::S4).scroll(ScrollSpec::default());
-    let typed = !b.filter.text.trim().is_empty();
     for (i, one) in b.shown() {
-        // The headings follow the list's own order, which a search does not keep.
-        if !typed && one.kind != kind {
-            kind = &one.kind;
-            left = left.child(text(kind).font(ty::META_STRONG).color(t.mute).px(sp::S2).pt(sp::S2).pb(sp::S1));
-        }
         let line = row()
             .key(format!("singer-{i}"))
             .role("listitem")

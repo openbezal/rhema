@@ -34,6 +34,10 @@ pub struct Hit {
 /// "By singer" (SONG-139): pick a singer, then a song, and its words are looked for.
 pub struct Singers {
     pub filter: TextEdit,
+    /// Position in `singers::GENRES`; `None` = every genre.
+    pub genre: Option<usize>,
+    /// Only names under this letter.
+    pub letter: Option<char>,
     /// Position in `singers::all()`.
     pub singer: usize,
     pub listed: usize,
@@ -46,13 +50,33 @@ pub struct Singers {
 
 impl Default for Singers {
     fn default() -> Self {
-        Self { filter: TextEdit::default(), singer: 0, listed: LISTED, wanted: None, filtered: String::new(), shown: (0..singers::all().len()).collect() }
+        Self { filter: TextEdit::default(), genre: None, letter: None, singer: 0, listed: LISTED, wanted: None, filtered: String::new(), shown: (0..singers::all().len()).collect() }
     }
 }
 
 impl Singers {
     pub fn shown(&self) -> impl Iterator<Item = (usize, &'static Singer)> {
         self.shown.iter().filter_map(|&i| Some((i, singers::all().get(i)?)))
+    }
+
+    fn in_genre(&self, s: &Singer) -> bool {
+        self.genre.is_none_or(|g| s.is_genre(g))
+    }
+
+    /// Whether the genre picked has a name under this letter.
+    pub fn has_letter(&self, letter: char) -> bool {
+        singers::all().iter().any(|s| s.letter() == letter && self.in_genre(s))
+    }
+
+    /// Works out the list again, and keeps the singer picked if still in it.
+    fn narrow(&mut self) {
+        let found = if self.filtered.is_empty() { (0..singers::all().len()).collect() } else { singers::search(&self.filtered) };
+        let keep = |i: &usize| singers::all().get(*i).is_some_and(|s| self.in_genre(s) && self.letter.is_none_or(|l| s.letter() == l));
+        self.shown = found.into_iter().filter(keep).collect();
+        self.listed = LISTED;
+        if self.singer().is_none() {
+            self.singer = self.shown.first().copied().unwrap_or(0);
+        }
     }
 
     /// The singer picked, unless the filter leaves them out.
@@ -118,6 +142,24 @@ pub fn find_by(s: &mut AppState, way: usize) {
 pub fn pick_singer(s: &mut AppState, at: usize) {
     if let Some(b) = by_singer(s) {
         (b.singer, b.listed) = (at, LISTED);
+    }
+}
+
+pub fn pick_genre(s: &mut AppState, genre: Option<usize>) {
+    if let Some(b) = by_singer(s) {
+        b.genre = genre;
+        if b.letter.is_some_and(|l| !b.has_letter(l)) {
+            b.letter = None;
+        }
+        b.narrow();
+    }
+}
+
+/// A second press shows every letter again.
+pub fn pick_letter(s: &mut AppState, letter: char) {
+    if let Some(b) = by_singer(s) {
+        b.letter = (b.letter != Some(letter)).then_some(letter);
+        b.narrow();
     }
 }
 
@@ -194,11 +236,9 @@ pub(super) fn poll(s: &mut AppState, tx: &mut Tx) -> bool {
             return false;
         }
         b.filtered = text.to_owned();
-        b.shown = singers::search(text);
-        b.listed = LISTED;
-        if b.singer().is_none() {
-            b.singer = b.shown.first().copied().unwrap_or(0);
-        }
+        // What is typed is looked for under every letter.
+        b.letter = None;
+        b.narrow();
         return true;
     }
     let text = f.search.text.trim();

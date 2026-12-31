@@ -131,6 +131,8 @@ pub fn singers(s: &mut AppState) {
     s.songs.mode = Mode::Find(Box::default());
     songs::find_by(s, 1);
     let at = rhema_songs::singers::all().iter().position(|a| a.name == "Hillsong").unwrap_or(0);
+    songs::pick_genre(s, Some(5));
+    songs::pick_letter(s, 'H');
     songs::pick_singer(s, at);
 }
 

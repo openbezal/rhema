@@ -1,7 +1,7 @@
 //! Singers and the titles of their songs, for Find online's "By singer" (SONG-139). Titles and
 //! page addresses only: the words are looked up one song at a time, when a song is picked.
 //!
-//! `data/singers.txt` has a line `@kind<TAB>name` for each singer, then one line per song:
+//! `data/singers.txt` has a line `@genre|genre<TAB>name` for each singer, then one line per song:
 //! `title<TAB>who sings it, when that is not the singer's own name<TAB>pages`, where the pages are
 //! `c:` (CeeNaija) or `a:` (AfricanGospelLyrics) and a path, with spaces between them.
 
@@ -12,11 +12,22 @@ use crate::online::{Page, Site, Wanted};
 
 static ALL: LazyLock<Vec<Singer>> = LazyLock::new(|| read(include_str!("../data/singers.txt")));
 
+/// What the list can be narrowed to, in the order shown. A singer can have several.
+pub const GENRES: [&str; 7] = [
+    "Afro gospel",
+    "Gospel",
+    "Contemporary gospel",
+    "Traditional gospel",
+    "Southern gospel",
+    "Praise and worship",
+    "Christian pop",
+];
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Singer {
     pub name: String,
-    /// "Afro gospel", "Worship", …
-    pub kind: String,
+    /// Positions in [`GENRES`].
+    genres: Vec<usize>,
     pub songs: Vec<Title>,
     folded: String,
 }
@@ -30,7 +41,7 @@ pub struct Title {
     folded: String,
 }
 
-/// By kind, then by name, each singer's songs in order of title.
+/// By name, each singer's songs in order of title.
 pub fn all() -> &'static [Singer] {
     &ALL
 }
@@ -49,6 +60,15 @@ impl Singer {
         self.folded.contains(folded)
     }
 
+    pub fn is_genre(&self, genre: usize) -> bool {
+        self.genres.contains(&genre)
+    }
+
+    /// The letter the name is listed under, without a leading "The"; `#` for anything else.
+    pub fn letter(&self) -> char {
+        let name = self.folded.strip_prefix("the ").unwrap_or(&self.folded);
+        name.chars().next().filter(char::is_ascii_lowercase).map_or('#', |c| c.to_ascii_uppercase())
+    }
 }
 
 impl Title {
@@ -58,7 +78,7 @@ impl Title {
 }
 
 /// Positions in [`all`] of the singers with that name or with a song of that title. Those with the
-/// name come first.
+/// name come first, the closest names before the others.
 pub fn search(text: &str) -> Vec<usize> {
     let want = fold(text);
     let (mut named, mut with_song) = (Vec::new(), Vec::new());
@@ -69,6 +89,8 @@ pub fn search(text: &str) -> Vec<usize> {
             with_song.push(i);
         }
     }
+    // The name itself, then names that start with it, then the rest.
+    named.sort_by_key(|&i| ALL.get(i).map(|s| (s.folded != want, !s.folded.starts_with(&want))));
     named.append(&mut with_song);
     named
 }
@@ -77,7 +99,8 @@ fn read(data: &str) -> Vec<Singer> {
     let mut out: Vec<Singer> = Vec::new();
     for line in data.lines().filter(|l| !l.is_empty()) {
         if let Some((kind, name)) = line.strip_prefix('@').and_then(|l| l.split_once('\t')) {
-            out.push(Singer { name: name.into(), kind: kind.into(), songs: Vec::new(), folded: fold(name) });
+            let genres = kind.split('|').filter_map(|k| GENRES.iter().position(|g| *g == k)).collect();
+            out.push(Singer { name: name.into(), genres, songs: Vec::new(), folded: fold(name) });
             continue;
         }
         let mut cells = line.split('\t');
@@ -103,12 +126,13 @@ fn page(p: &str) -> Option<Page> {
 mod tests {
     use super::*;
 
-    const DATA: &str = "@Worship\tHarbour\nBoats at Dawn\t\t\nÌmọ́lẹ̀\tHarbour Youth\tc:harbour-imole/ a:2020/01/02/imole/ x:no/\n\n@Afro gospel\tAda River\nDawn\t\t\n";
+    const DATA: &str = "@Praise and worship|Gospel\tThe Harbour\nBoats at Dawn\t\t\nÌmọ́lẹ̀\tHarbour Youth\tc:harbour-imole/ a:2020/01/02/imole/ x:no/\n\n@Afro gospel\tAda River\nDawn\t\t\n";
 
     #[test]
     fn singers_and_their_songs_are_read() {
         let all = read(DATA);
-        assert_eq!((all[0].name.as_str(), all[0].kind.as_str(), all[0].songs.len()), ("Harbour", "Worship", 2));
+        assert_eq!((all[0].name.as_str(), all[0].letter(), all[0].songs.len()), ("The Harbour", 'H', 2));
+        assert_eq!((0..GENRES.len()).filter(|&g| all[0].is_genre(g)).collect::<Vec<_>>(), [1, 5]);
         let w = all[0].wanted(&all[0].songs[1]);
         assert_eq!((w.title.as_str(), w.singer.as_str(), w.pages.len()), ("Ìmọ́lẹ̀", "Harbour Youth", 2));
         assert_eq!(w.pages[1], Page { site: Site::AfricanGospelLyrics, path: "2020/01/02/imole/".into() });
@@ -122,6 +146,7 @@ mod tests {
         assert!(all().len() >= 40, "{}", all().len());
         for s in all() {
             assert!(!s.songs.is_empty(), "{} has no songs", s.name);
+            assert!(!s.genres.is_empty(), "{} has no genre", s.name);
             let mut seen = std::collections::HashSet::new();
             for t in &s.songs {
                 assert!(!t.folded.is_empty() && t.title.chars().count() <= 120, "{}: {}", s.name, t.title);

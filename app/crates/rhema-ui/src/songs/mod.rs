@@ -29,7 +29,7 @@ use crate::themes::Then;
 use crate::{AppState, Product, apply, dispatch};
 
 pub use edit::{Editor, TITLE_KEY, WORDS_KEY, add_part, cancel_edit, edit_open, paste_words, remove_part, save_edit, set_lines, show_unsaved};
-pub use find::{FIND_KEY, Find, FindState, Hit, SINGER_KEY, Singers, add_found, back_to_singer, close_find, edit_found, find_by, more_titles, open_find, paste_for_singer, pick_singer, pick_title, search_online};
+pub use find::{FIND_KEY, Find, FindState, Hit, SINGER_KEY, Singers, add_found, back_to_singer, close_find, edit_found, find_by, more_titles, open_find, paste_for_singer, pick_genre, pick_letter, pick_singer, pick_title, search_online};
 pub use hymnals::{Pulled, open_book, pull, show_shelf, shows_books};
 pub use import::{Ask, BOOK_KEY, answer, choose_files, open_import, name_book};
 pub use leaving::{close_without_saving, dismiss, save_and_close};
