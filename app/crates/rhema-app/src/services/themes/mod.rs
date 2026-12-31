@@ -5,6 +5,7 @@ pub mod demo;
 pub mod disk;
 mod file;
 mod films;
+pub mod old;
 mod player;
 mod store;
 #[cfg(test)]

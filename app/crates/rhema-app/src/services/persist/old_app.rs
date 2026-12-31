@@ -1,5 +1,7 @@
 //! The import from the previous Rhema in the operator's words (DATA-70, DATA-71).
 
+use std::path::Path;
+
 use rhema_core::TranslationCode;
 use rhema_store::legacy::{self, ItemStatus, LegacyError, LegacyFiles, SummaryItem};
 use rhema_store::profile::Profile;
@@ -7,22 +9,31 @@ use rhema_ui::data::{SummaryKind, SummaryLine};
 use rune::credentials::Credentials;
 
 use crate::services::keys;
+use crate::services::themes::old;
+
+/// What there is on this computer.
+pub struct Here<'a> {
+    pub installed: &'a [TranslationCode],
+    pub more_coming: bool,
+    pub microphones: &'a [String],
+    /// Where the pictures of themes are kept.
+    pub images: &'a Path,
+}
 
 /// Imports into a new profile. The Deepgram key goes to the credential store, and only when asked.
 pub fn import(
     files: &LegacyFiles,
     profile: &mut Profile,
-    installed: &[TranslationCode],
-    more_coming: bool,
-    microphones: &[String],
+    here: &Here,
     store: &Credentials,
     move_key: bool,
 ) -> Result<Vec<SummaryLine>, LegacyError> {
     let ctx = legacy::LegacyContext {
-        input_devices: microphones,
-        installed,
-        more_coming,
-        convert_theme: &|_| Err("themes from the previous Rhema cannot be brought over yet".into()),
+        input_devices: here.microphones,
+        installed: here.installed,
+        more_coming: here.more_coming,
+        convert_theme: &|t| old::convert(t, here.images),
+        builtin_theme: old::builtin,
     };
     let mut applied = legacy::apply(legacy::plan(files, &ctx), profile, move_key)?;
     if let Some(key) = applied.key_to_store.take() {
@@ -41,7 +52,7 @@ pub fn import(
             }
         }
     }
-    Ok(applied.summary.iter().map(|i| line(i, more_coming)).collect())
+    Ok(applied.summary.iter().map(|i| line(i, here.more_coming)).collect())
 }
 
 fn line(i: &SummaryItem, more_coming: bool) -> SummaryLine {

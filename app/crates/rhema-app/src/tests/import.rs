@@ -154,3 +154,31 @@ fn the_import_can_wait_and_then_replaces_only_settings() {
     no_secret_on_disk(&home);
     assert!(!home.data().join("import.sqlite3").exists());
 }
+
+#[test]
+fn old_themes_come_along_and_the_one_in_use_stays_in_use() {
+    let home = Home::new();
+    plant(&home);
+    let mut rt = home.open();
+    until(&mut rt, "the offer", |s| dialog(s) == Some("import"));
+    click(&mut rt, "import-ok");
+    until(&mut rt, "the summary", |s| dialog(s) == Some("summary"));
+    let Some(Dialog::ImportSummary(lines)) = rt.state.ui.data.dialog() else { panic!() };
+    let kind = |name: &str| lines.iter().find(|l| l.what.contains(name)).map(|l| l.kind);
+    assert_eq!((kind("Vespers"), kind("Half Finished")), (Some(SummaryKind::Kept), Some(SummaryKind::Skipped)));
+    click(&mut rt, "summary-ok");
+    click(&mut rt, "choose-ESV");
+    let own = |s: &rhema_ui::AppState| s.services.themes.all().iter().filter(|t| !t.builtin).map(|t| (t.id.clone(), t.name.clone())).collect::<Vec<_>>();
+    let vespers = own(&rt.state);
+    assert_eq!(vespers.len(), 1);
+    assert_eq!(vespers[0].1, "Vespers");
+    assert_eq!(rt.state.core.main_theme.as_deref(), Some("Vespers"));
+
+    // Doing it again adds nothing.
+    rt.update(|s, _| rhema_ui::data::open_old_import(s));
+    until(&mut rt, "the offer", |s| dialog(s) == Some("import"));
+    click(&mut rt, "import-ok");
+    until(&mut rt, "the summary", |s| dialog(s) == Some("summary"));
+    super::home::pass(&mut rt, 50);
+    assert_eq!(own(&rt.state), vespers);
+}

@@ -500,14 +500,14 @@ impl Actor {
         };
         let path = self.cfg.dir.join("import.sqlite3");
         let mics = (self.cfg.microphones)();
+        let images = self.cfg.dir.join(disk::IMAGES);
+        let here = old_app::Here { installed: &self.installed, more_coming: self.cfg.more_coming, microphones: &mics, images: &images };
         remove_profile(&path);
         let done = match Profile::open(&path) {
             OpenOutcome::Ready(mut side) | OpenOutcome::Created(mut side) => old_app::import(
                 files,
                 &mut side,
-                &self.installed,
-                self.cfg.more_coming,
-                &mics,
+                &here,
                 &self.cfg.keys.store,
                 move_key,
             )
@@ -518,10 +518,20 @@ impl Actor {
         remove_profile(&path);
         let done = done.and_then(|(lines, from)| {
             let rev = profile.revision().map_err(|e| e.to_string())?;
-            let changes = [Section::Settings, Section::Bible]
+            let mut changes: Vec<_> = [Section::Settings, Section::Bible]
                 .into_iter()
                 .filter_map(|s| Some((s, from.get(s)?.clone())))
                 .collect();
+            // Themes are added to the ones here, once each however often this is done.
+            let old: ThemesSection = from.typed(Section::Themes).map_err(|e| e.to_string())?;
+            let snap = profile.read().map_err(|e| e.to_string())?;
+            let mut themes: ThemesSection = snap.typed(Section::Themes).map_err(|e| e.to_string())?;
+            for t in old.custom {
+                if themes.custom.iter().all(|o| o.get("id") != t.get("id")) && themes.custom.len() < sections::MAX_THEMES {
+                    themes.custom.push(t);
+                }
+            }
+            changes.push((Section::Themes, sections::encode(Section::Themes, &themes).map_err(|e| e.to_string())?));
             profile.write(rev, changes).map_err(|e| e.to_string())?;
             Ok(lines)
         });
@@ -552,12 +562,12 @@ impl Actor {
             return;
         };
         let mics = (self.cfg.microphones)();
+        let images = self.cfg.dir.join(disk::IMAGES);
+        let here = old_app::Here { installed: &self.installed, more_coming: self.cfg.more_coming, microphones: &mics, images: &images };
         match old_app::import(
             files,
             profile,
-            &self.installed,
-            self.cfg.more_coming,
-            &mics,
+            &here,
             &self.cfg.keys.store,
             move_key,
         ) {

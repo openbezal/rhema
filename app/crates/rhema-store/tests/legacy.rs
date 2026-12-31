@@ -26,7 +26,7 @@ fn old_dir() -> tempfile::TempDir {
     d
 }
 
-fn convert(t: &Map<String, Value>) -> Result<Map<String, Value>, String> {
+fn convert(t: &Map<String, Value>) -> Result<(Map<String, Value>, Option<String>), String> {
     if !t.contains_key("resolution") {
         return Err("missing resolution".into());
     }
@@ -35,7 +35,7 @@ fn convert(t: &Map<String, Value>) -> Result<Map<String, Value>, String> {
     out.insert("id".into(), t.get("id").cloned().unwrap_or(Value::Null));
     out.insert("name".into(), t.get("name").cloned().unwrap_or(Value::Null));
     out.insert("resolution".into(), t["resolution"].clone());
-    Ok(out)
+    Ok((out, None))
 }
 
 fn codes(c: &[&str]) -> Vec<TranslationCode> {
@@ -52,6 +52,7 @@ fn make_plan(dir: &Path, devices: &[String]) -> LegacyPlan {
             installed: &installed,
             more_coming: false,
             convert_theme: &convert,
+            builtin_theme: |_| None,
         },
     )
 }
@@ -258,6 +259,7 @@ fn missing_and_broken_files() {
             installed: &installed,
             more_coming: false,
             convert_theme: &convert,
+            builtin_theme: |_| None,
         },
     );
     assert_eq!(status(&plan, "settings.json"), ItemStatus::Skipped);
@@ -277,6 +279,7 @@ fn missing_and_broken_files() {
             installed: &installed,
             more_coming: false,
             convert_theme: &convert,
+            builtin_theme: |_| None,
         },
     );
     assert_eq!(plan.settings, SettingsSection::default());
@@ -299,6 +302,7 @@ fn missing_and_broken_files() {
             installed: &installed,
             more_coming: false,
             convert_theme: &convert,
+            builtin_theme: |_| None,
         },
     );
     let sel = plan.bible.unwrap().translation_selection.unwrap();

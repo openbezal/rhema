@@ -138,13 +138,16 @@ pub struct LegacyPlan {
     pub settings: SettingsSection,
     pub bible: Option<BibleSection>,
     pub themes: Vec<Map<String, Value>>,
+    /// By name.
+    pub active_theme: Option<String>,
     pub onboarding: Option<bool>,
     pub deepgram_key: Option<Secret>,
     pub summary: Vec<SummaryItem>,
 }
 
-/// The 04-outputs theme importer: old `BroadcastTheme` JSON → new theme document, or why not.
-pub type ThemeConverter = dyn Fn(&Map<String, Value>) -> Result<Map<String, Value>, String>;
+/// The 04-outputs theme importer: old `BroadcastTheme` JSON → new theme document and what was left
+/// out, or why not.
+pub type ThemeConverter<'a> = dyn Fn(&Map<String, Value>) -> Result<(Map<String, Value>, Option<String>), String> + 'a;
 
 /// Facts from this machine that the mapping needs.
 pub struct LegacyContext<'a> {
@@ -153,7 +156,9 @@ pub struct LegacyContext<'a> {
     pub installed: &'a [TranslationCode],
     /// The other translations are still on their way: keep the old choice for when they are here.
     pub more_coming: bool,
-    pub convert_theme: &'a ThemeConverter,
+    pub convert_theme: &'a ThemeConverter<'a>,
+    /// The name here of a theme that came with the old app, by its old id.
+    pub builtin_theme: fn(&str) -> Option<&'static str>,
 }
 
 struct Plan {
@@ -383,7 +388,7 @@ pub fn plan(files: &LegacyFiles, ctx: &LegacyContext<'_>) -> LegacyPlan {
         }
     }
 
-    let mut themes = Vec::new();
+    let (mut themes, mut active_theme) = (Vec::new(), None);
     if let Some(t) = files.themes.map() {
         if let Some(Value::Array(list)) = t.get("customThemes") {
             for th in list {
@@ -400,13 +405,10 @@ pub fn plan(files: &LegacyFiles, ctx: &LegacyContext<'_>) -> LegacyPlan {
                     continue;
                 }
                 match (ctx.convert_theme)(th) {
-                    Ok(conv) => {
+                    Ok((conv, left_out)) => {
                         themes.push(conv);
-                        p.add(
-                            &format!("theme \"{name}\""),
-                            ItemStatus::Imported,
-                            "converted",
-                        );
+                        let status = if left_out.is_some() { ItemStatus::Adjusted } else { ItemStatus::Imported };
+                        p.add(&format!("theme \"{name}\""), status, left_out.unwrap_or_else(|| "converted".into()));
                     }
                     Err(why) => p.add(
                         &format!("theme \"{name}\""),
@@ -417,6 +419,11 @@ pub fn plan(files: &LegacyFiles, ctx: &LegacyContext<'_>) -> LegacyPlan {
             }
             themes.truncate(sections::MAX_THEMES);
         }
+        active_theme = t.get("activeThemeId").and_then(Value::as_str).and_then(|id| {
+            let text = |t: &Map<String, Value>, k: &str| t.get(k).and_then(Value::as_str).map(str::to_owned);
+            let own = themes.iter().find(|t| text(t, "id").as_deref() == Some(id));
+            own.map_or_else(|| (ctx.builtin_theme)(id).map(str::to_owned), |t| text(t, "name"))
+        });
         if t.get("outputs").is_some() {
             p.add(
                 "outputs",
@@ -430,6 +437,7 @@ pub fn plan(files: &LegacyFiles, ctx: &LegacyContext<'_>) -> LegacyPlan {
         settings,
         bible,
         themes,
+        active_theme,
         onboarding,
         deepgram_key,
         summary: p.items,
@@ -486,13 +494,14 @@ pub fn apply(
     if let Some(b) = &plan.bible {
         changes.push((Section::Bible, sections::encode(Section::Bible, b)?));
     }
-    if !plan.themes.is_empty() {
+    if !plan.themes.is_empty() || plan.active_theme.is_some() {
         changes.push((
             Section::Themes,
             sections::encode(
                 Section::Themes,
                 &ThemesSection {
                     custom: plan.themes,
+                    active_theme_id: plan.active_theme,
                     ..Default::default()
                 },
             )?,

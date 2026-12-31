@@ -1158,6 +1158,7 @@ dependencies = [
 name = "rhema-app"
 version = "0.4.0"
 dependencies = [
+ "base64",
  "flume",
  "parking_lot",
  "rhema-audio",

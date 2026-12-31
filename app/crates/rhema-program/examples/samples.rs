@@ -1,5 +1,5 @@
 //! Render sample program frames to PNG for visual review:
-//! `cargo run -p rhema-program --example samples -- <out-dir>`.
+//! `cargo run -p rhema-program --example samples -- <out-dir> [themes.json]`.
 
 use std::sync::Arc;
 
@@ -61,7 +61,8 @@ fn main() {
         ("cleared", LiveContent::Cleared(ClearMode::Background)),
     ];
     let mut stage = Stage::new(1920, 1080, None).unwrap();
-    for theme in Theme::builtins() {
+    let own = std::env::args().nth(2).map(|f| serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap());
+    for theme in own.unwrap_or_else(Theme::builtins) {
         let theme = Arc::new(theme);
         let look = LookSpec { keyed: theme.id == rhema_program::theme::LOWER_THIRDS, ..LookSpec::opaque(1920, 1080) };
         for (name, c) in &samples {

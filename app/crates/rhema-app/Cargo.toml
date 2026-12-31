@@ -18,6 +18,7 @@ rhema-bible = { workspace = true }
 rhema-core = { workspace = true }
 rhema-detect = { workspace = true }
 rhema-diag = { workspace = true }
+base64 = "0.23.1"
 rhema-library = { workspace = true }
 rhema-meaning = { workspace = true }
 rhema-output = { workspace = true }
