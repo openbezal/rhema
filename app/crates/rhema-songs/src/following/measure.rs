@@ -25,7 +25,8 @@ const HARBOUR: &[(&str, &str)] = &[
     ("+v2b", "There is a chair for everyone\nand all the bills are paid"),
     ("t", "Held by the hand\nheld by the hand of my Lord"),
 ];
-/// Not looked at while the scores were chosen.
+/// No score was tuned on these two songs. That going back to the start of a part is likelier than to
+/// its middle was added after seeing results on them too.
 const ORCHARD: &[(&str, &str)] = &[
     ("v1", "Someone planted trees before me\nSomeone dug this stubborn ground\nNow the branches lean with glory\nfruit enough to pass around"),
     ("c", "Thank You for the rain, thank You for the sun\nThank You for the work before it was begun"),
@@ -33,7 +34,6 @@ const ORCHARD: &[(&str, &str)] = &[
     ("v3", "Teach me how to plant for others\nshade that I may never know\nsisters, children, friends and brothers\nresting where the rivers flow"),
     ("b", "Let it grow, let it grow\nlet it cover all the land"),
 ];
-/// Not looked at either.
 const THRONE: &[(&str, &str)] = &[
     ("v1", "Who can measure out the oceans\nin the hollow of His palm\nWho can speak to wind and thunder\nand the thunder falls to calm"),
     ("c1", "Only You, only You\nEvery crown belongs to You"),
