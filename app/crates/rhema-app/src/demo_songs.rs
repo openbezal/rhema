@@ -100,6 +100,11 @@ pub fn quick(s: &mut AppState) {
     s.songs.mode = Mode::Text;
 }
 
+pub fn import(s: &mut AppState) {
+    show(s);
+    songs::open_import(s);
+}
+
 pub fn leaving(s: &mut AppState) {
     edit(s);
     s.songs.ask = Some(songs::Ask::Leaving(rhema_ui::themes::Then::Quit));

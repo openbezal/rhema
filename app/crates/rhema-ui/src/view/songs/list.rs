@@ -263,7 +263,7 @@ pub fn songs(s: &AppState) -> El {
     foot = foot
         .child(foot_button("find-online-open", "Find online").on_press(songs::open_find))
         .child(foot_button("paste-words", "Paste words").on_press(songs::paste_words))
-        .child(foot_button("import-songs", "Import").on_press(|_: &mut AppState, tx: &mut rune::Tx| songs::choose_files(tx)));
+        .child(foot_button("import-songs", "Import").on_press(songs::open_import));
     z.child(header).child(search).child(list).child(foot)
 }
 

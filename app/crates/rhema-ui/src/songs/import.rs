@@ -13,6 +13,8 @@ use crate::themes::Then;
 
 #[expect(clippy::large_enum_variant, reason = "there is only ever one")]
 pub enum Ask {
+    /// Which programs songs can come from, before the file window.
+    Import,
     /// Hymns: which book are they from?
     Book { paths: Vec<PathBuf>, name: TextEdit, code: TextEdit },
     /// Songs with the same title are in the library already.
@@ -28,8 +30,12 @@ pub enum Ask {
 
 pub const BOOK_KEY: &str = "book-name";
 
+pub fn open_import(s: &mut AppState) {
+    s.songs.ask = Some(Ask::Import);
+}
+
 pub fn choose_files(tx: &mut Tx) {
-    let options = FileDialogOptions { title: "Import songs or a hymn book".into(), allow_directories: true, ..FileDialogOptions::default() };
+    let options = FileDialogOptions { title: "Choose song files or a folder".into(), allow_directories: true, ..FileDialogOptions::default() };
     tx.open_files(options, |s: &mut AppState, r, _: &mut Tx| match r {
         Ok(Some(paths)) if !paths.is_empty() => {
             s.toast("Reading the files\u{2026}");

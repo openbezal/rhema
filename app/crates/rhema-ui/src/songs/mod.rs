@@ -31,7 +31,7 @@ use crate::{AppState, Product, apply, dispatch};
 pub use edit::{Editor, TITLE_KEY, WORDS_KEY, add_part, cancel_edit, edit_open, paste_words, remove_part, save_edit, set_lines, show_unsaved};
 pub use find::{FIND_KEY, Find, FindState, Hit, add_found, close_find, edit_found, open_find, search_online};
 pub use hymnals::{Pulled, open_book, pull, show_shelf, shows_books};
-pub use import::{Ask, BOOK_KEY, answer, choose_files, name_book};
+pub use import::{Ask, BOOK_KEY, answer, choose_files, open_import, name_book};
 pub use leaving::{close_without_saving, dismiss, save_and_close};
 pub(crate) use leaving::may_close;
 pub use quick::{Quick, TEXT_KEY, add_quick, forget_template, keep_template, open_quick, preview_quick, use_template};

@@ -46,6 +46,7 @@ pub const SCENES: &[Scene] = &[
     ("songs-edit", crate::demo_songs::edit),
     ("songs-text", crate::demo_songs::quick),
     ("songs-leaving", crate::demo_songs::leaving),
+    ("songs-import", crate::demo_songs::import),
     ("songs-find", crate::demo_songs::find),
     ("settings", |s| settings(s, Section::Listening)),
     ("settings-no-key", |s| {

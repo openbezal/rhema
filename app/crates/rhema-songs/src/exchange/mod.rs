@@ -234,9 +234,20 @@ fn file_name(path: &Path) -> String {
 /// The databases other programs keep a few folders down. EasyWorship's come as a pair.
 const DATABASES: [&str; 3] = ["Songs.db", "SongWords.db", "songs.sqlite"];
 
-/// Databases of other programs in the folders under `folder`, so that picking the program's own
+/// ProPresenter keeps one file for each song, in folders of the operator's own.
+const DOCUMENTS: [&str; 4] = ["pro", "pro4", "pro5", "pro6"];
+
+fn from_another_program(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default();
+    DATABASES.iter().any(|d| name.eq_ignore_ascii_case(d))
+        || path
+            .extension()
+            .is_some_and(|e| DOCUMENTS.iter().any(|d| e.eq_ignore_ascii_case(d)))
+}
+
+/// Song files of other programs in the folders under `folder`, so that picking the program's own
 /// folder is enough. Links are not followed.
-fn databases_under(folder: &Path, deeper: usize, seen: &mut usize, out: &mut Vec<PathBuf>) {
+fn programs_under(folder: &Path, deeper: usize, seen: &mut usize, out: &mut Vec<PathBuf>) {
     let Ok(inside) = fs::read_dir(folder) else {
         return;
     };
@@ -249,9 +260,9 @@ fn databases_under(folder: &Path, deeper: usize, seen: &mut usize, out: &mut Vec
         match e.file_type() {
             Ok(t) if t.is_dir() => folders.push(e.path()),
             Ok(t) if t.is_file() => {
-                let name = e.file_name();
-                if DATABASES.iter().any(|d| name.eq_ignore_ascii_case(d)) {
-                    out.push(e.path());
+                let path = e.path();
+                if from_another_program(&path) {
+                    out.push(path);
                 }
             }
             _ => {}
@@ -260,7 +271,7 @@ fn databases_under(folder: &Path, deeper: usize, seen: &mut usize, out: &mut Vec
     if deeper > 0 {
         folders.sort();
         for f in folders {
-            databases_under(&f, deeper - 1, seen, out);
+            programs_under(&f, deeper - 1, seen, out);
         }
     }
 }
@@ -284,7 +295,8 @@ fn other_half(path: &Path) -> Option<PathBuf> {
 }
 
 /// Reads picked files and the files directly inside picked folders, in name order. Hidden files
-/// are ignored, and databases of other programs are looked for deeper down. Sizes are capped while reading, so a growing or endless file cannot fill memory.
+/// are ignored, and song files of other programs are looked for deeper down.
+/// Sizes are capped while reading, so a growing or endless file cannot fill memory.
 pub fn load_paths(paths: &[PathBuf]) -> Sources {
     let mut out = Sources::default();
     let mut list: Vec<PathBuf> = Vec::new();
@@ -303,7 +315,7 @@ pub fn load_paths(paths: &[PathBuf]) -> Sources {
                 inside.retain(|f| f.is_file() && !file_name(f).starts_with('.'));
                 inside.sort();
                 let mut deep = Vec::new();
-                databases_under(p, 6, &mut 0, &mut deep);
+                programs_under(p, 6, &mut 0, &mut deep);
                 deep.retain(|d| !inside.contains(d));
                 list.extend(inside);
                 list.extend(deep);

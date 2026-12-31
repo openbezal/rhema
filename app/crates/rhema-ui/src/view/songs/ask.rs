@@ -1,7 +1,7 @@
 //! Questions about importing and deleting songs.
 
 use rhema_songs::store::Choice;
-use rune::{El, ScrollSpec, col, row, text};
+use rune::{El, ScrollSpec, Tx, col, row, text};
 
 use super::super::widgets::{Size, Variant, button, grow};
 use super::{field, note};
@@ -13,6 +13,16 @@ fn cancel(label: &str) -> El {
     button(Some(label), None, Variant::Neutral, Size::Regular).key("song-ask-cancel").on_press(songs::dismiss)
 }
 
+/// Where each program keeps its songs.
+const SOURCES: [(&str, &str); 6] = [
+    ("EasyWorship", "Its data folder, or Songs.db and SongWords.db. A saved schedule works too."),
+    ("ProPresenter", "Its Libraries folder, or any song files from version 4 and later."),
+    ("OpenLP", "Its songs.sqlite file."),
+    ("VideoPsalm", "Its Songbooks folder, or one songbook."),
+    ("Hymn books", "A JSON file, or a folder with one text file for each hymn."),
+    ("Other songs", "Text files, OpenLyrics files, or songs saved from Rhema."),
+];
+
 fn act(key: &str, label: &str, variant: Variant) -> El {
     button(Some(label), None, variant, Size::Regular).key(key.to_owned())
 }
@@ -20,6 +30,25 @@ fn act(key: &str, label: &str, variant: Variant) -> El {
 pub fn dialog(a: &Ask) -> El {
     let t = &*NAVE;
     let (title, body, buttons): (String, Vec<El>, Vec<El>) = match a {
+        Ask::Import => (
+            "Import songs".into(),
+            vec![
+                note("Rhema copies the songs. Nothing changes in the other program."),
+                col().gap(sp::S3).children(SOURCES.iter().map(|(name, what)| {
+                    row()
+                        .gap(sp::S3)
+                        .child(text(*name).font(ty::BASE).color(t.ink).w(112.0).min_w(112.0))
+                        .child(text(*what).font(ty::BASE).color(t.soft).wrap().grow(1.0))
+                })),
+            ],
+            vec![
+                cancel("Cancel"),
+                act("import-choose", "Choose files", Variant::Primary).on_press(|s: &mut AppState, tx: &mut Tx| {
+                    s.songs.ask = None;
+                    songs::choose_files(tx);
+                }),
+            ],
+        ),
         Ask::Book { name, code, .. } => (
             "Which hymn book is this?".into(),
             vec![
@@ -104,7 +133,7 @@ pub fn dialog(a: &Ask) -> El {
         .role("dialog")
         .label(title.clone())
         .modal_trap()
-        .w(460.0)
+        .w(if matches!(a, Ask::Import) { 520.0 } else { 460.0 })
         .padding(sp::S5)
         .gap(sp::S4)
         .radius(r::ZONE)

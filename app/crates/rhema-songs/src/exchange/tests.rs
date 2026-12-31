@@ -588,6 +588,23 @@ fn folders_and_limits() {
     let i = read_files(&s, &ReadOptions::default()).unwrap();
     assert_eq!((i.songs.len(), i.skipped.len()), (2, 1));
 
+    // Other programs keep their files deeper; everything else there is left alone.
+    let deep = d.path().join("sub/Data");
+    std::fs::create_dir(&deep).unwrap();
+    for n in ["Songs.db", "SongWords.db", "River.pro6", "notes.txt"] {
+        std::fs::write(deep.join(n), "x").unwrap();
+    }
+    let names = |p: PathBuf| -> Vec<String> {
+        let mut n: Vec<_> = load_paths(&[p]).files.into_iter().map(|f| f.name).collect();
+        n.sort();
+        n
+    };
+    assert_eq!(
+        names(d.path().to_path_buf()),
+        ["River.pro6", "SongWords.db", "Songs.db", "a.txt", "b.txt"]
+    );
+    assert_eq!(names(deep.join("Songs.db")), ["SongWords.db", "Songs.db"]);
+
     let big = "la\n".repeat(MAX_TEXT / 3 + 1);
     assert_eq!(plain("a.txt", &big).skipped[0].reason, SkipReason::TooLarge);
     let many: String = (0..200)
