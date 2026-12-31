@@ -182,15 +182,11 @@ pub fn main_output(s: &AppState, col_w: f32) -> El {
     let on = if on_songs {
         "Next slide (→)"
     } else if page + 1 < pages { "Next part (→)" } else { "Next verse on screen (→)" };
-    let mut controls = row().mt(sp::S3).gap(6.0).items_center().min_h(28.0);
-    if !on_songs {
-        controls = controls.child(
-            button(Some("Lexicon"), None, Variant::Neutral, Size::Small)
-                .key("lexicon")
-                .on_press(|s: &mut AppState| s.toast("Lexicon is not built yet")),
-        );
-    }
-    let controls = controls
+    let controls = row()
+        .mt(sp::S3)
+        .gap(6.0)
+        .items_center()
+        .min_h(28.0)
         .child(grow())
         .child(middle)
         .child(
