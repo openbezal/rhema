@@ -311,8 +311,8 @@ fn up_next(s: &AppState) -> El {
                 .radius(r::SM)
                 .items_center()
                 .hover_fill(t.zone2)
-                .child(text(if i == at + 1 { "Next" } else { "" }).font(ty::META).color(t.mute).w(28.0))
-                .child(text(c.group.to_string()).font(ty::SMALL_BUTTON).color(super::songs::part_colour(kind)).w(64.0).truncate())
+                .child(text(if i == at + 1 { "Next" } else { "" }).font(ty::META).color(t.mute).w(28.0).min_w(28.0))
+                .child(text(c.group.to_string()).font(ty::SMALL_BUTTON).color(super::songs::part_colour(kind)).w(64.0).min_w(64.0).truncate())
                 .child(text(words).font(ty::BASE).color(t.soft).shrink().truncate())
                 .on_press(move |s: &mut AppState| songs::pick_next(s, i))
                 .on_double_press(move |s: &mut AppState| songs::present(s, i)),

@@ -72,7 +72,6 @@ pub enum Product {
     #[default]
     Bible,
     Songs,
-    Streaming,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

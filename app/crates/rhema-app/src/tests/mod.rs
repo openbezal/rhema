@@ -325,9 +325,7 @@ fn product_switch_never_changes_live() {
     assert_eq!(rt.state.ui.product, rhema_ui::Product::Songs);
     assert!(rt.find("songs").is_some());
     assert_eq!(rt.state.core.live, live);
-    click(&mut rt, "product-streaming");
-    assert!(rt.find("coming-soon").is_some());
-    assert_eq!(rt.state.core.live, live);
     click(&mut rt, "product-bible");
     assert!(rt.find("bible").is_some());
+    assert_eq!(rt.state.core.live, live);
 }

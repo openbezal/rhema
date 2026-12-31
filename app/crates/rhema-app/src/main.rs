@@ -1,4 +1,4 @@
-//! Rhema: live scripture, songs and streaming for churches.
+//! Rhema: live scripture and songs for churches.
 //!
 //! `rhema` opens the desk on the real Bible (`data/bible.sqlite3`, built by `bible-build`, or
 //! `$RHEMA_BIBLE_DB`); without it the desk falls back to a small built-in KJV sample.
