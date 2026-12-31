@@ -107,9 +107,9 @@ fn answer(s: &AppState, f: &Find, width: f32) -> El {
 /// Singers on the left, the songs of the one picked on the right.
 fn singers(s: &AppState, b: &Singers, width: f32) -> El {
     let t = &*NAVE;
-    let Some(singer) = b.singer() else {
+    if b.singer().is_none() {
         return say("No singer or song here has that name. Try By name, which searches every song on the lyrics site.");
-    };
+    }
     let mut kind = "";
     let mut left = col().key("singer-list").w((width * 0.4).floor() - sp::S2).min_h(0.0).pl(sp::S2).pb(sp::S4).scroll(ScrollSpec::default());
     let typed = !b.filter.text.trim().is_empty();
@@ -160,7 +160,6 @@ fn singers(s: &AppState, b: &Singers, width: f32) -> El {
     if all.len() > b.listed {
         list = list.child(row().px(sp::S2).py(sp::S2).child(small("more-titles", "Show more").on_press(songs::more_titles)));
     }
-    let _ = singer;
     row().grow(1.0).min_h(0.0).gap(sp::S4).child(left).child(list)
 }
 
@@ -226,7 +225,9 @@ fn results(s: &AppState, f: &Find, hits: &[Hit], width: f32) -> El {
             .h(28.0)
             .items_center()
             .child(text(h.found.title.clone()).font(ty::BASE_STRONG).color(t.ink).shrink().truncate())
-            .child(text(h.found.artist.clone()).font(ty::META).color(t.mute).shrink().truncate());
+            .child(text(h.found.artist.clone()).font(ty::META).color(t.mute).shrink().truncate())
+            .child(grow())
+            .child(text(format!("From {}", h.found.site.name())).font(ty::META).color(t.mute));
         out = out.child(col().grow(1.0).shrink().flex_basis(0.0).min_w(0.0).min_h(0.0).gap(sp::S2).child(title).child(words));
     }
     out
