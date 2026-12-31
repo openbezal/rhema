@@ -9,6 +9,7 @@ mod book;
 mod book_json;
 mod book_text;
 mod bundle;
+mod foreign;
 mod openlyrics;
 #[cfg(test)]
 mod tests;
@@ -20,6 +21,8 @@ use std::path::{Path, PathBuf};
 
 pub(crate) use bundle::Bundle;
 pub use bundle::{Asset, BundleEntry, BundleLibrary, BundlePlaylist, export_bundle, write_file};
+
+use foreign::{easyworship, openlp, propresenter, videopsalm};
 
 use crate::model::{Rights, Song, SongError};
 use crate::parse::{DEFAULT_LINES_PER_SLIDE, Removed};
@@ -60,6 +63,10 @@ pub enum Format {
     LabelledHymn,
     /// One song's words.
     PlainText,
+    EasyWorship,
+    ProPresenter,
+    VideoPsalm,
+    OpenLp,
 }
 
 impl Format {
@@ -145,6 +152,10 @@ pub enum SkipReason {
     SameNumber(String),
     #[error("Left out by you")]
     Chosen,
+    #[error("Choose SongWords.db with it: EasyWorship keeps the words there")]
+    NeedsSongWords,
+    #[error("Choose Songs.db with it: EasyWorship keeps the titles there")]
+    NeedsSongs,
     #[error("A song like it is already in your library")]
     NeedsAnswer,
     #[error("{0}")]
@@ -220,14 +231,67 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// The databases other programs keep a few folders down. EasyWorship's come as a pair.
+const DATABASES: [&str; 3] = ["Songs.db", "SongWords.db", "songs.sqlite"];
+
+/// Databases of other programs in the folders under `folder`, so that picking the program's own
+/// folder is enough. Links are not followed.
+fn databases_under(folder: &Path, deeper: usize, seen: &mut usize, out: &mut Vec<PathBuf>) {
+    let Ok(inside) = fs::read_dir(folder) else {
+        return;
+    };
+    let mut folders = Vec::new();
+    for e in inside.flatten() {
+        *seen += 1;
+        if *seen > 20_000 {
+            return;
+        }
+        match e.file_type() {
+            Ok(t) if t.is_dir() => folders.push(e.path()),
+            Ok(t) if t.is_file() => {
+                let name = e.file_name();
+                if DATABASES.iter().any(|d| name.eq_ignore_ascii_case(d)) {
+                    out.push(e.path());
+                }
+            }
+            _ => {}
+        }
+    }
+    if deeper > 0 {
+        folders.sort();
+        for f in folders {
+            databases_under(&f, deeper - 1, seen, out);
+        }
+    }
+}
+
+/// The other half of EasyWorship's pair, beside the one picked.
+fn other_half(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?;
+    let [songs, words, _] = DATABASES;
+    let other = if name.eq_ignore_ascii_case(songs) {
+        words
+    } else if name.eq_ignore_ascii_case(words) {
+        songs
+    } else {
+        return None;
+    };
+    let inside = fs::read_dir(path.parent()?).ok()?;
+    inside
+        .flatten()
+        .find(|e| e.file_name().eq_ignore_ascii_case(other))
+        .map(|e| e.path())
+}
+
 /// Reads picked files and the files directly inside picked folders, in name order. Hidden files
-/// are ignored. Sizes are capped while reading, so a growing or endless file cannot fill memory.
+/// are ignored, and databases of other programs are looked for deeper down. Sizes are capped while reading, so a growing or endless file cannot fill memory.
 pub fn load_paths(paths: &[PathBuf]) -> Sources {
     let mut out = Sources::default();
     let mut list: Vec<PathBuf> = Vec::new();
     for p in paths {
         if !p.is_dir() {
             list.push(p.clone());
+            list.extend(other_half(p).filter(|o| !paths.contains(o)));
             continue;
         }
         let inside = fs::read_dir(p).and_then(|d| {
@@ -238,7 +302,11 @@ pub fn load_paths(paths: &[PathBuf]) -> Sources {
             Ok(mut inside) => {
                 inside.retain(|f| f.is_file() && !file_name(f).starts_with('.'));
                 inside.sort();
+                let mut deep = Vec::new();
+                databases_under(p, 6, &mut 0, &mut deep);
+                deep.retain(|d| !inside.contains(d));
                 list.extend(inside);
+                list.extend(deep);
             }
             Err(e) => out.skipped.push(Skipped {
                 source: file_name(p),
@@ -288,9 +356,22 @@ pub fn load_paths(paths: &[PathBuf]) -> Sources {
 /// A file after its format is known and its text decoded.
 enum Opened {
     Bundle,
+    Zip(Format, Vec<String>),
+    Database(Database, foreign::Database),
+    /// Not text, not a zip and not a database.
+    Binary(Format),
     Xml(String),
+    ProPresenter(String),
+    VideoPsalm(String),
     Json(Format, serde_json::Value),
     Text(Format, String),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Database {
+    EasyWorshipSongs,
+    EasyWorshipWords,
+    OpenLp,
 }
 
 fn open(f: &SourceFile) -> Result<Opened, SkipReason> {
@@ -298,8 +379,36 @@ fn open(f: &SourceFile) -> Result<Opened, SkipReason> {
         return if f.bytes.len() > MAX_BUNDLE {
             Err(SkipReason::TooLarge)
         } else {
-            Ok(Opened::Bundle)
+            let names = foreign::zip_names(&f.bytes).unwrap_or_default();
+            Ok(if easyworship::is_schedule_zip(&names) {
+                Opened::Zip(Format::EasyWorship, names)
+            } else if propresenter::is_zip(&names) {
+                Opened::Zip(Format::ProPresenter, names)
+            } else if videopsalm::is_zip(&names) {
+                Opened::Zip(Format::VideoPsalm, names)
+            } else {
+                Opened::Bundle
+            })
         };
+    }
+    if foreign::is_sqlite(&f.bytes) {
+        let db = foreign::open_database(&f.bytes)?;
+        let kind = if openlp::is_songs(&db) {
+            Database::OpenLp
+        } else if easyworship::is_songs(&db) {
+            Database::EasyWorshipSongs
+        } else if easyworship::is_words(&db) {
+            Database::EasyWorshipWords
+        } else {
+            return Err(SkipReason::UnknownFormat);
+        };
+        return Ok(Opened::Database(kind, db));
+    }
+    if easyworship::is_old_schedule(&f.bytes) {
+        return Ok(Opened::Binary(Format::EasyWorship));
+    }
+    if propresenter::is_seven(&f.bytes) {
+        return Ok(Opened::Binary(Format::ProPresenter));
     }
     if f.bytes.len() > MAX_JSON {
         return Err(SkipReason::TooLarge);
@@ -307,13 +416,19 @@ fn open(f: &SourceFile) -> Result<Opened, SkipReason> {
     let s = text::decode(&f.bytes)?;
     let start = s.trim_start();
     if start.starts_with('<') {
-        return if s.len() > MAX_XML {
+        // Its slides carry fonts, positions and pictures, so it has the larger limit.
+        return if propresenter::is_xml(start) {
+            Ok(Opened::ProPresenter(s))
+        } else if s.len() > MAX_XML {
             Err(SkipReason::TooLarge)
         } else {
             Ok(Opened::Xml(s))
         };
     }
     if start.starts_with('{') {
+        if videopsalm::is_songbook(start) {
+            return Ok(Opened::VideoPsalm(s));
+        }
         let v: serde_json::Value =
             serde_json::from_str(start).map_err(|e| SkipReason::Unreadable(e.to_string()))?;
         return match v.get("hymns") {
@@ -343,6 +458,11 @@ pub fn recognise(f: &SourceFile) -> Option<Format> {
     Some(match open(f).ok()? {
         Opened::Bundle => Format::Bundle,
         Opened::Xml(_) => Format::OpenLyrics,
+        Opened::ProPresenter(_) => Format::ProPresenter,
+        Opened::VideoPsalm(_) => Format::VideoPsalm,
+        Opened::Database(Database::OpenLp, _) => Format::OpenLp,
+        Opened::Database(..) => Format::EasyWorship,
+        Opened::Zip(f, _) | Opened::Binary(f) => f,
         Opened::Json(f, _) | Opened::Text(f, _) => f,
     })
 }
@@ -354,6 +474,9 @@ pub fn read_files(sources: &Sources, options: &ReadOptions) -> Result<Incoming, 
         ..Incoming::default()
     };
     let mut hymns = book::Collector::new(options);
+    // EasyWorship's two halves, matched once every file is known.
+    let mut songs: Vec<(&str, foreign::Database)> = Vec::new();
+    let mut words: Vec<(&str, foreign::Database)> = Vec::new();
     for f in &sources.files {
         let skip = |reason| Skipped {
             source: f.name.clone(),
@@ -375,6 +498,39 @@ pub fn read_files(sources: &Sources, options: &ReadOptions) -> Result<Incoming, 
         }
         let one = match opened {
             Opened::Bundle => bundle::read(&f.bytes, &f.name, &mut out).map(|()| None),
+            Opened::Zip(format, names) => match format {
+                Format::EasyWorship => {
+                    easyworship::read_schedule_zip(&f.bytes, &f.name, options, &mut out)
+                }
+                Format::ProPresenter => {
+                    propresenter::read_zip(&f.bytes, &names, &f.name, options, &mut out)
+                }
+                _ => videopsalm::read_zip(&f.bytes, &names, &f.name, options, &mut out),
+            }
+            .map(|()| None),
+            Opened::Database(Database::OpenLp, db) => {
+                openlp::read(&db, &f.name, options, &mut out).map(|()| None)
+            }
+            Opened::Database(Database::EasyWorshipSongs, db) => {
+                songs.push((&f.name, db));
+                Ok(None)
+            }
+            Opened::Database(Database::EasyWorshipWords, db) => {
+                words.push((&f.name, db));
+                Ok(None)
+            }
+            Opened::Binary(Format::EasyWorship) => {
+                easyworship::read_old_schedule(&f.bytes, &f.name, options, &mut out).map(|()| None)
+            }
+            Opened::Binary(_) => {
+                propresenter::read_seven(&f.bytes, &f.name, options, &mut out).map(|()| None)
+            }
+            Opened::ProPresenter(s) => {
+                propresenter::read_xml(&s, &f.name, options, &mut out).map(|()| None)
+            }
+            Opened::VideoPsalm(s) => {
+                videopsalm::read(&s, &f.name, options, &mut out).map(|()| None)
+            }
             Opened::Xml(s) => openlyrics::read(&s, &f.name, options).map(Some),
             Opened::Json(Format::HymnListJson, v) => {
                 book_json::read_list(&v, &f.name, &mut hymns);
@@ -400,6 +556,25 @@ pub fn read_files(sources: &Sources, options: &ReadOptions) -> Result<Incoming, 
             Ok(song) => out.songs.extend(song),
             Err(reason) => out.skipped.push(skip(reason)),
         }
+    }
+    // Several profiles are listed folder by folder, so the halves are in the same order.
+    let matched = songs.len() == words.len();
+    for (i, (name, db)) in songs.iter().enumerate() {
+        let half = words.get(i).filter(|_| matched).map(|(_, w)| &**w);
+        if let Err(reason) = easyworship::read_database(db, half, name, options, &mut out) {
+            out.skipped.push(Skipped {
+                source: (*name).to_owned(),
+                title: None,
+                reason,
+            });
+        }
+    }
+    if songs.is_empty() {
+        out.skipped.extend(words.iter().map(|(name, _)| Skipped {
+            source: (*name).to_owned(),
+            title: None,
+            reason: SkipReason::NeedsSongs,
+        }));
     }
     hymns.finish(&mut out);
     Ok(out)

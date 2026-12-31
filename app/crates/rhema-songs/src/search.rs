@@ -564,9 +564,16 @@ mod tests {
             out.sort();
             out
         };
-        let (ada, tunde) = (Some("Ada Obi, Femi Cole".into()), Some("Tunde Bello".into()));
+        let (ada, tunde) = (
+            Some("Ada Obi, Femi Cole".into()),
+            Some("Tunde Bello".into()),
+        );
         assert_eq!(who("goodness"), [None, ada.clone(), tunde.clone()]);
-        assert_eq!(who("grace"), [ada.clone(), tunde.clone()], "also when the words matched");
+        assert_eq!(
+            who("grace"),
+            [ada.clone(), tunde.clone()],
+            "also when the words matched"
+        );
         assert_eq!(who("goodness femi"), [ada]);
         assert_eq!(who("goodness bello"), [tunde]);
         let hit = &i.search(&Query::new("evening")).hits[0];
@@ -577,7 +584,14 @@ mod tests {
         let mut s = song("Goodness", None, "Sung by many");
         s.credits.singer = Some("Harbour Choir".into());
         i.put(&s);
-        assert_eq!(i.search(&Query::new("goodness harbour")).hits[0].by.as_ref().unwrap().text, "Harbour Choir");
+        assert_eq!(
+            i.search(&Query::new("goodness harbour")).hits[0]
+                .by
+                .as_ref()
+                .unwrap()
+                .text,
+            "Harbour Choir"
+        );
         s.credits.authors = vec!["Ada Obi".into()];
         assert_eq!(people(&s), "Harbour Choir \u{b7} Ada Obi");
         s.credits.authors = vec!["Harbour Choir".into()];

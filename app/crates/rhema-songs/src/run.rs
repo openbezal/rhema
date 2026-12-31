@@ -1,7 +1,10 @@
 //! The running order: arrangements and playlists as the slides Next walks through (SONG-42,
 //! SONG-44, SONG-57, SONG-77).
 
-use crate::model::{ArrangementId, EntryId, EntryItem, Occurrence, OccurrenceId, Playlist, QuickText, SlideId, Song, SongId};
+use crate::model::{
+    ArrangementId, EntryId, EntryItem, Occurrence, OccurrenceId, Playlist, QuickText, SlideId,
+    Song, SongId,
+};
 use crate::parse::GroupKind;
 
 /// Where a slide sits. Stable while the song and playlist are edited: it names the playlist entry,

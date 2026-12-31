@@ -11,6 +11,22 @@ const CP1252: [char; 32] = [
     '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
 ];
 
+/// Bytes in the code page a Rich Text file names.
+pub(super) fn decode_windows(bytes: &[u8], code_page: u32) -> String {
+    let label = match code_page {
+        65001 => "utf-8".to_owned(),
+        10000 => "macintosh".to_owned(),
+        932 => "shift_jis".to_owned(),
+        936 => "gbk".to_owned(),
+        949 => "euc-kr".to_owned(),
+        950 => "big5".to_owned(),
+        n => format!("windows-{n}"),
+    };
+    let encoding =
+        encoding_rs::Encoding::for_label(label.as_bytes()).unwrap_or(encoding_rs::WINDOWS_1252);
+    encoding.decode_without_bom_handling(bytes).0.into_owned()
+}
+
 /// UTF-8 with or without a BOM, UTF-16 with one, else Windows-1252. A file with NUL bytes is not
 /// text.
 pub(super) fn decode(bytes: &[u8]) -> Result<String, SkipReason> {

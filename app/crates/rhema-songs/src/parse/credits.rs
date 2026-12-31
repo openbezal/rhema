@@ -218,8 +218,14 @@ mod tests {
                 names(&["Ada Obi", "Femi Cole"]),
             ),
             ("Written by Ada Obi", names(&["Ada Obi"])),
-            ("Singer: Harbour Choir", Some(Singer("Harbour Choir".into()))),
-            ("Artist: Harbour Choir", Some(Singer("Harbour Choir".into()))),
+            (
+                "Singer: Harbour Choir",
+                Some(Singer("Harbour Choir".into())),
+            ),
+            (
+                "Artist: Harbour Choir",
+                Some(Singer("Harbour Choir".into())),
+            ),
             ("Words: Ada Obi, 1779", names(&["Ada Obi"])),
             ("Public Domain", Some(PublicDomain)),
             ("Publisher: Hillside", Some(Publisher("Hillside".into()))),

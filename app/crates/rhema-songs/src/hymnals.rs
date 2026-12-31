@@ -305,7 +305,9 @@ mod tests {
     fn an_update_corrects_adds_and_keeps_what_was_edited() {
         let dir = tempfile::tempdir().unwrap();
         let (shop, local) = (dir.path().join("shop"), dir.path().join(LOCAL));
-        let mut store = SongStore::open(&dir.path().join("songs.sqlite3")).unwrap().store;
+        let mut store = SongStore::open(&dir.path().join("songs.sqlite3"))
+            .unwrap()
+            .store;
         let pull = |store: &mut SongStore| {
             let n = latest(&shop).unwrap();
             fetch(&shop, &n, &local).unwrap();
@@ -317,12 +319,21 @@ mod tests {
                 .collect::<Vec<_>>()
         };
 
-        let one = book("AA", &[("1", "Morning lamp"), ("2", "Evening bell"), ("3", "Noon tide")]);
+        let one = book(
+            "AA",
+            &[
+                ("1", "Morning lamp"),
+                ("2", "Evening bell"),
+                ("3", "Noon tide"),
+            ],
+        );
         assert_eq!(publish(&shop, "2026-01-01", &[one]).unwrap().version, 1);
         assert_eq!(pull(&mut store), [(3, 0, 0, 0)]);
 
         let hymn = |store: &SongStore, n: &str| {
-            let hit = store.search(&crate::search::Query::new(format!("AA {n}"))).hits;
+            let hit = store
+                .search(&crate::search::Query::new(format!("AA {n}")))
+                .hits;
             store.song(hit[0].song).unwrap()
         };
         let mut mine = hymn(&store, "2");
@@ -330,7 +341,15 @@ mod tests {
         store.save_song(&mine.song, mine.revision).unwrap();
 
         let two = [
-            book("AA", &[("1", "Morning lamps"), ("2", "Evening bells"), ("3", "Noon tide"), ("4", "Night watch")]),
+            book(
+                "AA",
+                &[
+                    ("1", "Morning lamps"),
+                    ("2", "Evening bells"),
+                    ("3", "Noon tide"),
+                    ("4", "Night watch"),
+                ],
+            ),
             book("BB", &[("1", "Another shore")]),
         ];
         assert_eq!(publish(&shop, "2026-02-01", &two).unwrap().version, 2);
@@ -347,7 +366,10 @@ mod tests {
         let n = publish(&shop, "2026-01-01", &[book("AA", &[("1", "Morning lamp")])]).unwrap();
         fetch(&shop, &n, &local).unwrap();
         fs::write(shop.join(&n.file), b"something else").unwrap();
-        assert!(matches!(fetch(&shop, &n, &local), Err(HymnalError::Damaged(_))));
+        assert!(matches!(
+            fetch(&shop, &n, &local),
+            Err(HymnalError::Damaged(_))
+        ));
         assert_eq!(read(&local).unwrap()[0].songs.len(), 1);
 
         let notice = |change: &dyn Fn(&mut Notice)| {
@@ -356,7 +378,13 @@ mod tests {
             fs::write(shop.join(NOTICE), serde_json::to_vec(&n).unwrap()).unwrap();
             latest(&shop)
         };
-        assert!(matches!(notice(&|n| n.format = 2), Err(HymnalError::TooNew)));
-        assert!(matches!(notice(&|n| n.file = "../x".into()), Err(HymnalError::Damaged(_))));
+        assert!(matches!(
+            notice(&|n| n.format = 2),
+            Err(HymnalError::TooNew)
+        ));
+        assert!(matches!(
+            notice(&|n| n.file = "../x".into()),
+            Err(HymnalError::Damaged(_))
+        ));
     }
 }

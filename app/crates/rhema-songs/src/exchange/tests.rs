@@ -318,7 +318,10 @@ fn formats_are_known_by_content() {
     assert_eq!(of("<song/>"), Some(Format::OpenLyrics));
     assert_eq!(of("Some words"), Some(Format::PlainText));
     assert_eq!(of("PK\u{3}\u{4}"), Some(Format::Bundle));
-    assert_eq!(of("[{\"id\": 1, \"verses\": []}]"), Some(Format::HymnArrayJson));
+    assert_eq!(
+        of("[{\"id\": 1, \"verses\": []}]"),
+        Some(Format::HymnArrayJson)
+    );
     assert_eq!(of("[Verse 1]\nSome words"), Some(Format::PlainText));
     assert_eq!(of("[1, 2]"), None);
     assert_eq!(of("{\"songs\": []}"), None);
@@ -353,9 +356,15 @@ fn a_list_with_verses_and_one_chorus() {
          "chorus": ["Blow"], "addedChorus": ["Home at last"]},
     ]);
     let i = read("a.json", &text.to_string(), &book());
-    assert_eq!(order(&i.songs[0].song), ["Verse 1", "Chorus", "Verse 2", "Chorus"]);
+    assert_eq!(
+        order(&i.songs[0].song),
+        ["Verse 1", "Chorus", "Verse 2", "Chorus"]
+    );
     assert_eq!(i.songs[0].song.credits.authors, ["Ada Obi"]);
-    assert_eq!(order(&i.songs[1].song), ["Verse 1", "Chorus", "Verse 2", "Chorus"]);
+    assert_eq!(
+        order(&i.songs[1].song),
+        ["Verse 1", "Chorus", "Verse 2", "Chorus"]
+    );
     assert_eq!(order(&i.songs[2].song), ["Verse 1", "Chorus", "Tag"]);
 }
 

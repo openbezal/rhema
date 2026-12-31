@@ -90,7 +90,10 @@ async fn results_have_words_and_parts() {
     song.check().unwrap();
     assert_eq!(song.groups()[1].name, "Refrain");
     assert_eq!(song.credits.singer.as_deref(), Some("The Test Choir"));
-    assert!(song.credits.authors.is_empty(), "the singer may not have written it");
+    assert!(
+        song.credits.authors.is_empty(),
+        "the singer may not have written it"
+    );
     assert!(song.credits.is_missing());
 }
 
