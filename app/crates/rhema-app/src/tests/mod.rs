@@ -14,6 +14,7 @@ mod recovery;
 pub(crate) mod remote;
 mod saving;
 mod settings;
+mod songs;
 mod themes;
 
 fn v(book: u8, chapter: u16, verse: u16) -> Passage {
@@ -322,6 +323,9 @@ fn product_switch_never_changes_live() {
     let live = rt.state.core.live.clone();
     click(&mut rt, "product-songs");
     assert_eq!(rt.state.ui.product, rhema_ui::Product::Songs);
+    assert!(rt.find("songs").is_some());
+    assert_eq!(rt.state.core.live, live);
+    click(&mut rt, "product-streaming");
     assert!(rt.find("coming-soon").is_some());
     assert_eq!(rt.state.core.live, live);
     click(&mut rt, "product-bible");

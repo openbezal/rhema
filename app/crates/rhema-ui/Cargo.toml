@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 rhema-core = { workspace = true }
 rhema-program = { workspace = true }
+rhema-songs = { workspace = true }
 rune = { workspace = true }
 
 [lints]

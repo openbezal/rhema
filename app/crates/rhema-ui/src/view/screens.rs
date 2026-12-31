@@ -9,7 +9,7 @@ use rune::{El, Pixels, ScrollSpec, col, el, icon, row, text};
 use super::outputs::{picture, status_colour};
 use super::widgets::{Size, Variant, button, choice, disabled, dot, grow, header_sub, menu, zone, zone_header};
 use crate::theme::{NAVE, r, sp, ty};
-use crate::{AppState, dispatch, icons, outputs};
+use crate::{AppState, Product, dispatch, icons, outputs, songs};
 
 /// A monitor: a real picture, 16:9, letterboxed on black, with a badge when the verse is split
 /// (UI-97).
@@ -141,25 +141,32 @@ pub fn main_output(s: &AppState, col_w: f32) -> El {
     let px = shown.and_then(|o| s.outputs.pictures.get(&o.id));
     let over = not_showing(s);
     let cut_off: Vec<&str> = s.outputs.settings.outputs.iter().filter(|o| s.outputs.report(o.id).cut_off).map(|o| o.name.as_str()).collect();
+    let on_songs = s.ui.product == Product::Songs;
     let middle = if let [name, ..] = cut_off[..] {
         text(if cut_off.len() == 1 { format!("Words cut off on {name}") } else { format!("Words cut off on {} outputs", cut_off.len()) }).color(t.warn)
+    } else if let Some(cue) = core.live_song() {
+        text(format!("{} of {}", cue.number, cue.total)).color(t.soft)
     } else if let Some(line) = s.outputs.part_line((page, pages)) {
         text(line).color(t.soft)
     } else {
         text("")
     };
     let middle = middle.font(ty::META).shrink().truncate().key("live-part");
-    let back = if page > 0 { "Previous part (←)" } else { "Previous verse on screen (←)" };
-    let on = if page + 1 < pages { "Next part (→)" } else { "Next verse on screen (→)" };
-    let controls = row()
-        .mt(sp::S3)
-        .gap(6.0)
-        .items_center()
-        .child(
+    let back = if on_songs {
+        "Previous slide (←)"
+    } else if page > 0 { "Previous part (←)" } else { "Previous verse on screen (←)" };
+    let on = if on_songs {
+        "Next slide (→)"
+    } else if page + 1 < pages { "Next part (→)" } else { "Next verse on screen (→)" };
+    let mut controls = row().mt(sp::S3).gap(6.0).items_center().min_h(28.0);
+    if !on_songs {
+        controls = controls.child(
             button(Some("Lexicon"), None, Variant::Neutral, Size::Small)
                 .key("lexicon")
                 .on_press(|s: &mut AppState| s.toast("Lexicon is not built yet")),
-        )
+        );
+    }
+    let controls = controls
         .child(grow())
         .child(middle)
         .child(
@@ -167,8 +174,8 @@ pub fn main_output(s: &AppState, col_w: f32) -> El {
                 .key("live-prev")
                 .label(back)
                 .help(back)
-                .on_press(|s: &mut AppState| {
-                    dispatch(s, Action::VersePrev, OperatorVia::Ui);
+                .on_press(move |s: &mut AppState| {
+                    dispatch(s, if on_songs { Action::SongPrev } else { Action::VersePrev }, OperatorVia::Ui);
                 }),
         )
         .child(
@@ -176,8 +183,8 @@ pub fn main_output(s: &AppState, col_w: f32) -> El {
                 .key("live-next")
                 .label(on)
                 .help(on)
-                .on_press(|s: &mut AppState| {
-                    dispatch(s, Action::VerseNext, OperatorVia::Ui);
+                .on_press(move |s: &mut AppState| {
+                    dispatch(s, if on_songs { Action::SongNext } else { Action::VerseNext }, OperatorVia::Ui);
                 }),
         );
     // The big picture's own part, which stays on its last while another output goes on.
@@ -191,6 +198,9 @@ pub fn main_output(s: &AppState, col_w: f32) -> El {
 }
 
 pub fn preview(s: &AppState, col_w: f32) -> El {
+    if s.ui.product == Product::Songs {
+        return song_preview(s, col_w);
+    }
     let t = &*NAVE;
     let mut header = zone_header("Preview", None).child(grow());
     if let Some(p) = s.core.preview {
@@ -249,6 +259,65 @@ pub fn preview(s: &AppState, col_w: f32) -> El {
             .child(monitor("monitor-preview", s.outputs.preview.as_ref(), col_w, None, empty))
             .child(controls),
     )
+}
+
+/// Preview on the Songs desk: the staged slide.
+fn song_preview(s: &AppState, col_w: f32) -> El {
+    let t = &*NAVE;
+    let cue = s.core.songs.preview_cue();
+    let mut header = zone_header("Preview", None).child(grow());
+    if let Some(c) = cue {
+        header = header.child(header_sub(c.group.to_string()));
+    }
+    let empty = cue.is_none().then(|| {
+        row().h(28.0).mb(sp::S3).px(sp::S3).radius(r::SM).fill(t.scrim).items_center().child(text("Click a slide to stage it here.").font(ty::BASE_MEDIUM).color(t.ink))
+    });
+    let show = button(Some("Show on screen"), None, Variant::Primary, Size::Regular).key("show-on-screen").help("Show on screen (Enter)").on_press(|s: &mut AppState| {
+        dispatch(s, Action::PresentPreview, OperatorVia::Ui);
+    });
+    let note = if cue.is_some() && s.outputs.preview_info.cut_off {
+        text("Some words will not fit").color(t.warn)
+    } else if cue.is_some() && !s.core.on_air {
+        text("LIVE is off — press L to put it on air").color(t.mute)
+    } else {
+        text("")
+    };
+    let controls = row().mt(sp::S3).gap(6.0).items_center().child(note.font(ty::META).shrink().truncate()).child(grow()).child(if cue.is_some() { show } else { disabled(show) });
+    zone("preview").child(header).child(col().px(sp::S4).pb(sp::S4).child(monitor("monitor-preview", s.outputs.preview.as_ref(), col_w, None, empty)).child(controls))
+}
+
+/// The slides after the one on screen (SONG-71).
+fn up_next(s: &AppState) -> El {
+    let t = &*NAVE;
+    let run = &s.core.songs.run;
+    let place = s.core.live_song().map(|c| &c.key).or(s.core.songs.last.as_ref());
+    let Some(at) = place.and_then(|k| run.iter().position(|c| c.key == *k)) else { return el() };
+    let mut list = col().key("up-next").px(sp::S2).pt(sp::S2);
+    if at + 1 == run.len() {
+        return list.child(text("End of playlist").font(ty::META).color(t.mute).px(sp::S2).py(6.0));
+    }
+    for (i, c) in run.iter().enumerate().skip(at + 1).take(2) {
+        let kind = s.songs.run.get(i).and_then(|r| r.kind);
+        let words = if c.item != run[at].item { c.title.to_string() } else if c.words.is_empty() { "No words".into() } else { songs::first_line(&c.words) };
+        list = list.child(
+            row()
+                .key(format!("next-{i}"))
+                .role("button")
+                .label(format!("Next: {}", c.group))
+                .px(sp::S2)
+                .py(6.0)
+                .gap(sp::S3)
+                .radius(r::SM)
+                .items_center()
+                .hover_fill(t.zone2)
+                .child(text(if i == at + 1 { "Next" } else { "" }).font(ty::META).color(t.mute).w(28.0))
+                .child(text(c.group.to_string()).font(ty::SMALL_BUTTON).color(super::songs::part_colour(kind)).w(64.0).truncate())
+                .child(text(words).font(ty::BASE).color(t.soft).shrink().truncate())
+                .on_press(move |s: &mut AppState| songs::jump(s, i))
+                .on_double_press(move |s: &mut AppState| songs::present(s, i)),
+        );
+    }
+    list
 }
 
 /// The scrolling text of Live display, and the part on air in it.
@@ -349,17 +418,19 @@ pub fn live_display(s: &AppState) -> El {
                             .gap(sp::S2)
                             .items_center()
                             .child(dot(7.0, t.live_text))
-                            .child(text(format!("On screen · {}", cue.title)).font(ty::LIVE_HEADING).color(t.live_text).shrink().truncate()),
+                            .mb(sp::S1)
+                            .child(text(format!("On screen · {}", cue.title)).font(ty::LIVE_HEADING).color(t.live_text).shrink().truncate())
+                            .child(grow())
+                            .child(text(cue.group.to_string()).font(ty::META).color(t.soft)),
                     )
-                    .child(text(format!("{} · {} of {}", cue.group, cue.number, cue.total)).font(ty::META).color(t.soft).mb(sp::S2))
-                    .child(text(words.to_owned()).font(ty::BASE_MEDIUM).color(if cue.words.is_empty() { t.mute } else { t.ink }).wrap());
+                    .child(text(words.to_owned()).font(ty::LIVE_WORDS).color(if cue.words.is_empty() { t.mute } else { t.ink }).wrap());
                 if let Some(c) = &cue.caption {
                     block = block.child(text(c.to_string()).font(ty::META).color(t.soft).wrap());
                 }
                 if !core.on_air {
                     block = block.child(text("Off air: outputs show standby until LIVE is on.").font(ty::META).color(t.mute).mt(sp::S2));
                 }
-                col().key(LIVE_LIST_KEY).grow(1.0).min_h(0.0).pb(sp::S2).scroll(ScrollSpec::default()).child(block)
+                block
             }
             LiveContent::Scripture {
                 passage, verses, ..
@@ -413,21 +484,15 @@ pub fn live_display(s: &AppState) -> El {
                             .mt(sp::S2),
                     );
                 }
-                col()
-                    .key(LIVE_LIST_KEY)
-                    .grow(1.0)
-                    .min_h(0.0)
-                    .pb(sp::S2)
-                    .scroll(ScrollSpec::default())
-                    .child(block)
+                block
             }
         }
     };
-    zone("live-display")
-        .grow(1.0)
-        .flex_basis(0.0)
-        .child(header)
-        .child(body)
+    let mut list = col().key(LIVE_LIST_KEY).grow(1.0).min_h(0.0).pb(sp::S2).scroll(ScrollSpec::default()).child(body);
+    if s.ui.product == Product::Songs {
+        list = list.child(up_next(s));
+    }
+    zone("live-display").grow(1.0).flex_basis(0.0).child(header).child(list)
 }
 
 #[cfg(test)]

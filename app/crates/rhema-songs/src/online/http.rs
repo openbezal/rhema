@@ -26,9 +26,9 @@ pub struct LrcLib {
 }
 
 impl LrcLib {
-    /// Sends `Rhema/<version>` as the User-Agent and nothing else about the app or computer.
+    /// Sends `lyrics-lookup/<version>` as the User-Agent and nothing else about the app or computer.
     pub fn new(version: &str) -> Self {
-        Self::with_agent(&format!("Rhema/{version}"))
+        Self::with_agent(&format!("lyrics-lookup/{version}"))
     }
 
     fn with_agent(agent: &str) -> Self {
@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn agent_is_only_the_name_and_version() {
-        assert_eq!(LrcLib::new("2.0.0").agent, "Rhema/2.0.0");
+        assert_eq!(LrcLib::new("2.0.0").agent, "lyrics-lookup/2.0.0");
         assert_eq!(LrcLib::new("2\r\nX: y").agent, "Rhema");
         assert!(tls_config().is_some());
     }

@@ -31,10 +31,25 @@ fn contents(home: &Home) -> BTreeMap<PathBuf, Vec<u8>> {
 }
 
 fn no_secret_on_disk(home: &Home) {
-    for f in fs::read_dir(home.data()).unwrap() {
-        let bytes = fs::read(f.unwrap().path()).unwrap();
+    // A save in progress may rename a file under us; look at everything again when it does.
+    let clean = (0..20).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        scan(&home.data()).is_ok()
+    });
+    assert!(clean, "the data folder never settled");
+}
+
+fn scan(dir: &Path) -> std::io::Result<()> {
+    for f in fs::read_dir(dir)? {
+        let path = f?.path();
+        if path.is_dir() {
+            scan(&path)?;
+            continue;
+        }
+        let bytes = fs::read(path)?;
         assert!(!bytes.windows(SECRET.len()).any(|w| w == SECRET.as_bytes()));
     }
+    Ok(())
 }
 
 #[test]

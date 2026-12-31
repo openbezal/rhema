@@ -21,6 +21,7 @@ rhema-diag = { workspace = true }
 rhema-output = { workspace = true }
 rhema-program = { workspace = true }
 rhema-remote = { workspace = true }
+rhema-songs = { workspace = true }
 rhema-store = { workspace = true }
 rhema-stt = { workspace = true }
 rhema-ui = { workspace = true }

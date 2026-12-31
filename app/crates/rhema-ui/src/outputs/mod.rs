@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use rhema_core::{ClearMode, DisplayKey, Input, Live, LiveContent, Millis, OutputId, OutputKind, OutputSettings, OutputSpec, OutputState, Passage, PresentRev, ProgramState, TranslationCode};
+use rhema_core::{ClearMode, Desk, DisplayKey, Input, Live, LiveContent, Millis, OutputId, OutputKind, OutputSettings, OutputSpec, OutputState, Passage, PresentRev, ProgramState, SongCue, TranslationCode};
 use rhema_program::Theme;
 use rune::{Pixels, TextEdit};
 
@@ -144,7 +144,8 @@ pub struct Ask {
 }
 
 /// What Preview was last drawn for.
-type PreviewKey = (Option<Passage>, TranslationCode, Option<TranslationCode>);
+/// The verse and how it is shown, or on the Songs desk (`Some`) the staged slide.
+type PreviewKey = (Option<Passage>, TranslationCode, Option<TranslationCode>, Option<Option<SongCue>>);
 
 /// Everything the desk knows about outputs.
 #[derive(Default)]
@@ -433,12 +434,17 @@ fn count_parts(s: &mut AppState) {
 }
 
 fn sync_preview(s: &mut AppState) -> bool {
-    let key = (s.core.preview, s.core.primary.clone(), s.core.secondary.clone());
+    let song = (s.core.desk == Desk::Songs).then(|| s.core.songs.preview_cue().cloned());
+    let key = (s.core.preview, s.core.primary.clone(), s.core.secondary.clone(), song);
     if s.outputs.control.is_none() || s.outputs.preview_key.as_ref() == Some(&key) {
         return false;
     }
     let bible = s.services.bible.clone();
-    let content = s.core.preview_content(&*bible).unwrap_or(LiveContent::Cleared(ClearMode::Background));
+    let content = match &key.3 {
+        Some(cue) => cue.clone().map(|c| LiveContent::Song(Arc::new(c))),
+        None => s.core.preview_content(&*bible),
+    };
+    let content = content.unwrap_or(LiveContent::Cleared(ClearMode::Background));
     let o = &mut s.outputs;
     o.preview_key = Some(key);
     o.preview_rev += 1;

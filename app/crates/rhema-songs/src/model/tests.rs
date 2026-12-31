@@ -26,7 +26,7 @@ fn id(s: &Song, name: &str) -> GroupId {
 fn new_song_has_one_default_arrangement() {
     let s = song(HYMN);
     assert_eq!(s.arrangements().len(), 1);
-    assert_eq!(s.arrangements()[0].name, "Default");
+    assert_eq!(s.arrangements()[0].name, "Full song");
     assert_eq!(
         order(&s, s.default_arrangement()),
         ["Verse 1", "Refrain", "Verse 2", "Refrain"]

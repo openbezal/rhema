@@ -5,7 +5,7 @@
 use rhema_core::{Action, OperatorVia};
 use rune::{Key, KeyEvent, Mods, Tx};
 
-use crate::{AppState, dispatch, escape, outputs, settings, themes, toggle_listening, view};
+use crate::{AppState, Product, dispatch, escape, outputs, settings, songs, themes, toggle_listening, view};
 
 /// Every binding by what it is for, for the shortcut sheet and Settings (UI-98).
 pub const GROUPS: &[(&str, &[(&str, &str)])] = &[
@@ -28,6 +28,19 @@ pub const GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("Q", "Queue Preview"),
             ("[  ]", "Previous / next in Queue"),
             ("/  ⌘K", "Search the Bible"),
+        ],
+    ),
+    (
+        "Songs",
+        &[
+            ("Space  →", "Next slide on screen"),
+            ("←", "Previous slide on screen"),
+            ("1–9", "Show Nth part of the song"),
+            ("[  ]", "Previous / next song on screen"),
+            ("↑  ↓", "Move Preview"),
+            ("Q", "Add the open song to the playlist"),
+            ("/  ⌘K", "Search songs"),
+            ("⌘E", "Edit the song"),
         ],
     ),
     (
@@ -93,8 +106,18 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     {
         return consumed;
     }
+    let on_songs = s.ui.product == Product::Songs && !s.outputs.open;
     // Chords work everywhere, even in a field.
     if let Key::Command(c) = ev.key {
+        if on_songs && matches!(c, 's' | 'e') && s.songs.ask.is_none() {
+            match c {
+                's' if s.songs.editing().is_some() => songs::save_edit(s),
+                'e' if s.songs.editing().is_some() => songs::cancel_edit(s),
+                'e' => songs::edit_open(s),
+                _ => return false,
+            }
+            return true;
+        }
         if c != 'k' {
             return false;
         }
@@ -104,7 +127,9 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.outputs.menu_open = false;
             s.ui.picker_open = false;
             s.ui.help_open = false;
-            tx.focus(SEARCH_KEY, true);
+            if s.songs.ask.is_none() {
+                tx.focus(if s.ui.product == Product::Songs { songs::SEARCH_KEY } else { SEARCH_KEY }, true);
+            }
         }
         return true;
     }
@@ -162,8 +187,14 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.outputs.open && !matches!(letter.as_str(), "l" | "b" | "c") {
         return false;
     }
+    if on_songs && s.songs.is_asking() {
+        return false;
+    }
     // A focused control keeps the keys it uses itself: Space, Enter and the arrows (CTL §2).
     let on_control = tx.focused().is_some();
+    if on_songs && let Some(done) = on_song_key(s, ev, tx, on_control) {
+        return done;
+    }
     let action = match &ev.key {
         Key::Enter | Key::Right | Key::Left | Key::Down | Key::Up if on_control => return false,
         Key::Enter => Action::PresentPreview,
@@ -212,6 +243,53 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         dispatch(s, action, OperatorVia::Keyboard);
     }
     true
+}
+
+/// The keys that mean something else on the Songs desk (SONG §13.2). `None` leaves the key to the
+/// ones both desks share.
+fn on_song_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx, on_control: bool) -> Option<bool> {
+    let held = tx.key_repeat();
+    let action = match &ev.key {
+        Key::Enter | Key::Right | Key::Left | Key::Down | Key::Up if on_control => return Some(false),
+        Key::Right => Action::SongNext,
+        Key::Left => Action::SongPrev,
+        Key::Down | Key::Up => {
+            songs::step_preview(s, matches!(ev.key, Key::Down));
+            return Some(true);
+        }
+        Key::Text(t) => match (t.as_str(), ev.mods.shift) {
+            (" ", _) if on_control => return Some(false),
+            (" ", _) => Action::SongNext,
+            ("]", _) => Action::SongNextItem,
+            ("[", _) => Action::SongPrevItem,
+            ("j" | "J" | "k" | "K", false) => {
+                songs::step_preview(s, t.eq_ignore_ascii_case("j"));
+                return Some(true);
+            }
+            ("q" | "Q", false) => {
+                if !held {
+                    songs::add_open(s);
+                }
+                return Some(true);
+            }
+            ("/", _) => {
+                tx.focus(songs::SEARCH_KEY, true);
+                return Some(true);
+            }
+            // Verses are not on this desk, so their keys must not put one on screen.
+            ("{" | "}", _) | ("f" | "F", false) | ("a" | "A", true) => return Some(true),
+            (d, shift) => match digit(d, shift) {
+                Some((n, false)) => Action::SongJump(u16::from(n)),
+                Some((_, true)) => return Some(true),
+                None => return None,
+            },
+        },
+        _ => return None,
+    };
+    if !held || matches!(action, Action::SongNext | Action::SongPrev) {
+        dispatch(s, action, OperatorVia::Keyboard);
+    }
+    Some(true)
 }
 
 /// Whether the key is part of a Ctrl / Alt / Cmd / Windows-key chord rather than a plain press.

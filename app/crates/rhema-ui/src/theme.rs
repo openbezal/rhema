@@ -21,6 +21,8 @@ pub struct Tokens {
     pub well: Color,
     pub raise: Color,
     pub hover: Color,
+    /// The picked side of a switch.
+    pub chosen: Color,
     pub line: Color,
     pub ink: Color,
     pub soft: Color,
@@ -58,6 +60,12 @@ pub struct Tokens {
     /// Alignment guides and safe-area lines over a theme being edited: visible on any theme.
     pub guide: Color,
     pub guide_edge: Color,
+    /// The parts of a song, always beside the part's name (SONG-62).
+    pub part_verse: Color,
+    pub part_chorus: Color,
+    pub part_pre: Color,
+    pub part_bridge: Color,
+    pub part_tag: Color,
     /// Window atmosphere (`atmos`).
     pub atmos_rose: Color,
     pub atmos_blue: Color,
@@ -72,6 +80,7 @@ pub static NAVE: LazyLock<Tokens> = LazyLock::new(|| Tokens {
     well: hex(0xffffff0a),
     raise: hex(0x25202aff),
     hover: hex(0x2d2733ff),
+    chosen: hex(0x3a3342ff),
     line: hex(0xffffff0b),
     ink: hex(0xf2eef4ff),
     soft: hex(0xc3bcc8ff),
@@ -100,6 +109,11 @@ pub static NAVE: LazyLock<Tokens> = LazyLock::new(|| Tokens {
     scrim: hex(0x0000008c),
     guide: hex(0x7aa2ffff),
     guide_edge: hex(0x0000008c),
+    part_verse: hex(0x5ccdb8ff),
+    part_chorus: hex(0xf0b04aff),
+    part_pre: hex(0xc3d168ff),
+    part_bridge: hex(0x6cc8eaff),
+    part_tag: hex(0xc79bffff),
     atmos_rose: hex(0x7a1f3a34),
     atmos_blue: hex(0x1f3f7a34),
     atmos_green: hex(0x1f6a522c),
@@ -128,6 +142,7 @@ pub mod ty {
     pub const CONFIDENCE: TextStyle = TextStyle::new(12.0, 600.0).features("'tnum' 1");
     pub const BADGE: TextStyle = TextStyle::new(11.5, 600.0);
     pub const VERSE_NUMBER: TextStyle = TextStyle::new(11.5, 600.0).lh(23.0).features("'tnum' 1");
+    pub const LIVE_WORDS: TextStyle = TextStyle::new(15.0, 400.0).lh(15.0 * 1.5);
     pub const LIVE_HEADING: TextStyle = TextStyle::new(12.5, 600.0);
     pub const TRANSCRIPT: TextStyle = TextStyle::new(14.0, 400.0).lh(14.0 * 1.7);
     pub const SCRIPTURE_DETECTION: TextStyle = TextStyle::new(14.0, 400.0)

@@ -8,12 +8,14 @@ use rhema_ui::EffectSink;
 use rhema_ui::data::DataRequest;
 use rhema_ui::outputs::Outputs;
 use rhema_ui::settings::KeyRequest;
+use rhema_ui::songs::SongRequest;
 use rhema_ui::themes::ThemesChanged;
 
 use crate::services::keys::Keyring;
 use crate::services::listen::Listen;
 use crate::services::persist::Persist;
 use crate::services::remote::Remote;
+use crate::services::songs::Songs;
 
 /// Where program snapshots go to be composed and sent to every output (04-outputs).
 pub trait OutputSink {
@@ -61,6 +63,8 @@ pub struct Runner<O: OutputSink> {
     pub remote: Option<Remote>,
     /// Looks after the Deepgram key.
     pub keys: Option<Keyring>,
+    /// The song library; `None` for demos and snapshots.
+    pub songs: Option<Songs>,
 }
 
 impl<O: OutputSink> EffectSink for Runner<O> {
@@ -138,7 +142,16 @@ impl<O: OutputSink> EffectSink for Runner<O> {
         }
     }
 
+    fn songs(&mut self, req: SongRequest) {
+        if let Some(s) = &self.songs {
+            s.ask(req);
+        }
+    }
+
     fn closing(&mut self) {
+        if let Some(s) = &self.songs {
+            s.close();
+        }
         if let Some(p) = &mut self.persist {
             p.close();
         }

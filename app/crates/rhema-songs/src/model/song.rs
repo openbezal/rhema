@@ -143,7 +143,7 @@ fn tidy_name(name: &str) -> Result<String, SongError> {
 }
 
 impl Song {
-    /// A new song with one automatic "Default" arrangement (SONG-40). Credits found in the text
+    /// A new song with one automatic "Full song" arrangement (SONG-40). Credits found in the text
     /// are filled in.
     pub fn new(title: &str, parsed: &Parsed) -> Self {
         let default = ArrangementId::new();
@@ -161,7 +161,7 @@ impl Song {
             source_order: Vec::new(),
             arrangements: vec![Arrangement {
                 id: default,
-                name: "Default".into(),
+                name: "Full song".into(),
                 automatic: true,
                 items: Vec::new(),
             }],

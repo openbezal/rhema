@@ -1,0 +1,241 @@
+//! The Songs desk with a real library in a temporary folder. The words were written for these tests.
+
+use rhema_core::{LiveContent, SongCue};
+use rhema_songs::parse::GroupKind;
+use rhema_ui::AppState;
+use rhema_ui::songs::{self, Ask, Mode, SongEvent};
+use rune::{Key, Runtime, TextEdit};
+
+use super::home::{Home, until};
+use super::{click, double_click, press, settle, text_key, v};
+
+const WORDS: &str = "[Verse 1]\nThe river sings a song of grace\nAnd every stone replies\n\n[Chorus]\nSing on, sing on, you hills of light\nThe King is passing by\n\n[Verse 2]\nThe valley wakes to hear Your voice\nAnd lifts its weary eyes\n\n[Chorus]";
+
+fn desk(home: &Home) -> Runtime<AppState> {
+    let mut rt = home.launch();
+    until(&mut rt, "songs", |s| s.songs.loaded);
+    click(&mut rt, "product-songs");
+    rt
+}
+
+fn shown(s: &AppState) -> Option<&SongCue> {
+    match &s.core.live.content {
+        LiveContent::Song(c) => Some(c),
+        _ => None,
+    }
+}
+
+fn type_song(rt: &mut Runtime<AppState>, title: &str, words: &str) {
+    click(rt, "paste-words");
+    rt.update(|s, tx| {
+        tx.blur();
+        let Mode::Edit(e) = &mut s.songs.mode else { panic!("not editing") };
+        e.title = TextEdit::new(title);
+        e.words = TextEdit::new(words);
+    });
+    settle(rt);
+}
+
+fn add_song(rt: &mut Runtime<AppState>, title: &str, words: &str) {
+    type_song(rt, title, words);
+    click(rt, "save-song");
+    until(rt, "the song is saved", |s| matches!(s.songs.mode, Mode::Show) && s.songs.open.as_ref().is_some_and(|o| o.stored.song.title == title));
+}
+
+/// Two songs in a playlist, with the playlist open.
+fn service(rt: &mut Runtime<AppState>) {
+    for (n, title) in ["River Song", "Hills of Light"].into_iter().enumerate() {
+        add_song(rt, title, WORDS);
+        text_key(rt, "q");
+        until(rt, "the song is in the playlist", |s| s.songs.rows.len() == n + 1);
+    }
+    let first = rt.state.songs.rows[0].entry;
+    click(rt, &format!("entry-{first}"));
+    assert_eq!(rt.state.songs.items.len(), 2);
+}
+
+#[test]
+fn a_pasted_song_is_saved_and_shown_slide_by_slide() {
+    let home = Home::new();
+    let mut rt = desk(&home);
+    add_song(&mut rt, "River Song", WORDS);
+    let parts: Vec<_> = rt.state.songs.items[0].chips.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(parts, ["Verse 1", "Chorus", "Verse 2", "Chorus", "Blank"]);
+    assert_eq!(rt.state.songs.run[1].kind, Some(GroupKind::Chorus));
+    assert!(shown(&rt.state).is_none(), "opening and saving never put anything on screen");
+
+    press(&mut rt, Key::Enter, false);
+    assert_eq!(shown(&rt.state).unwrap().number, 1);
+    text_key(&mut rt, " ");
+    assert_eq!(&*shown(&rt.state).unwrap().group, "Chorus");
+    press(&mut rt, Key::Left, false);
+    assert_eq!(shown(&rt.state).unwrap().number, 1);
+    text_key(&mut rt, "3");
+    assert_eq!(&*shown(&rt.state).unwrap().group, "Verse 2");
+    press(&mut rt, Key::Down, false);
+    assert_eq!(shown(&rt.state).unwrap().number, 3, "moving Preview leaves the screen alone");
+    assert_eq!(rt.state.core.songs.preview_cue().unwrap().number, 4);
+
+    // It is still there after a restart.
+    drop(rt);
+    let rt = desk(&home);
+    assert_eq!(rt.state.songs.total(), 1);
+}
+
+#[test]
+fn a_card_click_stages_and_a_double_click_shows() {
+    let home = Home::new();
+    let mut rt = desk(&home);
+    add_song(&mut rt, "River Song", WORDS);
+    let card = |rt: &Runtime<AppState>, at: usize| songs::card_key(&rt.state.core.songs.run[at].key);
+    let second = card(&rt, 1);
+    click(&mut rt, &second);
+    assert_eq!(rt.state.core.songs.preview_cue().unwrap().number, 2);
+    assert!(shown(&rt.state).is_none());
+    let third = card(&rt, 2);
+    double_click(&mut rt, &third);
+    assert_eq!(shown(&rt.state).unwrap().number, 3);
+    click(&mut rt, "live-next");
+    assert_eq!(shown(&rt.state).unwrap().number, 4);
+}
+
+#[test]
+fn a_playlist_runs_from_song_to_song_and_can_be_changed_meanwhile() {
+    let home = Home::new();
+    let mut rt = desk(&home);
+    service(&mut rt);
+    press(&mut rt, Key::Enter, false);
+    text_key(&mut rt, "]");
+    assert_eq!(&*shown(&rt.state).unwrap().title, "Hills of Light");
+
+    let first = rt.state.songs.rows[0].entry;
+    let on_air = shown(&rt.state).cloned();
+    rt.update(move |s, _| rhema_ui::EffectSink::songs(&mut *s.services.effects, songs::SongRequest::RemoveEntry(first)));
+    until(&mut rt, "it is removed", |s| s.songs.rows.len() == 1);
+    assert_eq!(shown(&rt.state).cloned(), on_air);
+    click(&mut rt, "toast-undo");
+    until(&mut rt, "it is back", |s| s.songs.rows.len() == 2);
+    assert_eq!(rt.state.songs.rows[0].entry, first);
+}
+
+#[test]
+fn editing_a_song_on_air_leaves_the_screen_alone() {
+    let home = Home::new();
+    let mut rt = desk(&home);
+    service(&mut rt);
+    press(&mut rt, Key::Enter, false);
+    let before = shown(&rt.state).cloned();
+    rt.update(|s, _| songs::edit_open(s));
+    rt.update(|s, _| {
+        let Mode::Edit(e) = &mut s.songs.mode else { panic!("not editing") };
+        e.words = TextEdit::new(WORDS.replace("river", "ocean"));
+    });
+    settle(&mut rt);
+    // Escape asks first; the second one would throw the changes away.
+    press(&mut rt, Key::Escape, false);
+    assert!(rt.state.songs.editing().unwrap().asking);
+    assert_eq!(shown(&rt.state).cloned(), before, "Escape in the editor is not Clear");
+    click(&mut rt, "keep-editing");
+    click(&mut rt, "save-song");
+    until(&mut rt, "saved", |s| matches!(s.songs.mode, Mode::Show));
+    assert_eq!(shown(&rt.state).cloned(), before);
+    assert!(rt.state.songs.run[0].words.contains("ocean"));
+    assert_eq!(rt.state.songs.items.len(), 2, "the playlist is still open");
+}
+
+#[test]
+fn words_can_be_shown_without_saving_them() {
+    let home = Home::new();
+    let mut rt = desk(&home);
+    type_song(&mut rt, "", WORDS);
+    click(&mut rt, "show-unsaved");
+    press(&mut rt, Key::Enter, false);
+    assert_eq!(&*shown(&rt.state).unwrap().title, "The river sings a song of grace");
+    assert_eq!(rt.state.songs.total(), 0);
+}
+
+#[test]
+fn typing_in_the_editor_never_reaches_the_screen() {
+    let home = Home::new();
+    let mut rt = desk(&home);
+    add_song(&mut rt, "River Song", WORDS);
+    click(&mut rt, "paste-words");
+    text_key(&mut rt, " ");
+    text_key(&mut rt, "3");
+    press(&mut rt, Key::Enter, false);
+    assert!(shown(&rt.state).is_none());
+}
+
+#[test]
+fn a_song_file_is_imported_and_a_hymn_book_asks_its_name() {
+    let home = Home::new();
+    let mut rt = desk(&home);
+    let song = home.path("River Song.txt");
+    std::fs::write(&song, WORDS).unwrap();
+    let book = home.path("abc.json");
+    std::fs::write(&book, r#"{"hymns":[{"number":"1","title":"Morning Hill","lyrics":[{"type":"verse","index":1,"lines":["The hill is bright","The night is gone"]}]}]}"#).unwrap();
+    rt.update(move |s, _| rhema_ui::EffectSink::songs(&mut *s.services.effects, songs::SongRequest::Import { paths: vec![song], book: None, same: None }));
+    until(&mut rt, "the song opens", |s| s.songs.open.is_some());
+    assert_eq!(rt.state.songs.total(), 1);
+    rt.update(move |s, _| songs::receive(s, SongEvent::NeedsBook(vec![book])));
+    settle(&mut rt);
+    let Some(Ask::Book { code, .. }) = &rt.state.songs.ask else { panic!("no question") };
+    assert_eq!(code.text, "ABC");
+}
+
+#[test]
+fn switching_to_songs_moves_nothing_on_the_right_and_changes_nothing_on_screen() {
+    let mut rt = super::desk(true);
+    let place = |rt: &Runtime<AppState>| ["monitor-main", "monitor-preview", "show-on-screen", "live-next", "live-display"].map(|k| rt.find(k).unwrap());
+    let (before, live) = (place(&rt), rt.state.core.live.clone());
+    click(&mut rt, "product-songs");
+    assert_eq!(place(&rt), before);
+    assert_eq!(rt.state.core.live, live);
+    assert_eq!(rt.state.core.live_passage(), Some(v(1, 1, 9)));
+    // With no song open, the song keys must not move the verse on screen.
+    text_key(&mut rt, " ");
+    assert_eq!(rt.state.core.live, live);
+}
+
+/// `RHEMA_HYMNS=/path/book.json cargo test real_hymn_book -- --ignored`
+#[test]
+#[ignore = "needs a hymn book file"]
+fn a_real_hymn_book_is_imported_and_found_by_number() {
+    let home = Home::new();
+    let mut rt = desk(&home);
+    let file = std::path::PathBuf::from(std::env::var("RHEMA_HYMNS").unwrap());
+    rt.update(move |s, _| rhema_ui::EffectSink::songs(&mut *s.services.effects, songs::SongRequest::Import { paths: vec![file], book: None, same: None }));
+    until(&mut rt, "the question about the book", |s| s.songs.ask.is_some());
+    click(&mut rt, "book-import");
+    until(&mut rt, "the hymns", |s| s.songs.total() > 0);
+    println!("{} hymns: {:?}", rt.state.songs.total(), rt.state.ui.toast.as_ref().map(|t| &t.text));
+    rt.update(|s, _| s.songs.search = TextEdit::new("202"));
+    settle(&mut rt);
+    let hit = &rt.state.songs.page.hits[0];
+    assert_eq!(hit.hymn.as_ref().unwrap().number, "202");
+    let row = format!("song-{}", hit.song);
+    click(&mut rt, &row);
+    until(&mut rt, "the hymn opens", |s| s.songs.open.is_some());
+    press(&mut rt, Key::Enter, false);
+    assert_eq!(shown(&rt.state).unwrap().number, 1);
+}
+
+#[test]
+#[ignore = "asks the real lyrics site"]
+fn find_online_reaches_the_real_site() {
+    let home = Home::new();
+    let mut rt = desk(&home);
+    click(&mut rt, "find-online-open");
+    rt.update(|s, _| {
+        let Mode::Find(f) = &mut s.songs.mode else { panic!("not finding") };
+        f.search = TextEdit::new("amazing grace");
+        songs::search_online(s);
+    });
+    until(&mut rt, "an answer", |s| matches!(&s.songs.mode, Mode::Find(f) if matches!(f.state, songs::FindState::Done(_) | songs::FindState::Failed(_))));
+    let Mode::Find(f) = &rt.state.songs.mode else { panic!("not finding") };
+    let songs::FindState::Done(hits) = &f.state else { panic!("the site could not be reached") };
+    println!("{} songs found", hits.len());
+    assert!(!hits.is_empty());
+    click(&mut rt, "find-add");
+    until(&mut rt, "it is in the library", |s| s.songs.total() == 1);
+}

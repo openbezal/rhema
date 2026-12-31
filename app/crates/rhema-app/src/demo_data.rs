@@ -41,6 +41,9 @@ pub const SCENES: &[Scene] = &[
         rhema_ui::present(s, Passage { book: 17, chapter: 8, start: 9, end: 9 });
         rhema_ui::dispatch(s, Action::VerseNext, OperatorVia::Ui);
     }),
+    ("songs", crate::demo_songs::show),
+    ("songs-edit", crate::demo_songs::edit),
+    ("songs-find", crate::demo_songs::find),
     ("settings", |s| settings(s, Section::Listening)),
     ("settings-no-key", |s| {
         settings(s, Section::Listening);

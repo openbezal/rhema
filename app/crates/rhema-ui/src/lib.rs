@@ -14,6 +14,7 @@ pub mod keymap;
 pub mod listening;
 pub mod outputs;
 pub mod settings;
+pub mod songs;
 pub mod theme;
 mod view;
 
@@ -35,6 +36,8 @@ pub trait EffectSink {
     fn settled(&mut self, _core: &Core, _now: Millis) {}
     /// Work for the settings, journal and remote control services.
     fn data(&mut self, _req: data::DataRequest) {}
+    /// Work for the song library.
+    fn songs(&mut self, _req: songs::SongRequest) {}
     /// The app is quitting: finish writing. Must return within a couple of seconds.
     fn closing(&mut self) {}
     /// The saved themes changed (at start-up, and after every save, rename, import or delete).
@@ -57,6 +60,7 @@ pub struct AppState {
     pub themes: themes::ThemesState,
     pub listening: Listening,
     pub outputs: outputs::Outputs,
+    pub songs: songs::SongsUi,
     /// The feed clock (the app clock while running; fixed in snapshots). Every `Core` input is
     /// stamped with it.
     pub now: Millis,
@@ -92,6 +96,8 @@ pub struct Toast {
     pub until: Millis,
     /// Detection sections its Undo button brings back; no button when empty.
     pub undo: Vec<CardKind>,
+    /// Undo puts back what was taken out of the playlist.
+    pub undo_song: bool,
 }
 
 /// Scroll a Bible row into view: only if hidden (operator navigation), or centred.
@@ -150,6 +156,7 @@ impl AppState {
             themes: themes::ThemesState::default(),
             listening: Listening::default(),
             outputs: outputs::Outputs::default(),
+            songs: songs::SongsUi::default(),
             now: Millis(0),
             services,
         }
@@ -168,6 +175,7 @@ impl AppState {
             text: msg.into(),
             until: self.now.plus(4_000),
             undo: Vec::new(),
+            undo_song: false,
         });
     }
 }
@@ -223,7 +231,7 @@ pub fn dispatch(s: &mut AppState, action: Action, via: OperatorVia) -> Outcome {
                 action,
             });
         }
-        Outcome::NoOp(why) if matches!(*why, "End of book" | "Start of book") => s.toast(*why),
+        Outcome::NoOp(why) if songs::is_end(&outcome) || matches!(*why, "End of book" | "Start of book") => s.toast(*why),
         _ => {}
     }
     outcome
@@ -306,6 +314,7 @@ pub fn clear_section(s: &mut AppState, kind: CardKind) {
         text: format!("{what} cleared"),
         until: s.now.plus(rhema_core::feeds::UNDO_MS),
         undo,
+        undo_song: false,
     });
 }
 
@@ -344,6 +353,9 @@ pub fn escape(s: &mut AppState, tx: &mut Tx) {
         } else {
             outputs::close(s);
         }
+        return;
+    }
+    if s.ui.product == Product::Songs && songs::escape(s, tx) {
         return;
     }
     if tx.text_focused() {
@@ -416,6 +428,8 @@ pub fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= freeze::sync(s);
+    songs::show_desk(s);
+    changed |= songs::poll(s, tx);
     changed |= outputs::poll(s);
     let (themes_changed, look_again) = view::themes::poll(s);
     changed |= themes_changed;

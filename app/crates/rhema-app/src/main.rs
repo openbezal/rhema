@@ -10,6 +10,7 @@
 mod bible;
 mod demo;
 mod demo_data;
+mod demo_songs;
 mod effects;
 mod services;
 
@@ -28,6 +29,7 @@ use services::keys::{KeyStore, Keyring};
 use services::listen::{Deps, Listen, key};
 use services::outputs::{self, OutputsHandle, rune_screens::RuneScreens};
 use services::remote::Remote;
+use services::songs::Songs;
 use services::themes::disk::{DiskStore, Shelf};
 use services::themes::{Library, MemoryStore};
 use services::{Emit, persist};
@@ -111,6 +113,7 @@ fn state(setup: Setup, services: Option<(AppHandle<AppState>, Option<Listen>)>) 
         persist: None,
         remote: None,
         keys: None,
+        songs: None,
     };
     if let Some((desk, listen)) = services {
         if let Some(l) = &listen {
@@ -161,6 +164,9 @@ fn start_saving(
     let on_ui =
         Box::new(move |job: Box<dyn FnOnce(&mut AppState) + Send>| jobs.update(move |s, _| job(s)));
     runner.remote = Some(Remote::start(on_ui, emit.clone(), cfg.keys.store.clone())?);
+    let to_songs = desk.clone();
+    let on_songs = Arc::new(move |ev| to_songs.update(move |s, _| rhema_ui::songs::receive(s, ev)));
+    runner.songs = Some(Songs::start(cfg.dir.clone(), on_songs)?);
     let listen = runner.listen.clone();
     let look_again = move || listen.iter().for_each(Listen::check);
     runner.keys = Some(Keyring::start(cfg.keys.clone(), emit.clone(), look_again)?);

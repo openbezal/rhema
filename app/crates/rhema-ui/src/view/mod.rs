@@ -8,6 +8,7 @@ mod hearing;
 mod outputs;
 pub use outputs::screen_window;
 mod screens;
+mod songs;
 pub use screens::{LIVE_LIST_KEY, ON_AIR_PART_KEY};
 pub(crate) mod settings;
 pub mod themes;
@@ -86,7 +87,7 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
         _ if s.themes.is_open() => themes::screen(s, w, (body_h - sp::TOP_BAR - sp::S2).max(0.0)),
         _ if s.outputs.open => outputs::screen(s, w, body_h),
         Product::Bible => desk_columns(s, w, body_h),
-        Product::Songs => coming_soon("Songs"),
+        Product::Songs => songs::desk(s, w, body_h),
         Product::Streaming => coming_soon("Streaming"),
     };
     let body = if s.ui.settings.is_open() { settings::over(s, body, w, (body_h - sp::TOP_BAR).max(0.0)) } else { body };
@@ -110,6 +111,9 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
     if let Some(c) = &s.ui.confirm {
         root = root.child(confirm_dialog(&c.question));
+    }
+    if let Some(a) = s.songs.ask.as_ref().filter(|_| s.ui.product == Product::Songs) {
+        root = root.child(scrim(songs::dialog(a)));
     }
     if let Some(a) = &s.outputs.ask {
         root = root.child(outputs::ask_dialog(a));
@@ -445,7 +449,9 @@ fn toast(msg: &Toast, w: f32, hgt: f32) -> El {
             inset: false,
         })
         .child(text(msg.text.clone()).font(ty::BASE_MEDIUM).color(t.ink));
-    if !msg.undo.is_empty() {
+    if msg.undo_song {
+        card = card.pr(6.0).child(button(Some("Undo"), None, Variant::Quiet, Size::Small).key("toast-undo").on_press(crate::songs::undo_remove));
+    } else if !msg.undo.is_empty() {
         card = card.pr(6.0).child(
             button(Some("Undo"), None, Variant::Quiet, Size::Small)
                 .key("toast-undo")
@@ -459,7 +465,7 @@ fn toast(msg: &Toast, w: f32, hgt: f32) -> El {
         .w(width)
         .justify_center()
         .child(card);
-    if msg.undo.is_empty() {
+    if msg.undo.is_empty() && !msg.undo_song {
         place.inert()
     } else {
         place

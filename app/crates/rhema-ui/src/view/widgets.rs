@@ -210,7 +210,7 @@ pub fn segments(key: &str, label: &str, options: &[&str], on: Option<usize>, pic
             .hover_group()
             .child(text((*name).to_owned()).font(ty::SMALL_BUTTON).color(if chosen { t.ink } else { t.mute }).group_color(if chosen { t.ink } else { t.soft }))
             .on_press(move |s: &mut crate::AppState| pick(s, i));
-        if chosen { item.fill(t.raise) } else { item }
+        if chosen { item.fill(t.chosen) } else { item }
     }))
 }
 

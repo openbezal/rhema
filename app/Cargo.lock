@@ -1066,6 +1066,7 @@ dependencies = [
  "rhema-output",
  "rhema-program",
  "rhema-remote",
+ "rhema-songs",
  "rhema-store",
  "rhema-stt",
  "rhema-ui",
@@ -1264,6 +1265,7 @@ version = "0.1.0"
 dependencies = [
  "rhema-core",
  "rhema-program",
+ "rhema-songs",
  "rune",
 ]
 
