@@ -93,9 +93,10 @@ pub(super) fn rebuild(s: &mut AppState, start: Option<usize>) {
     let l = &u.library;
     let all = l.playlist.as_ref().map(|p| run::run_playlist(p, |id| l.songs.get(&id).map(|s| &s.song))).unwrap_or_default();
     u.rows = rows(l, &all);
-    let new = match &u.open {
-        Some(o) => run::run_song(&o.stored.song, o.arrangement),
-        None => all,
+    let new = match (&u.text, &u.open) {
+        (Some((id, text)), _) => run::run_text(*id, text),
+        (_, Some(o)) => run::run_song(&o.stored.song, o.arrangement),
+        _ => all,
     };
     let find = |id: SongId| -> Option<&Song> {
         let open = u.open.as_ref().map(|o| &o.stored.song).filter(|o| o.id == id);

@@ -89,6 +89,14 @@ pub const SEARCH_KEY: &str = "bible-search";
 ///
 /// Rune keeps keys that belong to an input-method composition away from this hook.
 pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // Whether to save before closing is asked over every page, and nothing gets past it.
+    if matches!(s.songs.ask, Some(songs::Ask::Leaving(_))) {
+        if matches!(ev.key, Key::Escape) {
+            songs::dismiss(s, tx);
+            return true;
+        }
+        return false;
+    }
     if matches!(ev.key, Key::Command(',')) {
         // A question waits for its answer.
         if !tx.key_repeat() && s.ui.confirm.is_none() && s.ui.data.dialog().is_none() {

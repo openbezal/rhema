@@ -337,6 +337,10 @@ pub fn escape(s: &mut AppState, tx: &mut Tx) {
     if s.ui.confirm.take().is_some() || s.outputs.ask.take().is_some() {
         return;
     }
+    if matches!(s.songs.ask, Some(songs::Ask::Leaving(_))) {
+        songs::dismiss(s, tx);
+        return;
+    }
     if s.ui.data.dialog().is_some() {
         data::dismiss(s);
         return;

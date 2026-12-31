@@ -4,7 +4,7 @@ use rhema_core::{LiveContent, SongCue};
 use rhema_songs::parse::GroupKind;
 use rhema_ui::AppState;
 use rhema_ui::songs::{self, Ask, Mode, SongEvent};
-use rune::{Key, Runtime, TextEdit};
+use rune::{Key, QuitReason, QuitResponse, Runtime, TextEdit};
 
 use super::home::{Home, until};
 use super::{click, double_click, press, settle, text_key, v};
@@ -195,6 +195,109 @@ fn switching_to_songs_moves_nothing_on_the_right_and_changes_nothing_on_screen()
     // With no song open, the song keys must not move the verse on screen.
     text_key(&mut rt, " ");
     assert_eq!(rt.state.core.live, live);
+}
+
+/// The desk with a pasted song that is not saved, on the Bible page.
+fn unsaved(home: &Home) -> Runtime<AppState> {
+    let mut rt = desk(home);
+    type_song(&mut rt, "River Song", WORDS);
+    click(&mut rt, "product-bible");
+    rt
+}
+
+/// A test window notes the request; the real one ends the app.
+fn asked_to_quit(rt: &Runtime<AppState>) -> bool {
+    format!("{:?}", rt.shell_request) == "Some(Quit)"
+}
+
+#[test]
+fn quitting_with_an_unsaved_song_asks_and_can_save_it_first() {
+    let home = Home::new();
+    let mut rt = unsaved(&home);
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    settle(&mut rt);
+    assert!(!asked_to_quit(&rt));
+    assert!(rt.find("leave-save").is_some(), "the question shows on every page");
+    // The keys of the page underneath do nothing meanwhile.
+    let live = rt.state.core.live.clone();
+    text_key(&mut rt, " ");
+    assert_eq!(rt.state.core.live, live);
+    press(&mut rt, Key::Escape, false);
+    assert!(rt.state.songs.ask.is_none());
+    assert!(rt.state.songs.editing().is_some(), "Cancel keeps the words");
+
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    settle(&mut rt);
+    click(&mut rt, "leave-save");
+    until(&mut rt, "it is saved", |s| s.songs.editing().is_none());
+    settle(&mut rt);
+    assert!(asked_to_quit(&rt), "Rhema closes by itself once the song is saved");
+    drop(rt);
+    assert_eq!(desk(&home).state.songs.total(), 1);
+}
+
+#[test]
+fn quitting_can_throw_an_unsaved_song_away() {
+    let home = Home::new();
+    let mut rt = unsaved(&home);
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    settle(&mut rt);
+    click(&mut rt, "leave-discard");
+    settle(&mut rt);
+    assert!(asked_to_quit(&rt));
+    drop(rt);
+    assert_eq!(desk(&home).state.songs.total(), 0);
+}
+
+#[test]
+fn a_song_that_cannot_be_saved_keeps_rhema_open() {
+    let home = Home::new();
+    let mut rt = desk(&home);
+    type_song(&mut rt, "", WORDS);
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    settle(&mut rt);
+    click(&mut rt, "leave-save");
+    assert!(rt.state.songs.editing().is_some());
+    assert_eq!(rt.state.ui.toast.as_ref().unwrap().text, "Give the song a title");
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
+}
+
+#[test]
+fn a_quick_text_is_previewed_shown_and_put_in_the_playlist() {
+    let home = Home::new();
+    let mut rt = desk(&home);
+    click(&mut rt, "quick-open");
+    click(&mut rt, "quick-0");
+    assert_eq!(rt.state.songs.quick.words.text, "Welcome");
+    rt.update(|s, _| s.songs.quick.caption = TextEdit::new("Glad you came"));
+    click(&mut rt, "quick-preview");
+    assert!(shown(&rt.state).is_none(), "only Preview changed");
+    press(&mut rt, Key::Enter, false);
+    let cue = shown(&rt.state).unwrap();
+    assert_eq!((&*cue.words, cue.caption.as_deref()), ("Welcome", Some("Glad you came")));
+    let before = cue.clone();
+
+    click(&mut rt, "quick-add-open");
+    until(&mut rt, "it is in the playlist", |s| s.songs.rows.len() == 1);
+    assert_eq!(shown(&rt.state), Some(&before));
+    let row = format!("entry-{}", rt.state.songs.rows[0].entry);
+    click(&mut rt, &row);
+    assert!(rt.state.songs.text.is_none());
+    assert_eq!(&*rt.state.core.songs.preview_cue().unwrap().words, "Welcome");
+}
+
+#[test]
+fn a_quick_text_can_be_kept_for_next_time() {
+    let home = Home::new();
+    let mut rt = desk(&home);
+    let before = rt.state.songs.library.templates.len();
+    click(&mut rt, "quick-open");
+    rt.update(|s, _| s.songs.quick.words = TextEdit::new("Harvest Sunday\nBring your friends"));
+    click(&mut rt, "quick-keep");
+    until(&mut rt, "it is kept", |s| s.songs.library.templates.len() == before + 1);
+    drop(rt);
+    let rt = desk(&home);
+    assert_eq!(rt.state.songs.library.templates.last().unwrap().name, "Harvest Sunday");
 }
 
 /// `RHEMA_HYMNS=/path/book.json cargo test real_hymn_book -- --ignored`

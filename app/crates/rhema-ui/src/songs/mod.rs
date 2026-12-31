@@ -6,6 +6,8 @@
 mod edit;
 mod find;
 mod import;
+mod leaving;
+mod quick;
 mod running;
 
 use std::collections::HashMap;
@@ -14,18 +16,22 @@ use std::sync::Arc;
 
 use rhema_core::{Action, CueKey, Desk, Input, LiveContent, OperatorVia, Outcome};
 use rhema_songs::exchange::Book;
-use rhema_songs::model::{ArrangementId, EntryId, Playlist, PlaylistId, PlaylistInfo, Song, SongId};
+use rhema_songs::model::{ArrangementId, EntryId, Playlist, PlaylistId, PlaylistInfo, QuickText, Song, SongId, Template, TemplateId};
 use rhema_songs::online::{FindError, Found};
 use rhema_songs::run::RunSlide;
 use rhema_songs::search::{PAGE, Page, Query, SearchIndex};
 use rhema_songs::store::{Choice, StoredSong};
 use rune::{TextEdit, Tx};
 
+use crate::themes::Then;
 use crate::{AppState, Product, apply, dispatch};
 
 pub use edit::{Editor, TITLE_KEY, WORDS_KEY, add_part, cancel_edit, edit_open, paste_words, remove_part, save_edit, set_lines, show_unsaved};
 pub use find::{FIND_KEY, Find, FindState, Hit, add_found, close_find, edit_found, open_find, search_online};
 pub use import::{Ask, BOOK_KEY, answer, choose_files, name_book};
+pub use leaving::{close_without_saving, dismiss, save_and_close};
+pub(crate) use leaving::may_close;
+pub use quick::{Quick, TEXT_KEY, add_quick, forget_template, keep_template, open_quick, preview_quick, use_template};
 pub use running::{Item, Row, is_in};
 pub(crate) use running::first_line;
 
@@ -45,6 +51,10 @@ pub enum SongRequest {
     DeletePlaylist(PlaylistId),
     /// To the playlist shown; one is made if there is none.
     AddSong(SongId, Option<ArrangementId>),
+    AddText(QuickText),
+    /// A quick text to use again, and its name.
+    KeepTemplate(String, QuickText),
+    ForgetTemplate(TemplateId),
     RemoveEntry(EntryId),
     UndoRemove,
     MoveEntry(EntryId, usize),
@@ -62,6 +72,8 @@ pub struct Library {
     pub playlist: Option<Playlist>,
     /// The songs of `playlist`.
     pub songs: HashMap<SongId, Arc<StoredSong>>,
+    /// Quick texts to start from.
+    pub templates: Vec<Template>,
 }
 
 #[derive(Clone, Debug)]
@@ -99,6 +111,8 @@ pub enum Mode {
     Show,
     Edit(Box<Editor>),
     Find(Box<Find>),
+    /// Quick text.
+    Text,
 }
 
 /// The name being typed for a playlist.
@@ -123,6 +137,11 @@ pub struct SongsUi {
     pub problem: Option<String>,
     /// `None` shows the playlist.
     pub open: Option<OpenSong>,
+    /// A quick text shown by itself. Never at the same time as `open`.
+    pub text: Option<(EntryId, QuickText)>,
+    pub quick: Quick,
+    /// Rhema closes once the song in the editor is saved.
+    closing: Option<Then>,
     pub mode: Mode,
     pub menu: Option<Menu>,
     pub naming: Option<Naming>,
@@ -203,13 +222,14 @@ pub fn receive(s: &mut AppState, ev: SongEvent) {
         }
         SongEvent::Opened(stored) => show_song(s, OpenSong { stored, arrangement: None, saved: true }),
         SongEvent::Saved(stored) => {
-            let in_playlist = s.songs.open.is_none() && s.songs.library.songs.contains_key(&stored.song.id);
+            let in_playlist = s.songs.open.is_none() && s.songs.text.is_none() && s.songs.library.songs.contains_key(&stored.song.id);
             s.songs.mode = Mode::Show;
             s.toast(format!("Saved \u{201c}{}\u{201d}", stored.song.title));
             // A song saved from the playlist stays there; `Library` follows with its new words.
             if !in_playlist {
                 let arrangement = s.songs.open.as_ref().filter(|o| o.stored.song.id == stored.song.id).and_then(|o| o.arrangement);
                 s.songs.open = Some(OpenSong { stored, arrangement, saved: true });
+                s.songs.text = None;
                 running::rebuild(s, None);
             }
         }
@@ -253,6 +273,7 @@ pub fn receive(s: &mut AppState, ev: SongEvent) {
 
 fn show_song(s: &mut AppState, open: OpenSong) {
     s.songs.open = Some(open);
+    s.songs.text = None;
     s.songs.menu = None;
     s.songs.mode = Mode::Show;
     running::rebuild(s, Some(0));
@@ -284,7 +305,7 @@ pub fn pick_row(s: &mut AppState, entry: EntryId) -> bool {
     }
     s.songs.mode = Mode::Show;
     s.songs.menu = None;
-    if s.songs.open.take().is_some() {
+    if s.songs.open.take().is_some() | s.songs.text.take().is_some() {
         running::rebuild(s, None);
     }
     let Some(first) = s.songs.items.iter().find(|i| i.entry == Some(entry)).map(|i| i.first) else { return false };
@@ -412,7 +433,11 @@ pub fn card_key(key: &CueKey) -> String {
 /// Escape on the Songs desk. True when it did something, so that it does not also Clear.
 pub(crate) fn escape(s: &mut AppState, tx: &mut Tx) -> bool {
     let u = &mut s.songs;
-    if u.ask.take().is_some() || u.menu.take().is_some() || u.naming.take().is_some() {
+    if u.ask.is_some() {
+        dismiss(s, tx);
+        return true;
+    }
+    if u.menu.take().is_some() || u.naming.take().is_some() {
         tx.blur();
         return true;
     }
@@ -432,6 +457,10 @@ pub(crate) fn escape(s: &mut AppState, tx: &mut Tx) -> bool {
         }
         Mode::Find(_) => {
             close_find(s);
+            true
+        }
+        Mode::Text => {
+            s.songs.mode = Mode::Show;
             true
         }
     }
@@ -458,6 +487,7 @@ pub(crate) fn poll(s: &mut AppState, tx: &mut Tx) -> bool {
     let mut changed = search_now(s);
     changed |= edit::poll(s);
     changed |= find::poll(s, tx);
+    leaving::poll(s, tx);
     let live = live_key(s).cloned();
     if live != s.songs.seen_live {
         if let Some(k) = &live {

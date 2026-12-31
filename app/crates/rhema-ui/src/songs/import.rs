@@ -9,6 +9,7 @@ use rune::{FileDialogOptions, TextEdit, Tx};
 
 use super::{SongRequest, ask};
 use crate::AppState;
+use crate::themes::Then;
 
 #[expect(clippy::large_enum_variant, reason = "there is only ever one")]
 pub enum Ask {
@@ -21,6 +22,8 @@ pub enum Ask {
     /// The song in the editor.
     DeleteSong,
     DeletePlaylist(PlaylistId),
+    /// Rhema is closing with a song that is not saved.
+    Leaving(Then),
 }
 
 pub const BOOK_KEY: &str = "book-name";

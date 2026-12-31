@@ -98,6 +98,8 @@ fn playlists(s: &AppState, width: f32) -> El {
             s.songs.menu = None;
             if songs::may_leave(s) {
                 s.songs.open = None;
+                s.songs.text = None;
+                s.songs.mode = songs::Mode::Show;
                 ask(s, SongRequest::ShowPlaylist(id));
             }
         }));

@@ -52,6 +52,7 @@ pub fn show(s: &mut AppState) {
         index: Arc::new(index),
         playlists: vec![info.clone()],
         playlist: Some(Playlist { info, entries }),
+        templates: rhema_songs::model::built_in_templates(),
         songs: set.into_iter().map(stored).collect::<HashMap<_, _>>(),
     };
     songs::receive(s, SongEvent::Library(library));
@@ -66,6 +67,18 @@ pub fn show(s: &mut AppState) {
 pub fn edit(s: &mut AppState) {
     show(s);
     songs::edit_open(s);
+}
+
+pub fn quick(s: &mut AppState) {
+    show(s);
+    s.songs.quick.words = TextEdit::new("Welcome\nWe are glad you are here");
+    s.songs.quick.caption = TextEdit::new("Service starts at 9am");
+    s.songs.mode = Mode::Text;
+}
+
+pub fn leaving(s: &mut AppState) {
+    edit(s);
+    s.songs.ask = Some(songs::Ask::Leaving(rhema_ui::themes::Then::Quit));
 }
 
 pub fn find(s: &mut AppState) {

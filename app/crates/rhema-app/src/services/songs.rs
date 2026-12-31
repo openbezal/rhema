@@ -149,7 +149,7 @@ impl Desk {
                 songs.insert(*song, Arc::new(self.store.song(*song)?));
             }
         }
-        Ok(Library { index: self.store.index(), playlists, playlist, songs })
+        Ok(Library { index: self.store.index(), playlists, playlist, songs, templates: self.store.templates()? })
     }
 
     fn tell(&self, emit: &Emit) {
@@ -202,6 +202,16 @@ impl Desk {
                 self.store.add_song_entry(list, song, arrangement, None)?;
                 emit(SongEvent::Added { title: self.title(song)? });
             }
+            SongRequest::AddText(text) => {
+                let list = self.playlist()?;
+                let title = text.words.lines().next().unwrap_or_default().to_owned();
+                self.store.add_text_entry(list, text, None)?;
+                emit(SongEvent::Added { title });
+            }
+            SongRequest::KeepTemplate(name, text) => {
+                self.store.add_template(&name, &text)?;
+            }
+            SongRequest::ForgetTemplate(id) => self.store.delete_template(id)?,
             SongRequest::RemoveEntry(entry) => {
                 let list = self.playlist()?;
                 let gone = self.store.remove_entry(list, entry)?;

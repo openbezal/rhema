@@ -5,6 +5,7 @@ mod ask;
 mod edit;
 mod find;
 mod list;
+mod quick;
 mod show;
 
 use rhema_songs::parse::GroupKind;
@@ -41,6 +42,7 @@ pub fn desk(s: &AppState, w: f32, body_h: f32) -> El {
         Mode::Show => show::panel(s, middle),
         Mode::Edit(e) => edit::panel(s, e, middle),
         Mode::Find(f) => find::panel(s, f, middle),
+        Mode::Text => quick::panel(s, middle),
     };
     row()
         .key("songs-columns")

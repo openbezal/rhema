@@ -1,9 +1,7 @@
 //! The running order: arrangements and playlists as the slides Next walks through (SONG-42,
 //! SONG-44, SONG-57, SONG-77).
 
-use crate::model::{
-    ArrangementId, EntryId, EntryItem, Occurrence, OccurrenceId, Playlist, SlideId, Song, SongId,
-};
+use crate::model::{ArrangementId, EntryId, EntryItem, Occurrence, OccurrenceId, Playlist, QuickText, SlideId, Song, SongId};
 use crate::parse::GroupKind;
 
 /// Where a slide sits. Stable while the song and playlist are edited: it names the playlist entry,
@@ -137,24 +135,32 @@ pub fn run_playlist<'a>(
                     out.extend(expand(song, Some(*arrangement), view));
                 }
             }
-            EntryItem::Text(t) => out.push(RunSlide {
-                key: SlideKey {
-                    entry: Some(e.id),
-                    song: None,
-                    place: Place::Text,
-                },
-                arrangement: None,
-                group: "Text".into(),
-                kind: None,
-                words: t.words.clone(),
-                caption: t.caption.clone(),
+            EntryItem::Text(t) => out.extend(run_text(e.id, t).into_iter().map(|s| RunSlide {
                 theme: e.theme.clone(),
-                number: 1,
-                total: 1,
-            }),
+                ..s
+            })),
         }
     }
     out
+}
+
+/// A quick text as its one slide.
+pub fn run_text(entry: EntryId, text: &QuickText) -> Vec<RunSlide> {
+    vec![RunSlide {
+        key: SlideKey {
+            entry: Some(entry),
+            song: None,
+            place: Place::Text,
+        },
+        arrangement: None,
+        group: "Text".into(),
+        kind: None,
+        words: text.words.clone(),
+        caption: text.caption.clone(),
+        theme: None,
+        number: 1,
+        total: 1,
+    }]
 }
 
 /// The chips of one entry's slides, its Blank last.

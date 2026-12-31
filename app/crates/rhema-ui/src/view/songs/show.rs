@@ -21,7 +21,9 @@ pub fn panel(s: &AppState, width: f32) -> El {
     let u = &s.songs;
     let Some(at) = songs::focus(s) else {
         let words = if u.total() == 0 { "Your songs will show here, slide by slide." } else { "Pick a song or a playlist on the left. Press / to search." };
-        return zone("show-empty").grow(1.0).items_center().justify_center().child(note(words));
+        let quick = button(Some("Quick text"), None, Variant::Quiet, Size::Small).key("quick-open").on_press(songs::open_quick);
+        let header = zone_header("", None).child(grow()).child(quick);
+        return zone("show-empty").grow(1.0).child(header).child(col().grow(1.0).items_center().justify_center().pb(sp::ZONE_HEADER).child(note(words)));
     };
     let item = &u.items[at];
     let mut header = zone_header("", None).child(text(item.title.clone()).font(ty::ZONE_TITLE).color(t.ink).role("heading").shrink().truncate());
@@ -44,6 +46,11 @@ pub fn panel(s: &AppState, width: f32) -> El {
         );
     }
     header = header.child(grow());
+    if u.text.is_some() {
+        header = header.child(small("quick-add-open", "Add to playlist").on_press(songs::add_quick)).child(small("quick-change", "Change words").on_press(songs::open_quick));
+    } else {
+        header = header.child(button(Some("Quick text"), None, Variant::Quiet, Size::Small).key("quick-open").on_press(songs::open_quick));
+    }
     if let Some(o) = &u.open {
         header = if o.saved {
             let id = o.stored.song.id;

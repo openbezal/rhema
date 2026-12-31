@@ -244,12 +244,12 @@ pub(super) fn answer_cancel(s: &mut AppState, tx: &mut Tx) {
 
 /// `App::on_close_request`: unsaved edits ask first.
 pub fn on_close_request(s: &mut AppState, _: &mut Tx) -> CloseResponse {
-    if leave(s, Then::CloseWindow) { CloseResponse::Close } else { CloseResponse::Defer }
+    if crate::songs::may_close(s, Then::CloseWindow) && leave(s, Then::CloseWindow) { CloseResponse::Close } else { CloseResponse::Defer }
 }
 
 /// `App::on_quit_request`: unsaved edits ask first.
 pub fn on_quit_request(s: &mut AppState, _: &mut Tx) -> QuitResponse {
-    if leave(s, Then::Quit) { QuitResponse::Quit } else { QuitResponse::Defer }
+    if crate::songs::may_close(s, Then::Quit) && leave(s, Then::Quit) { QuitResponse::Quit } else { QuitResponse::Defer }
 }
 
 // ---- changing themes ------------------------------------------------------------------------

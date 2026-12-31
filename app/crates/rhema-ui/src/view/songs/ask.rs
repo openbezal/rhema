@@ -10,7 +10,7 @@ use crate::songs::{self, Ask, BOOK_KEY, SongRequest, ask};
 use crate::theme::{NAVE, r, sp, ty};
 
 fn cancel(label: &str) -> El {
-    button(Some(label), None, Variant::Neutral, Size::Regular).key("song-ask-cancel").on_press(|s: &mut AppState| s.songs.ask = None)
+    button(Some(label), None, Variant::Neutral, Size::Regular).key("song-ask-cancel").on_press(songs::dismiss)
 }
 
 fn act(key: &str, label: &str, variant: Variant) -> El {
@@ -75,6 +75,15 @@ pub fn dialog(a: &Ask) -> El {
                 }),
             ],
         ),
+        Ask::Leaving(_) => (
+            "Save this song before you close Rhema?".into(),
+            vec![note("Your changes are lost if you don't save them.")],
+            vec![
+                cancel("Cancel"),
+                act("leave-discard", "Don't save", Variant::Neutral).on_press(songs::close_without_saving),
+                act("leave-save", "Save song", Variant::Primary).on_press(songs::save_and_close),
+            ],
+        ),
         Ask::DeletePlaylist(id) => {
             let id = *id;
             (
@@ -103,5 +112,5 @@ pub fn dialog(a: &Ask) -> El {
         .child(text(title).font(ty::ZONE_TITLE).color(t.ink).role("heading").wrap())
         .children(body)
         .child(row().gap(sp::S2).child(grow()).children(buttons))
-        .on_escape(|s: &mut AppState, _: &mut rune::Tx| s.songs.ask = None)
+        .on_escape(songs::dismiss)
 }
