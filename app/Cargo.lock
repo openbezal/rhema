@@ -1157,12 +1157,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rhema-omt"
+version = "0.1.0"
+dependencies = [
+ "libloading",
+ "thiserror 2.0.27",
+]
+
+[[package]]
 name = "rhema-output"
 version = "0.1.0"
 dependencies = [
  "parking_lot",
  "rhema-core",
  "rhema-ndi",
+ "rhema-omt",
  "rhema-program",
  "rune",
  "rune-codecs",

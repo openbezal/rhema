@@ -27,6 +27,7 @@ rhema-stt = { path = "crates/rhema-stt" }
 rhema-store = { path = "crates/rhema-store" }
 rhema-remote = { path = "crates/rhema-remote" }
 rhema-ndi = { path = "crates/rhema-ndi" }
+rhema-omt = { path = "crates/rhema-omt" }
 rhema-program = { path = "crates/rhema-program" }
 rhema-output = { path = "crates/rhema-output" }
 rhema-diag = { path = "crates/rhema-diag" }
