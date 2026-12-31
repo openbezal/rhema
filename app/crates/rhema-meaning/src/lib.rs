@@ -55,18 +55,16 @@ pub struct Meaning {
 const SELF_CHECK: f32 = 0.98;
 
 impl Meaning {
-    /// Opens both and refuses an index made with another model or from other Bible text.
+    /// Opens both and refuses an index made with another model or from other Bible text. A translation
+    /// that is not installed is no reason to refuse: the index holds verse numbers, never the text.
     pub fn open(model: &Path, index: &Path, bible: &rhema_bible::schema::Manifest) -> Result<Self, MeaningError> {
         let index = Index::read(index)?;
         let (model, fingerprint) = Model::load(model)?;
         if index.model != fingerprint {
             return Err(MeaningError::OtherModel);
         }
-        for s in &index.sources {
-            let same = bible.translations.iter().any(|t| t.code == s.code && t.text_sha256 == s.text_sha256);
-            if !same {
-                return Err(MeaningError::OtherBible(s.code.clone()));
-            }
+        if let Some(code) = other_bible(&index.sources, bible) {
+            return Err(MeaningError::OtherBible(code));
         }
         Ok(Self { model, index })
     }
@@ -84,5 +82,54 @@ impl Meaning {
     /// The `k` verses closest to what was said, best first.
     pub fn nearest(&self, said: &str, k: usize) -> Vec<Near> {
         self.index.nearest(&self.model.said(said), k)
+    }
+}
+
+/// The first translation that is here with other text than the index was made from. With none of them
+/// here nothing vouches for the index, so the first is named.
+fn other_bible(sources: &[Source], bible: &rhema_bible::schema::Manifest) -> Option<String> {
+    let mut any = false;
+    for s in sources {
+        if let Some(t) = bible.translations.iter().find(|t| t.code == s.code) {
+            if t.text_sha256 != s.text_sha256 {
+                return Some(s.code.clone());
+            }
+            any = true;
+        }
+    }
+    if any { None } else { sources.first().map(|s| s.code.clone()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use rhema_bible::schema::{Manifest, ManifestTranslation};
+
+    use super::{Source, other_bible};
+
+    fn bible(have: &[(&str, &str)]) -> Manifest {
+        let translation = |&(code, text): &(&str, &str)| ManifestTranslation {
+            code: code.into(),
+            inputs: Default::default(),
+            verses: 1,
+            text_sha256: text.into(),
+        };
+        Manifest {
+            version: 1,
+            tool: String::new(),
+            schema_sha256: String::new(),
+            spec_sha256: String::new(),
+            translations: have.iter().map(translation).collect(),
+            cross_references_sha256: None,
+        }
+    }
+
+    #[test]
+    fn a_bible_that_is_not_installed_is_no_reason_to_refuse_the_index() {
+        let made_from = [("KJV", "a"), ("NIV", "b")].map(|(c, t)| Source { code: c.into(), text_sha256: t.into() });
+        assert_eq!(other_bible(&made_from, &bible(&[("KJV", "a"), ("NIV", "b")])), None);
+        assert_eq!(other_bible(&made_from, &bible(&[("KJV", "a"), ("OYCB", "x")])), None);
+        assert_eq!(other_bible(&made_from, &bible(&[("KJV", "a"), ("NIV", "changed")])), Some("NIV".into()));
+        assert_eq!(other_bible(&made_from, &bible(&[("KJV", "changed")])), Some("KJV".into()));
+        assert_eq!(other_bible(&made_from, &bible(&[("OYCB", "x")])), Some("KJV".into()));
     }
 }
