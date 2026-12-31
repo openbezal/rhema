@@ -1,9 +1,7 @@
 //! The source spec: what each translation must contain (DATA-01, DATA-04, 06-data §4.2).
 //!
-//! v1 builds from the legacy DB, so the bundled spec (`specs/legacy-v0.3.json`) pins the
-//! per-book verse counts of the released v0.3.x `data/rhema.db`. The `ebible_vpl` /
-//! `scrollmapper_json` spec of §4.2 adds archive and entry hashes to the same per-translation
-//! expectations.
+//! The bundled one (`specs/bibles.json`) names every file in `data/sources` that goes into the
+//! database, with its sha256 and its verse count per book.
 
 use std::collections::HashSet;
 
@@ -11,14 +9,13 @@ use serde::Deserialize;
 
 use crate::BuildError;
 
-/// The spec bundled with the tool for `--from-legacy`.
-pub const LEGACY_SPEC: &str = include_str!("../specs/legacy-v0.3.json");
+/// The spec bundled with the tool.
+pub const BUNDLED: &str = include_str!("../specs/bibles.json");
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Spec {
     pub version: u32,
-    pub kind: String,
     #[serde(default)]
     pub note: Option<String>,
     /// In `sort_order`.
@@ -31,7 +28,18 @@ pub struct Spec {
 #[serde(deny_unknown_fields)]
 pub struct TranslationSpec {
     pub code: String,
+    /// Its name in the sources folder.
+    pub file: String,
+    pub sha256: String,
+    pub title: String,
+    #[serde(default)]
+    pub native_title: Option<String>,
     pub language: String,
+    pub license: String,
+    pub public_domain: bool,
+    /// The file has stray spaces to clean up.
+    #[serde(default)]
+    pub tidy: bool,
     pub verses: u32,
     /// 66 entries, canonical order.
     pub book_verse_counts: Vec<u32>,
@@ -69,7 +77,7 @@ impl TranslationSpec {
 impl Spec {
     pub fn parse(text: &str) -> Result<Self, BuildError> {
         let spec: Spec = serde_json::from_str(text).map_err(|e| BuildError::Spec(e.to_string()))?;
-        if spec.version != 1 {
+        if spec.version != 2 {
             return Err(BuildError::Spec(format!("spec version {} is not supported", spec.version)));
         }
         let mut seen = HashSet::new();
@@ -95,10 +103,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bundled_legacy_spec_is_consistent() {
-        let s = Spec::parse(LEGACY_SPEC).unwrap();
+    fn the_bundled_spec_is_consistent() {
+        let s = Spec::parse(BUNDLED).unwrap();
         let codes: Vec<_> = s.translations.iter().map(|t| t.code.as_str()).collect();
-        assert_eq!(codes, ["AMP", "ESV", "KJV", "NASB", "NIV", "NKJV", "NLT", "OYCB", "BSRK", "BIUO"]);
+        assert_eq!(codes, ["AMP", "ESV", "KJV", "NASB", "NIV", "NKJV", "NLT", "OYCB", "BSRK", "BIUO", "SPARV", "PORBLIVRE"]);
         let bsrk = &s.translations[8];
         assert_eq!(bsrk.verses, 31087);
         assert!(s.cross_references.is_some());
@@ -107,7 +115,7 @@ mod tests {
     #[test]
     fn inconsistent_specs_are_rejected() {
         let one = |counts: &str, verses: u32| {
-            format!(r#"{{"version":1,"kind":"legacy_db","translations":[{{"code":"KJV","language":"en","verses":{verses},"book_verse_counts":{counts}}}]}}"#)
+            format!(r#"{{"version":2,"translations":[{{"code":"KJV","file":"KJV.json","sha256":"x","title":"x","license":"x","public_domain":true,"language":"en","verses":{verses},"book_verse_counts":{counts}}}]}}"#)
         };
         let ones = format!("[{}]", vec!["1"; 66].join(","));
         assert!(Spec::parse(&one(&ones, 66)).is_ok());

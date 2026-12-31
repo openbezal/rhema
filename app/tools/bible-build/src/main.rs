@@ -1,5 +1,5 @@
-//! `bible-build --from-legacy <rhema.db> --out <path> [--cross-references <cross_references.txt>]
-//! [--spec <spec.json>] [--force]`
+//! `bible-build [--sources <dir>] [--out <path>] [--cross-references <path>] [--spec <path>]
+//! [--force]`, from the repository's root.
 
 #![forbid(unsafe_code)]
 
@@ -7,54 +7,51 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use bible_build::legacy::LegacyDb;
-use bible_build::spec::LEGACY_SPEC;
+use bible_build::spec::BUNDLED;
 use bible_build::{BuildOptions, Outcome, build, input_summary};
 
 const USAGE: &str = "\
-usage: bible-build --from-legacy <path> --out <path> [options]
+usage: bible-build [options]
 
-  --from-legacy <path>        v0.3.x data/rhema.db to convert (read only, opened immutable)
-  --out <path>                output database; replaced atomically on success
-  --cross-references <path>   openbible.info cross_references.txt (sha256 pinned by the spec)
-  --spec <path>               source spec JSON (default: the bundled legacy-v0.3 spec)
+Makes data/bible.sqlite3 from the Bibles in data/sources. Run it from the repository's root.
+
+  --sources <dir>             folder with the Bible files (default: data/sources)
+  --out <path>                output database; replaced atomically on success (default: data/bible.sqlite3)
+  --cross-references <path>   openbible.info file (default: data/cross-refs/cross_references.txt)
+  --spec <path>               which Bibles, and what each must hold (default: the bundled one)
   --force                     rebuild even when the output is up to date
 ";
 
 struct Args {
-    legacy: PathBuf,
+    sources: PathBuf,
     out: PathBuf,
-    xrefs: Option<PathBuf>,
+    xrefs: PathBuf,
     spec: Option<PathBuf>,
     force: bool,
 }
 
 fn parse() -> Result<Args, String> {
-    let mut legacy = None;
-    let mut out = None;
-    let mut xrefs = None;
-    let mut spec = None;
-    let mut force = false;
+    let mut args = Args {
+        sources: "data/sources".into(),
+        out: "data/bible.sqlite3".into(),
+        xrefs: "data/cross-refs/cross_references.txt".into(),
+        spec: None,
+        force: false,
+    };
     let mut it = std::env::args_os().skip(1);
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().map(PathBuf::from).ok_or_else(|| format!("{name} needs a value"));
         match a.to_str() {
-            Some("--from-legacy") => legacy = Some(value("--from-legacy")?),
-            Some("--out") => out = Some(value("--out")?),
-            Some("--cross-references") => xrefs = Some(value("--cross-references")?),
-            Some("--spec") => spec = Some(value("--spec")?),
-            Some("--force") => force = true,
+            Some("--sources") => args.sources = value("--sources")?,
+            Some("--out") => args.out = value("--out")?,
+            Some("--cross-references") => args.xrefs = value("--cross-references")?,
+            Some("--spec") => args.spec = Some(value("--spec")?),
+            Some("--force") => args.force = true,
             Some("-h" | "--help") => return Err(String::new()),
             _ => return Err(format!("unknown argument {a:?}")),
         }
     }
-    Ok(Args {
-        legacy: legacy.ok_or("--from-legacy is required")?,
-        out: out.ok_or("--out is required")?,
-        xrefs,
-        spec,
-        force,
-    })
+    Ok(args)
 }
 
 fn main() -> ExitCode {
@@ -76,11 +73,10 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
-        None => LEGACY_SPEC.to_owned(),
+        None => BUNDLED.to_owned(),
     };
     let start = Instant::now();
-    let source = LegacyDb::new(&args.legacy);
-    let opts = BuildOptions { source: &source, spec_text: &spec_text, cross_references: args.xrefs, out: args.out.clone(), force: args.force };
+    let opts = BuildOptions { sources: args.sources, spec_text: &spec_text, cross_references: Some(args.xrefs), out: args.out.clone(), force: args.force };
     match build(&opts) {
         Ok(r) => {
             for t in &r.manifest.translations {

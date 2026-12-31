@@ -1,111 +1,97 @@
-//! Builds from a tiny legacy-format fixture written here.
+//! Builds from tiny Bibles written here.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use rhema_bible::BibleDb;
 use rhema_core::{PassageRef, TranslationCode, canon};
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
+use serde_json::{Value, json};
 
-use crate::legacy::LegacyDb;
 use crate::{BuildError, BuildOptions, Outcome, build};
 
-const LEGACY_SCHEMA: &str = "
-CREATE TABLE translations (id INTEGER PRIMARY KEY AUTOINCREMENT, abbreviation TEXT NOT NULL UNIQUE,
-  title TEXT NOT NULL, language TEXT NOT NULL, license TEXT NOT NULL,
-  is_copyrighted INTEGER NOT NULL DEFAULT 0, is_downloaded INTEGER NOT NULL DEFAULT 1);
-CREATE TABLE books (id INTEGER PRIMARY KEY AUTOINCREMENT, translation_id INTEGER NOT NULL,
-  book_number INTEGER NOT NULL, name TEXT NOT NULL, abbreviation TEXT NOT NULL, testament TEXT NOT NULL);
-CREATE TABLE verses (id INTEGER PRIMARY KEY AUTOINCREMENT, translation_id INTEGER NOT NULL,
-  book_id INTEGER NOT NULL, book_number INTEGER NOT NULL, book_name TEXT NOT NULL,
-  book_abbreviation TEXT NOT NULL, chapter INTEGER NOT NULL, verse INTEGER NOT NULL, text TEXT NOT NULL);
-";
+type Files = BTreeMap<&'static str, Value>;
 
-/// Legacy fixture: id 1 is AMP and id 3 is KJV, as in the real file, so any id-based mapping
-/// would show up. Every chapter has verse 1; John 3:16 is added with distinct text.
-fn legacy_fixture(path: &Path, edit: impl FnOnce(&Connection)) {
-    let conn = Connection::open(path).unwrap();
-    conn.execute_batch(LEGACY_SCHEMA).unwrap();
-    conn.execute_batch("BEGIN").unwrap();
-    for (id, code, lang, copyrighted) in [(1, "AMP", "en", 1), (2, "OYCB", "yo", 1), (3, "KJV", "en", 0)] {
-        conn.execute(
-            "INSERT INTO translations (id, abbreviation, title, language, license) VALUES (?1, ?2, ?3, ?4, 'x')",
-            params![id, code, format!("{code} Bible"), lang],
-        )
-        .unwrap();
-        conn.execute("UPDATE translations SET is_copyrighted = ?1 WHERE id = ?2", params![copyrighted, id]).unwrap();
-        for b in canon::BOOKS.iter() {
-            let name = if code == "OYCB" && b.number == 43 { "Jòhánù" } else { b.english };
-            conn.execute(
-                "INSERT INTO books (translation_id, book_number, name, abbreviation, testament) VALUES (?1, ?2, ?3, ?4, 'x')",
-                params![id, b.number, name, b.usfm],
-            )
-            .unwrap();
-            for ch in 1..=b.chapters {
-                let text = format!("{code} {} {ch}:1", b.english);
-                // book_id deliberately wrong: it must be ignored.
-                conn.execute(
-                    "INSERT INTO verses (translation_id, book_id, book_number, book_name, book_abbreviation, chapter, verse, text)
-                     VALUES (?1, 999, ?2, 'wrong', 'wrong', ?3, 1, ?4)",
-                    params![id, b.number, ch, text],
-                )
-                .unwrap();
+/// Every chapter has verse 1; John 3:16 is added with text of its own. The books of one file are in
+/// reverse, so going by their position would show up.
+fn files() -> Files {
+    ["AMP", "OYCB", "KJV"]
+        .into_iter()
+        .map(|code| {
+            let john = match code {
+                "KJV" => "For God so loved the world, that he gave his only begotten Son",
+                "AMP" => "For God so [greatly] loved and dearly prized the world",
+                _ => "Nítorí Ọlọ́run fẹ́ aráyé tó bẹ́ẹ̀ gẹ́ẹ́",
+            };
+            let mut books: Vec<Value> = canon::BOOKS
+                .iter()
+                .map(|b| {
+                    let mut chapters: Vec<Value> = (1..=b.chapters)
+                        .map(|ch| json!({"chapter": ch, "verses": [{"verse": 1, "text": format!("{code} {} {ch}:1", b.english)}]}))
+                        .collect();
+                    if b.number == 43 {
+                        chapters[2]["verses"].as_array_mut().unwrap().push(json!({"verse": 16, "text": john}));
+                    }
+                    json!({"name": b.english, "chapters": chapters})
+                })
+                .collect();
+            if code == "AMP" {
+                books.reverse();
             }
-        }
-        let john = match code {
-            "KJV" => "For God so loved the world, that he gave his only begotten Son",
-            "AMP" => "For God so [greatly] loved and dearly prized the world",
-            _ => "Nítorí Ọlọ́run fẹ́ aráyé tó bẹ́ẹ̀ gẹ́ẹ́",
-        };
-        conn.execute(
-            "INSERT INTO verses (translation_id, book_id, book_number, book_name, book_abbreviation, chapter, verse, text)
-             VALUES (?1, 0, 43, 'John', 'Jn', 3, 16, ?2)",
-            params![id, john],
-        )
-        .unwrap();
-    }
-    conn.execute_batch("COMMIT").unwrap();
-    edit(&conn);
+            (code, json!({"translation": code, "books": books}))
+        })
+        .collect()
+}
+
+/// John 3:16 in one of the files.
+fn john_3_16<'a>(f: &'a mut Files, code: &str) -> &'a mut Value {
+    let books = f.get_mut(code).unwrap()["books"].as_array_mut().unwrap();
+    let john = books.iter_mut().find(|b| b["name"] == "John").unwrap();
+    &mut john["chapters"][2]["verses"][1]
 }
 
 fn counts(extra_john: u32) -> Vec<u32> {
     canon::BOOKS.iter().map(|b| u32::from(b.chapters) + if b.number == 43 { extra_john } else { 0 }).collect()
 }
 
-fn spec_json(codes: &[(&str, &str)], allowed_empty: &str, xref_pin: Option<&str>) -> String {
-    let c = counts(1);
-    let total: u32 = c.iter().sum();
-    let ts: Vec<String> = codes
-        .iter()
-        .map(|(code, lang)| {
-            format!(
-                r#"{{"code":"{code}","language":"{lang}","verses":{total},"book_verse_counts":{c:?},"allowed_empty":{allowed_empty}}}"#
-            )
-        })
-        .collect();
-    let xr = xref_pin.map_or(String::new(), |h| format!(r#","cross_references":{{"file":"x","source":"x","sha256":"{h}"}}"#));
-    format!(r#"{{"version":1,"kind":"legacy_db","translations":[{}]{xr}}}"#, ts.join(","))
-}
-
-const SPEC_CODES: &[(&str, &str)] = &[("KJV", "en"), ("AMP", "en"), ("OYCB", "yo")];
+const CODES: &[&str] = &["KJV", "AMP", "OYCB"];
 
 struct Fixture {
     dir: tempfile::TempDir,
-    legacy: PathBuf,
 }
 
 impl Fixture {
-    fn new(edit: impl FnOnce(&Connection)) -> Self {
+    fn new(edit: impl FnOnce(&mut Files)) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let legacy = dir.path().join("legacy.db");
-        legacy_fixture(&legacy, edit);
-        Self { dir, legacy }
+        let mut all = files();
+        edit(&mut all);
+        for (code, v) in &all {
+            std::fs::write(dir.path().join(format!("{code}.json")), v.to_string()).unwrap();
+        }
+        Self { dir }
+    }
+    /// A spec that fits this fixture's files.
+    fn spec(&self, codes: &[&str], allowed_empty: &str, xref_pin: Option<&str>) -> String {
+        let c = counts(1);
+        let total: u32 = c.iter().sum();
+        let ts: Vec<String> = codes
+            .iter()
+            .map(|code| {
+                let sha = std::fs::read(self.dir.path().join(format!("{code}.json"))).map_or("none".into(), |b| crate::sha256_hex(&b));
+                let (lang, pd) = (if *code == "OYCB" { "yo" } else { "en" }, *code == "KJV");
+                format!(
+                    r#"{{"code":"{code}","file":"{code}.json","sha256":"{sha}","title":"{code} Bible","license":"x","public_domain":{pd},"language":"{lang}","verses":{total},"book_verse_counts":{c:?},"allowed_empty":{allowed_empty}}}"#
+                )
+            })
+            .collect();
+        let xr = xref_pin.map_or(String::new(), |h| format!(r#","cross_references":{{"file":"x","source":"x","sha256":"{h}"}}"#));
+        format!(r#"{{"version":2,"translations":[{}]{xr}}}"#, ts.join(","))
     }
     fn out(&self, name: &str) -> PathBuf {
         self.dir.path().join("out").join(name)
     }
     fn build(&self, spec: &str, out: &Path, xrefs: Option<PathBuf>, force: bool) -> Result<crate::BuildReport, BuildError> {
-        let src = LegacyDb::new(&self.legacy);
-        build(&BuildOptions { source: &src, spec_text: spec, cross_references: xrefs, out: out.to_owned(), force })
+        build(&BuildOptions { sources: self.dir.path().to_owned(), spec_text: spec, cross_references: xrefs, out: out.to_owned(), force })
     }
 }
 
@@ -122,13 +108,13 @@ fn temps_in(dir: &Path) -> Vec<String> {
 }
 
 #[test]
-fn builds_by_code_never_by_id() {
+fn books_are_told_by_name_never_by_place() {
     let f = Fixture::new(|_| {});
     let out = f.out("rhema.db");
-    let rep = f.build(&spec_json(SPEC_CODES, "[]", None), &out, None, false).unwrap();
+    let rep = f.build(&f.spec(CODES, "[]", None), &out, None, false).unwrap();
     assert_eq!(rep.outcome, Outcome::Built);
     let db = BibleDb::open(&out).unwrap();
-    // Sort order comes from the spec, not from legacy ids.
+    // Sort order comes from the spec, not from the files.
     let order: Vec<_> = db.catalog().translations.iter().map(|t| t.code.as_str().to_owned()).collect();
     assert_eq!(order, ["KJV", "AMP", "OYCB"]);
     let kjv = db.load_translation(&code("KJV")).unwrap();
@@ -137,7 +123,7 @@ fn builds_by_code_never_by_id() {
     assert!(amp.text(r(43, 3, 16)).unwrap().contains("[greatly]"));
     assert_eq!(kjv.text(r(1, 1, 1)).as_deref(), Some("KJV Genesis 1:1"));
     let yo = db.load_translation(&code("OYCB")).unwrap();
-    assert_eq!(yo.book_name(43), Some("Jòhánù"));
+    assert_eq!(yo.book_name(43), Some("John"));
     let info = db.catalog().get(&code("KJV")).unwrap();
     assert!(info.public_domain && info.notice_file == "licenses/KJV-NOTICE.txt");
     assert!(!db.catalog().get(&code("AMP")).unwrap().public_domain);
@@ -158,7 +144,7 @@ fn builds_by_code_never_by_id() {
 #[test]
 fn builds_are_deterministic_and_skip_when_up_to_date() {
     let f = Fixture::new(|_| {});
-    let spec = spec_json(SPEC_CODES, "[]", None);
+    let spec = f.spec(CODES, "[]", None);
     let (a, b) = (f.out("a.db"), f.out("b.db"));
     f.build(&spec, &a, None, false).unwrap();
     f.build(&spec, &b, None, false).unwrap();
@@ -185,13 +171,19 @@ fn validation_errors(e: BuildError) -> String {
 fn a_missing_verse_fails_naming_the_book_and_keeps_the_old_db() {
     let good = Fixture::new(|_| {});
     let out = good.out("rhema.db");
-    let spec = spec_json(SPEC_CODES, "[]", None);
+    let spec = good.spec(CODES, "[]", None);
     good.build(&spec, &out, None, false).unwrap();
     let before = std::fs::read(&out).unwrap();
 
-    let bad = Fixture::new(|c| {
-        c.execute("DELETE FROM verses WHERE translation_id = 3 AND book_number = 45 AND chapter = 2", []).unwrap();
+    let bad = Fixture::new(|f| {
+        let romans = &mut f.get_mut("KJV").unwrap()["books"][44];
+        assert_eq!(romans["name"], "Romans");
+        romans["chapters"].as_array_mut().unwrap().remove(1);
     });
+    // A file that is not the pinned one is refused before it is even read.
+    let e = bad.build(&spec, &out, None, false).unwrap_err();
+    assert!(matches!(e, BuildError::HashMismatch { .. }), "{e}");
+    let spec = bad.spec(CODES, "[]", None);
     let err = validation_errors(bad.build(&spec, &out, None, false).unwrap_err());
     assert!(err.contains("KJV: Romans has 15 verses, spec expects 16"), "{err}");
     assert!(err.contains("KJV: Romans has verses in 15 chapters"), "{err}");
@@ -200,47 +192,40 @@ fn a_missing_verse_fails_naming_the_book_and_keeps_the_old_db() {
 }
 
 #[test]
-fn source_and_spec_must_match_exactly() {
+fn a_listed_bible_without_its_file_fails() {
     let f = Fixture::new(|_| {});
     let out = f.out("rhema.db");
-    let err = validation_errors(f.build(&spec_json(&[("KJV", "en"), ("AMP", "en")], "[]", None), &out, None, false).unwrap_err());
-    assert!(err.contains("OYCB: in the source but not in the spec"), "{err}");
-    let err = validation_errors(
-        f.build(&spec_json(&[("KJV", "en"), ("AMP", "en"), ("OYCB", "yo"), ("NIV", "en")], "[]", None), &out, None, false)
-            .unwrap_err(),
-    );
-    assert!(err.contains("NIV: in the spec but not in the source"), "{err}");
-    let err = validation_errors(f.build(&spec_json(&[("KJV", "en"), ("AMP", "en"), ("OYCB", "ha")], "[]", None), &out, None, false).unwrap_err());
-    assert!(err.contains("OYCB: language is \"yo\", spec says \"ha\""), "{err}");
+    let err = f.build(&f.spec(&["KJV", "NIV"], "[]", None), &out, None, false).unwrap_err().to_string();
+    assert!(err.contains("NIV: ") && err.contains("NIV.json"), "{err}");
     assert!(!out.exists());
 }
 
 #[test]
 fn bad_rows_are_rejected() {
-    let spec = spec_json(SPEC_CODES, "[]", None);
-    let cases: [(&str, &str); 5] = [
-        ("UPDATE verses SET text = '  ' WHERE translation_id = 1 AND book_number = 43 AND verse = 16", "AMP: verse 43.3.16 (John 3:16) has empty text"),
-        ("UPDATE verses SET verse = 177 WHERE translation_id = 3 AND book_number = 43 AND verse = 16", "KJV: verse 43.3.177: verse number out of range"),
-        ("UPDATE verses SET chapter = 22 WHERE translation_id = 3 AND book_number = 43 AND verse = 16", "KJV: verse 43.22.16: John has 21 chapters"),
-        ("UPDATE verses SET verse = 1 WHERE translation_id = 3 AND book_number = 43 AND verse = 16", "KJV: verse 43.3.1 appears twice"),
-        ("DELETE FROM books WHERE translation_id = 2 AND book_number = 66", "OYCB: has 65 books, expected 66"),
+    type Edit = fn(&mut Files);
+    let cases: [(Edit, &str); 6] = [
+        (|f| john_3_16(f, "AMP")["text"] = json!("  "), "AMP: verse 43.3.16 (John 3:16) has empty text"),
+        (|f| john_3_16(f, "KJV")["verse"] = json!(177), "KJV: verse 43.3.177: verse number out of range"),
+        (|f| f.get_mut("KJV").unwrap()["books"][42]["chapters"][2]["chapter"] = json!(22), "KJV: verse 43.22.16: John has 21 chapters"),
+        (|f| john_3_16(f, "KJV")["verse"] = json!(1), "KJV: verse 43.3.1 appears twice"),
+        (|f| drop(f.get_mut("OYCB").unwrap()["books"].as_array_mut().unwrap().pop()), "OYCB: has 65 books, expected 66"),
+        (|f| f.get_mut("OYCB").unwrap()["books"][0]["name"] = json!("Exodus"), "OYCB: book 2 is listed twice"),
     ];
-    for (sql, want) in cases {
-        let f = Fixture::new(|c| {
-            c.execute(sql, []).unwrap();
-        });
-        let err = validation_errors(f.build(&spec, &f.out("rhema.db"), None, false).unwrap_err());
-        assert!(err.contains(want), "{sql}\n→ {err}");
+    for (edit, want) in cases {
+        let f = Fixture::new(edit);
+        let err = validation_errors(f.build(&f.spec(CODES, "[]", None), &f.out("rhema.db"), None, false).unwrap_err());
+        assert!(err.contains(want), "{want}\n→ {err}");
     }
+    let f = Fixture::new(|f| f.get_mut("KJV").unwrap()["books"][0]["name"] = json!("Tobit"));
+    let err = f.build(&f.spec(CODES, "[]", None), &f.out("rhema.db"), None, false).unwrap_err().to_string();
+    assert!(err.contains("unknown book \"Tobit\""), "{err}");
 }
 
 #[test]
 fn listed_omission_placeholders_may_be_empty() {
-    let f = Fixture::new(|c| {
-        c.execute("UPDATE verses SET text = '' WHERE translation_id = 1 AND book_number = 43 AND verse = 16", []).unwrap();
-    });
+    let f = Fixture::new(|f| john_3_16(f, "AMP")["text"] = json!(""));
     let out = f.out("rhema.db");
-    f.build(&spec_json(SPEC_CODES, r#"["43.3.16"]"#, None), &out, None, false).unwrap();
+    f.build(&f.spec(CODES, r#"["43.3.16"]"#, None), &out, None, false).unwrap();
     let db = BibleDb::open(&out).unwrap();
     let amp = db.load_translation(&code("AMP")).unwrap();
     assert_eq!(amp.text(r(43, 3, 16)), None, "placeholder is never shown as text");
@@ -249,15 +234,12 @@ fn listed_omission_placeholders_may_be_empty() {
 
 #[test]
 fn text_is_nfc_normalised() {
-    let f = Fixture::new(|c| {
-        c.execute(
-            "UPDATE verses SET text = ?1 WHERE translation_id = 2 AND book_number = 1 AND chapter = 1",
-            ["Ní ìbe\u{0323}\u{0300}re\u{0323}\u{0300} O\u{0323}lo\u{0323}\u{0301}run"],
-        )
-        .unwrap();
+    let f = Fixture::new(|f| {
+        f.get_mut("OYCB").unwrap()["books"][0]["chapters"][0]["verses"][0]["text"] =
+            json!("Ní ìbe\u{0323}\u{0300}re\u{0323}\u{0300} O\u{0323}lo\u{0323}\u{0301}run");
     });
     let out = f.out("rhema.db");
-    let rep = f.build(&spec_json(SPEC_CODES, "[]", None), &out, None, false).unwrap();
+    let rep = f.build(&f.spec(CODES, "[]", None), &out, None, false).unwrap();
     assert_eq!(rep.normalized.iter().find(|(c, _)| c == "OYCB").unwrap().1, 1);
     let db = BibleDb::open(&out).unwrap();
     let text = db.load_translation(&code("OYCB")).unwrap().text(r(1, 1, 1)).unwrap();
@@ -273,7 +255,7 @@ fn cross_references_are_imported_with_ranges_and_pinned() {
     let text = "From Verse\tTo Verse\tVotes\t#test\nGen.1.1\tPs.96.5\t59\nGen.1.1\tJohn.1.1-John.1.3\t361\nGen.1.1\tRev.4.11\t-1\n";
     std::fs::write(&xf, text).unwrap();
     let out = f.out("rhema.db");
-    let rep = f.build(&spec_json(SPEC_CODES, "[]", Some(&crate::sha256_hex(text.as_bytes()))), &out, Some(xf.clone()), false).unwrap();
+    let rep = f.build(&f.spec(CODES, "[]", Some(&crate::sha256_hex(text.as_bytes()))), &out, Some(xf.clone()), false).unwrap();
     assert_eq!(rep.cross_references, 3);
     let db = BibleDb::open(&out).unwrap();
     assert_eq!(db.manifest().cross_references_sha256.as_deref(), Some(crate::sha256_hex(text.as_bytes()).as_str()));
@@ -282,7 +264,7 @@ fn cross_references_are_imported_with_ranges_and_pinned() {
     assert_eq!((x[0].start(), x[0].end(), x[0].votes), (r(43, 1, 1), r(43, 1, 3), 361));
 
     // A changed file is rejected with both hashes.
-    let err = f.build(&spec_json(SPEC_CODES, "[]", Some(&"0".repeat(64))), &f.out("other.db"), Some(xf), false).unwrap_err();
+    let err = f.build(&f.spec(CODES, "[]", Some(&"0".repeat(64))), &f.out("other.db"), Some(xf), false).unwrap_err();
     assert!(matches!(&err, BuildError::HashMismatch { expected, .. } if expected == &"0".repeat(64)), "{err}");
     assert!(err.to_string().contains(&crate::sha256_hex(text.as_bytes())));
 }
@@ -293,47 +275,8 @@ fn stale_temp_files_are_removed() {
     let out = f.out("rhema.db");
     std::fs::create_dir_all(out.parent().unwrap()).unwrap();
     std::fs::write(out.parent().unwrap().join(".rhema-build-1-dead.db"), b"partial").unwrap();
-    f.build(&spec_json(SPEC_CODES, "[]", None), &out, None, false).unwrap();
+    f.build(&f.spec(CODES, "[]", None), &out, None, false).unwrap();
     assert!(temps_in(out.parent().unwrap()).is_empty());
-}
-
-#[test]
-fn a_non_empty_legacy_wal_is_refused() {
-    let f = Fixture::new(|_| {});
-    std::fs::write(format!("{}-wal", f.legacy.display()), b"pending pages").unwrap();
-    let err = f.build(&spec_json(SPEC_CODES, "[]", None), &f.out("rhema.db"), None, false).unwrap_err();
-    assert!(err.to_string().contains("non-empty -wal"), "{err}");
-}
-
-/// A source that delivers the same code twice (a future reader with two files for one code).
-struct Twice(PathBuf);
-
-impl crate::Source for Twice {
-    fn kind(&self) -> crate::SourceKind {
-        crate::SourceKind::LegacyDb
-    }
-    fn load(&self) -> Result<Vec<crate::SourceTranslation>, BuildError> {
-        let mut all = LegacyDb::new(&self.0).load()?;
-        let mut again = all.iter().find(|t| t.code == "KJV").cloned().expect("KJV in the fixture");
-        for v in &mut again.verses {
-            v.text = format!("other {}", v.text);
-        }
-        all.push(again);
-        Ok(all)
-    }
-}
-
-#[test]
-fn a_code_delivered_twice_by_the_source_fails() {
-    // DATA-01: nothing is skipped silently. The second KJV used to be dropped without a word,
-    // and which of the two was built depended on the source's order.
-    let f = Fixture::new(|_| {});
-    let out = f.out("rhema.db");
-    let src = Twice(f.legacy.clone());
-    let e = build(&BuildOptions { source: &src, spec_text: &spec_json(SPEC_CODES, "[]", None), cross_references: None, out: out.clone(), force: false })
-        .unwrap_err();
-    assert!(validation_errors(e).contains("KJV: delivered 2 times by the source"));
-    assert!(!out.exists());
 }
 
 #[test]

@@ -45,18 +45,15 @@ impl Errors {
 }
 
 pub fn validate(spec: &TranslationSpec, t: SourceTranslation) -> Result<ValidTranslation, BuildError> {
-    let mut e = Errors { code: t.code.clone(), list: Vec::new() };
-    let code = match TranslationCode::new(&t.code) {
-        Ok(c) if c.as_str() == t.code => Some(c),
+    let mut e = Errors { code: spec.code.clone(), list: Vec::new() };
+    let code = match TranslationCode::new(&spec.code) {
+        Ok(c) if c.as_str() == spec.code => Some(c),
         _ => {
             e.push("is not a valid uppercase translation code");
             None
         }
     };
-    if !t.language.eq_ignore_ascii_case(&spec.language) {
-        e.push(format_args!("language is {:?}, spec says {:?}", t.language, spec.language));
-    }
-    if t.title.trim().is_empty() {
+    if spec.title.trim().is_empty() {
         e.push("has no title");
     }
 
@@ -147,15 +144,15 @@ pub fn validate(spec: &TranslationSpec, t: SourceTranslation) -> Result<ValidTra
     }
     verses.sort_by_key(|a| (a.0, a.1, a.2));
     Ok(ValidTranslation {
-        code: code.ok_or_else(|| BuildError::Validation(vec![format!("{}: invalid code", t.code)]))?,
-        title: t.title.nfc().collect(),
-        native_title: t.native_title.map(|s| s.nfc().collect()),
-        language: t.language,
-        license: t.license,
-        public_domain: t.public_domain,
+        code: code.ok_or_else(|| BuildError::Validation(vec![format!("{}: invalid code", spec.code)]))?,
+        title: spec.title.nfc().collect(),
+        native_title: spec.native_title.as_ref().map(|s| s.nfc().collect()),
+        language: spec.language.clone(),
+        license: spec.license.clone(),
+        public_domain: spec.public_domain,
         books: books.into_iter().flatten().collect(),
         verses,
-        inputs: t.inputs,
+        inputs: BTreeMap::from([(spec.file.clone(), spec.sha256.to_ascii_lowercase())]),
         normalized,
     })
 }

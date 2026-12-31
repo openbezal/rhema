@@ -1,23 +1,21 @@
-//! End-to-end build from the real v0.3.x `data/rhema.db`, when it is present.
+//! End-to-end build from the real files in `data/sources`, when they are there.
 //!
-//! The legacy DB is not in git. The test looks for `$RHEMA_LEGACY_DB`, else `data/rhema.db` in
-//! the repo root or any ancestor of this crate (so it also works from a git worktree), and
-//! passes without checking anything when there is none. It is `#[ignore]`d because it builds a
-//! ~100 MB DB twice: run it with
-//! `cargo test -p bible-build --release --test legacy_db -- --ignored --nocapture`.
+//! They are not in git. The test looks for `$RHEMA_BIBLES`, else `data/sources` in the repo root or
+//! any ancestor of this crate (so it also works from a git worktree), and passes without checking
+//! anything when there is none. It is `#[ignore]`d because it builds a ~100 MB DB twice: run it with
+//! `cargo test -p bible-build --release --test real_bibles -- --ignored --nocapture`.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use bible_build::legacy::LegacyDb;
-use bible_build::spec::LEGACY_SPEC;
-use bible_build::{BuildOptions, Outcome, build, sha256_file};
+use bible_build::spec::BUNDLED;
+use bible_build::{BuildOptions, Outcome, build};
 use rhema_bible::{BibleDb, VerseStore};
 use rhema_core::{PassageRef, TranslationCode, VerseLookup};
 use rusqlite::{Connection, OpenFlags};
 
 fn find_up(rel: &str) -> Option<PathBuf> {
-    Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().map(|a| a.join(rel)).find(|p| p.is_file())
+    Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().map(|a| a.join(rel)).find(|p| p.exists())
 }
 
 fn code(s: &str) -> TranslationCode {
@@ -32,19 +30,17 @@ const KJV_JOHN_3_16: &str =
 
 #[test]
 #[ignore = "builds the full Bible DB twice; run with --ignored (see module docs)"]
-fn builds_v1_db_from_legacy() {
-    let Some(legacy) = std::env::var_os("RHEMA_LEGACY_DB").map(PathBuf::from).or_else(|| find_up("data/rhema.db")) else {
-        eprintln!("legacy data/rhema.db not found; nothing to check");
+fn builds_the_whole_database() {
+    let Some(sources) = std::env::var_os("RHEMA_BIBLES").map(PathBuf::from).or_else(|| find_up("data/sources/KJV.json").and_then(|p| Some(p.parent()?.to_owned()))) else {
+        eprintln!("data/sources not found; nothing to check");
         return;
     };
     let xrefs = find_up("data/cross-refs/cross_references.txt");
-    let legacy_sha = sha256_file(&legacy).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("rhema.db");
-    let source = LegacyDb::new(&legacy);
     let opts = |out: &Path| BuildOptions {
-        source: &source,
-        spec_text: LEGACY_SPEC,
+        sources: sources.clone(),
+        spec_text: BUNDLED,
         cross_references: xrefs.clone(),
         out: out.to_owned(),
         force: false,
@@ -71,27 +67,11 @@ fn builds_v1_db_from_legacy() {
     // John 3:16 KJV is the KJV text.
     assert_eq!(kjv.text(r(43, 3, 16)).as_deref(), Some(KJV_JOHN_3_16));
 
-    // The AMP/KJV id mix-up cannot happen: in the legacy file id 1 is AMP. The new DB has no
-    // numeric translation ids at all, and KJV/AMP texts match the legacy rows selected by code.
-    let legacy_conn = Connection::open_with_flags(
-        rhema_bible::immutable_uri(&legacy).unwrap(),
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
-    )
-    .unwrap();
-    let id1: String = legacy_conn.query_row("SELECT abbreviation FROM translations WHERE id = 1", [], |r| r.get(0)).unwrap();
-    assert_eq!(id1, "AMP", "precondition: legacy id 1 is AMP");
-    let legacy_text = |abbr: &str| -> String {
-        legacy_conn
-            .query_row(
-                "SELECT v.text FROM verses v JOIN translations t ON t.id = v.translation_id
-                 WHERE t.abbreviation = ?1 AND v.book_number = 43 AND v.chapter = 3 AND v.verse = 16",
-                [abbr],
-                |r| r.get(0),
-            )
-            .unwrap()
-    };
-    assert_eq!(amp.text(r(43, 3, 16)).as_deref(), Some(legacy_text("AMP").as_str()));
-    assert_ne!(legacy_text("AMP"), KJV_JOHN_3_16);
+    // Every translation has its own words, told apart by code only.
+    assert_eq!(db.catalog().translations.len(), 12);
+    assert!(amp.text(r(43, 3, 16)).is_some_and(|t| &*t != KJV_JOHN_3_16));
+    let spanish = db.load_translation(&code("SPARV")).unwrap();
+    assert!(spanish.text(r(43, 3, 16)).unwrap().ends_with("mas tenga vida eterna."), "no stray spaces");
     let new_conn = Connection::open_with_flags(
         rhema_bible::immutable_uri(&out).unwrap(),
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
@@ -146,15 +126,12 @@ fn builds_v1_db_from_legacy() {
     assert!(yo.iter().all(|h| h.text.contains("Ọlọ́run") || h.text.to_lowercase().contains("ọlọ́run")), "{yo:?}");
     db.search_typed(r#""love" NEAR(-x)"#, &code("KJV"), 10).unwrap();
 
-    // The legacy file is never modified.
-    assert_eq!(sha256_file(&legacy).unwrap(), legacy_sha);
-
     // Determinism (DATA-06): a second build is byte-identical.
     let t = Instant::now();
     let out2 = dir.path().join("again.db");
     build(&opts(&out2)).unwrap();
     eprintln!("second build: {:.2}s", t.elapsed().as_secs_f64());
-    assert_eq!(sha256_file(&out).unwrap(), sha256_file(&out2).unwrap());
+    assert!(std::fs::read(&out).unwrap() == std::fs::read(&out2).unwrap());
     // And an identical rerun over the first output is skipped (DATA-07).
     assert_eq!(build(&opts(&out)).unwrap().outcome, Outcome::UpToDate);
 }

@@ -1,16 +1,12 @@
 //! `bible-build`: builds the bundled Bible database (06-data §1.1, §4.3).
 //!
-//! Pipeline: a [`Source`] loads translations → each is validated against its spec entry
+//! Pipeline: each translation the spec names is read from its file ([`source`]) and validated
 //! ([`validate`]) → the manifest is computed → if the existing output carries the same manifest
 //! the build is skipped → otherwise the DB is written to a temp file, checked, closed, fsynced
 //! and renamed over the output ([`write`]).
-//!
-//! v1 has one source, the legacy v0.3.x `data/rhema.db` ([`legacy::LegacyDb`]); the `Source`
-//! trait is where `ebible_vpl` and `scrollmapper_json` readers plug in.
 
 #![forbid(unsafe_code)]
 
-pub mod legacy;
 pub mod source;
 pub mod spec;
 pub mod validate;
@@ -18,7 +14,6 @@ pub mod write;
 pub mod xref;
 
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -26,7 +21,6 @@ use rhema_bible::schema::{MANIFEST_KEY, MANIFEST_VERSION, Manifest, ManifestTran
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use sha2::{Digest, Sha256};
 
-pub use source::{Source, SourceKind, SourceTranslation};
 pub use spec::Spec;
 
 /// `tool` field of the manifest.
@@ -60,23 +54,10 @@ fn hex(d: &[u8]) -> String {
     d.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub fn sha256_file(path: &Path) -> Result<String, BuildError> {
-    let mut f = std::fs::File::open(path).map_err(|e| BuildError::Input(format!("{}: {e}", path.display())))?;
-    let mut h = Sha256::new();
-    let mut buf = vec![0u8; 1 << 20];
-    loop {
-        let n = f.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        h.update(&buf[..n]);
-    }
-    Ok(hex(&h.finalize()))
-}
-
 /// What to build.
 pub struct BuildOptions<'a> {
-    pub source: &'a dyn Source,
+    /// The folder with the files the spec names.
+    pub sources: PathBuf,
     /// Spec JSON text; its sha256 goes into the manifest.
     pub spec_text: &'a str,
     pub cross_references: Option<PathBuf>,
@@ -129,7 +110,7 @@ pub fn build(opts: &BuildOptions<'_>) -> Result<BuildReport, BuildError> {
     let spec = Spec::parse(opts.spec_text)?;
 
     let t0 = Instant::now();
-    let mut loaded = opts.source.load()?;
+    let loaded = spec.translations.iter().map(|t| source::load(&opts.sources, t)).collect::<Result<Vec<_>, _>>()?;
     let xref_input = match &opts.cross_references {
         Some(p) => {
             let bytes = std::fs::read(p).map_err(|e| BuildError::Input(format!("{}: {e}", p.display())))?;
@@ -146,27 +127,12 @@ pub fn build(opts: &BuildOptions<'_>) -> Result<BuildReport, BuildError> {
     };
     let load = t0.elapsed();
 
-    // DATA-01: a source translation without a spec, or a spec without its translation, fails.
+    // Every problem of every translation is reported at once; nothing is skipped (DATA-01).
     let t1 = Instant::now();
     let mut errors = Vec::new();
-    for t in &loaded {
-        if !spec.translations.iter().any(|s| s.code == t.code) {
-            errors.push(format!("{}: in the source but not in the spec", t.code));
-        }
-    }
-    for s in &spec.translations {
-        let n = loaded.iter().filter(|t| t.code == s.code).count();
-        if n > 1 {
-            errors.push(format!("{}: delivered {n} times by the source", s.code));
-        }
-    }
     let mut valid = Vec::new();
-    for s in &spec.translations {
-        let Some(i) = loaded.iter().position(|t| t.code == s.code) else {
-            errors.push(format!("{}: in the spec but not in the source", s.code));
-            continue;
-        };
-        match validate::validate(s, loaded.swap_remove(i)) {
+    for (t, source) in spec.translations.iter().zip(loaded) {
+        match validate::validate(t, source) {
             Ok(v) => valid.push(v),
             Err(BuildError::Validation(list)) => errors.extend(list),
             Err(e) => return Err(e),
