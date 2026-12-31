@@ -220,3 +220,116 @@ fn rc_95() {
         assert_eq!(reading(&s), Some("JHN 3:16".into()));
     }
 }
+
+/// Coming back to a passage with the chapter said first must leave the book read in between.
+#[test]
+fn rc_96() {
+    for back in [
+        "Come back to chapter 18 of 1st Kings",
+        "Now chapter 18 in the book of 1 Kings",
+        "Back to chapter eighteen, of First Kings.",
+    ] {
+        let mut s = after("Matthew 6:24");
+        assert!(d(&next(&mut s, back)).is_empty(), "{back}");
+        assert_eq!(
+            d(&next(&mut s, "reading here from verse 22")),
+            v(&["1KI 18:22"]),
+            "{back}"
+        );
+        // Long after the return, a verse alone still belongs to it.
+        let t = s.clock.now_ms() + 60_000;
+        assert_eq!(d(&s.at(t).say("look at verse 30")), v(&["1KI 18:30"]));
+    }
+    for (text, want) in [
+        ("chapter 18 of 1 Kings, verse 22", "1KI 18:22"),
+        ("chapter 18 of 1 Kings and verse 22", "1KI 18:22"),
+        ("chapter 18 verse 22 of 1 Kings", "1KI 18:22"),
+        ("verse 22 of chapter 18 of 1 Kings", "1KI 18:22"),
+        ("verses 22 to 24 of chapter 18 of 1 Kings", "1KI 18:22-24"),
+    ] {
+        let mut s = after("Matthew 6:24");
+        assert_eq!(d(&next(&mut s, text)), v(&[want]), "{text}");
+    }
+}
+
+/// A chapter said before a book that has its own chapter stays where it was.
+#[test]
+fn rc_97() {
+    assert_eq!(
+        one("We left chapter 2, in Mark 5 verse 3 he says"),
+        v(&["MRK 5:3"])
+    );
+    let mut s = after("Romans 8:28");
+    assert_eq!(d(&next(&mut s, "verse 5 of chapter 9")), v(&["ROM 9:5"]));
+}
+
+/// Counting aloud reaches us number by number; the first two are not a chapter and verse.
+#[test]
+fn rc_98() {
+    let mut s = after("1 Thessalonians 5:24");
+    let mut all = d(&partial_next(&mut s, "1 2"));
+    all.extend(d(&partial_next(&mut s, "1 2 3")));
+    all.extend(d(&next(&mut s, "1 2 3 go.")));
+    assert!(all.is_empty(), "{all:?}");
+    // A real correction still lands when the sentence ends.
+    let mut s = after("Revelation 20:2");
+    assert!(d(&partial_next(&mut s, "22 20")).is_empty());
+    assert_eq!(d(&next(&mut s, "22 20.")), v(&["REV 22:20"]));
+}
+
+/// Speech-to-text cuts "verse six" in two; the number that opens the next result finishes it.
+#[test]
+fn rc_99() {
+    for (first, then, want) in [
+        (
+            "feeding them. Look at verse",
+            "six. And he said go",
+            "1KI 18:6",
+        ),
+        ("Look at verse", "31, and he took 12 stones", "1KI 18:31"),
+        (
+            "we are reading from verse",
+            "31 and he took 12 stones",
+            "1KI 18:31",
+        ),
+        ("we read verses", "31 to 33", "1KI 18:31-33"),
+    ] {
+        let mut s = after("1 Kings 18:3");
+        let t = s.clock.now_ms() + 60_000;
+        assert!(d(&s.at(t).say(first)).is_empty(), "{first}");
+        assert_eq!(d(&next(&mut s, then)), v(&[want]), "{first} | {then}");
+    }
+    // Shown on the first partial that holds it, and once.
+    let mut s = after("1 Kings 18:3");
+    next(&mut s, "Look at verse");
+    assert_eq!(d(&partial_next(&mut s, "six. And he")), v(&["1KI 18:6"]));
+    assert!(d(&next(&mut s, "six. And he said go")).is_empty());
+    // Talk about a verse, a finished sentence, a pause, a sentence between, or no context.
+    for first in [
+        "I love that verse",
+        "in this verse",
+        "Look at the next verse",
+        "read verse.",
+    ] {
+        let mut s = after("1 Kings 18:3");
+        next(&mut s, first);
+        assert!(d(&next(&mut s, "3 things stand out")).is_empty(), "{first}");
+    }
+    let mut s = after("1 Kings 18:3");
+    next(&mut s, "Look at verse");
+    let t = s.clock.now_ms() + 11_000;
+    assert!(d(&s.at(t).say("6 men came")).is_empty());
+    let mut s = after("1 Kings 18:3");
+    next(&mut s, "Look at verse");
+    next(&mut s, "are you there");
+    assert!(d(&next(&mut s, "6 men came")).is_empty());
+    assert!(steps(&["Look at verse", "6 men came"]).concat().is_empty());
+    // A numbered book is still a book.
+    let mut s = after("1 Kings 18:3");
+    next(&mut s, "Look at verse");
+    assert_eq!(d(&next(&mut s, "1 Peter 2:3")), v(&["1PE 2:3"]));
+    // So is a chapter that brings its own verse.
+    let mut s = after("1 Kings 18:3");
+    next(&mut s, "Look at verse");
+    assert_eq!(d(&next(&mut s, "19 verse 4")), v(&["1KI 19:4"]));
+}

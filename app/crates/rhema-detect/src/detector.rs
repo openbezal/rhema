@@ -193,6 +193,8 @@ pub struct Detector {
     last_partial: Option<(u64, String)>,
     partial_cards: Option<(u64, Vec<Passage>)>,
     finalized: VecDeque<u64>,
+    /// When a final ended on "verse" with its number still to come (DET-43a).
+    verse_open: Option<Millis>,
 }
 
 impl Detector {
@@ -213,6 +215,7 @@ impl Detector {
             last_partial: None,
             partial_cards: None,
             finalized: VecDeque::new(),
+            verse_open: None,
         }
     }
 
@@ -248,6 +251,7 @@ impl Detector {
         self.last_partial = None;
         self.partial_cards = None;
         self.finalized.clear();
+        self.verse_open = None;
     }
 
     /// Handle one input; paraphrase work is returned for the search worker.
@@ -367,7 +371,13 @@ impl Detector {
             bible: &*bible,
             primary: &primary,
         };
-        let analysis = parse::analyse(&toks, &validator);
+        let verse_open = self
+            .verse_open
+            .is_some_and(|at| now.saturating_sub(at) <= reading::EXPECT_MS);
+        let analysis = parse::analyse(&toks, verse_open, &validator);
+        if t.is_final {
+            self.verse_open = parse::ends_open(&toks).then_some(now);
+        }
         let w = self.settings.windows;
 
         let resolved = if t.is_final {
@@ -570,4 +580,76 @@ pub fn is_follow(ev: &DetectionEvent) -> bool {
             ..
         })
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clock::ManualClock;
+    use crate::testing::FixtureBible;
+
+    /// Five minutes of a service: citations, bare verses, names, everyday words, counting.
+    const BLOCK: &[(Millis, &str)] = &[
+        (0, "Turn to 1 Kings chapter 18 verse 1"),
+        (20_000, "Obadiah was the governor in Jesus name"),
+        (30_000, "it's like those other people"),
+        (60_000, "Look at verse 6 and he said to Obadiah go"),
+        (90_000, "3.5 years without rain"),
+        (100_000, "come to verse"),
+        (103_000, "7. And he met him"),
+        (130_000, "what is said in Matthew chapter 6 and verse 24"),
+        (160_000, "Come back to chapter 18 of 1st Kings"),
+        (166_000, "reading from verse 2"),
+        (220_000, "point number 3, say it 1 2 3 go"),
+        (240_000, "James chapter 5 reading from verse 17"),
+    ];
+
+    /// The last hour of a long service behaves like the first, and holds no more (DET-113).
+    #[test]
+    fn two_hours_change_nothing_and_grow_nothing() {
+        let kjv = TranslationCode::new("KJV").expect("code");
+        let clock = ManualClock::new();
+        let mut d = Detector::new(
+            Arc::new(FixtureBible::default()),
+            Arc::new(clock.clone()),
+            Settings::new(kjv),
+        );
+        let mut utterance = 0;
+        let mut first: Option<Vec<DetectionEvent>> = None;
+        for block in 0..24 {
+            let mut events = Vec::new();
+            for (offset, text) in BLOCK {
+                utterance += 1;
+                let words: Vec<&str> = text.split(' ').collect();
+                for n in 1..=words.len() + 1 {
+                    clock.set(block * 300_000 + offset + 200 * n as Millis);
+                    let out = d.handle(Input::Transcript(Transcript {
+                        session: SessionRev::default(),
+                        run: RunId::default(),
+                        utterance,
+                        seq: n as u32,
+                        text: words[..n.min(words.len())].join(" "),
+                        is_final: n > words.len(),
+                    }));
+                    events.extend(out.events.into_iter().map(|e| e.event));
+                    assert!(d.recent.len() <= 8, "recent {}", d.recent.len());
+                    assert!(d.finalized.len() <= 32);
+                    assert!(d.ctx.history.len() <= direct::HISTORY);
+                    assert!(d.reading.buffered_bytes() <= reading::BUFFER_BYTES);
+                }
+            }
+            let books: Vec<u8> = events
+                .iter()
+                .filter_map(|e| match e {
+                    DetectionEvent::Direct(c) => Some(c.passage.book),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(books, [11, 11, 11, 40, 11, 59], "block {block}");
+            match &first {
+                None => first = Some(events),
+                Some(f) => assert_eq!(&events, f, "block {block}"),
+            }
+        }
+    }
 }
