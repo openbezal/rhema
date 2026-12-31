@@ -479,3 +479,45 @@ fn the_real_hymnals_come_in_with_one_click() {
     }
     assert!(!rt.state.songs.library.books.is_empty());
 }
+
+#[test]
+fn a_song_is_picked_from_a_singers_list() {
+    let home = Home::new();
+    let mut rt = desk(&home);
+    click(&mut rt, "find-online-open");
+    click(&mut rt, "find-by-1");
+    // Nobody is picked by a filter that leaves the singer out.
+    rt.update(|s, _| {
+        let Mode::Find(f) = &mut s.songs.mode else { panic!("not finding") };
+        f.singers.as_mut().unwrap().filter = TextEdit::new("sinach");
+    });
+    settle(&mut rt);
+    let (name, title) = {
+        let Mode::Find(f) = &rt.state.songs.mode else { panic!("not finding") };
+        let b = f.singers.as_ref().unwrap();
+        (b.singer().unwrap().name.clone(), b.songs()[0].title.clone())
+    };
+    assert_eq!(name, "Sinach");
+    // Picked without the network: the answer is given here.
+    rt.update(|s, _| {
+        let Mode::Find(f) = &mut s.songs.mode else { panic!("not finding") };
+        let b = f.singers.as_mut().unwrap();
+        b.wanted = Some(b.singer().unwrap().wanted(b.songs()[0]));
+        songs::receive(s, SongEvent::Found(Ok(Vec::new())));
+    });
+    settle(&mut rt);
+    click(&mut rt, "back-to-singer");
+    assert!(rt.find("title-0").is_some(), "back on the singer's songs");
+
+    rt.update(|s, _| {
+        let Mode::Find(f) = &mut s.songs.mode else { panic!("not finding") };
+        let b = f.singers.as_mut().unwrap();
+        b.wanted = Some(b.singer().unwrap().wanted(b.songs()[0]));
+        songs::receive(s, SongEvent::Found(Ok(Vec::new())));
+    });
+    settle(&mut rt);
+    click(&mut rt, "find-paste");
+    let e = rt.state.songs.editing().expect("a new song to paste words into");
+    assert_eq!((e.title.text.as_str(), e.singer.text.as_str()), (title.as_str(), "Sinach"));
+    assert_eq!(shown(&rt.state), None);
+}

@@ -125,3 +125,21 @@ pub fn find(s: &mut AppState) {
     ];
     songs::receive(s, SongEvent::Found(Ok(all)));
 }
+
+pub fn singers(s: &mut AppState) {
+    show(s);
+    s.songs.mode = Mode::Find(Box::default());
+    songs::find_by(s, 1);
+    let at = rhema_songs::singers::all().iter().position(|a| a.name == "Hillsong").unwrap_or(0);
+    songs::pick_singer(s, at);
+}
+
+/// A song picked from a singer's list that nobody has the words of.
+pub fn no_words(s: &mut AppState) {
+    singers(s);
+    let first = rhema_songs::singers::all().iter().find(|a| a.name == "Hillsong").and_then(|a| a.songs.first());
+    if let Some(first) = first {
+        songs::pick_title(s, first);
+        songs::receive(s, SongEvent::Found(Ok(Vec::new())));
+    }
+}
