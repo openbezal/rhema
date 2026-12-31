@@ -21,6 +21,7 @@ rhema-core = { path = "crates/rhema-core" }
 rhema-bible = { path = "crates/rhema-bible" }
 rhema-detect = { path = "crates/rhema-detect" }
 rhema-audio = { path = "crates/rhema-audio" }
+rhema-songs = { path = "crates/rhema-songs" }
 rhema-stt = { path = "crates/rhema-stt" }
 rhema-store = { path = "crates/rhema-store" }
 rhema-remote = { path = "crates/rhema-remote" }

@@ -1,0 +1,36 @@
+[package]
+name = "rhema-songs"
+description = "Song library engine: lyrics parser, arrangements, storage, search, import and find online."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+unicode-normalization = "0.1.26"
+memchr = "2"
+uuid = { version = "1.30.0", default-features = false, features = ["std", "v4", "serde"] }
+time = { version = "0.3.55", default-features = false, features = ["std"] }
+# Song files (.rhemasongs) are zip archives; flate2 supplies the pure-Rust deflate.
+zip = { version = "4.6.1", default-features = false, features = ["deflate-flate2"] }
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+# OpenLyrics. Refuses DTDs by default, so no entity can be declared at all.
+roxmltree = { version = "0.21.3", default-features = false, features = ["std"] }
+# Find online: HTTP/1.1 over the TLS stack rhema-stt already uses. Dropping the future closes
+# the connection, which is what makes a search really cancellable.
+hyper = { version = "1.13.1", default-features = false, features = ["client", "http1"] }
+tokio = { version = "1.55.1", features = ["rt", "time", "net", "io-util", "macros", "sync"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "tls12", "std", "logging"] }
+rustls-platform-verifier = "0.7.1"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.55.1", features = ["rt", "time", "macros", "test-util"] }
+
+[lints]
+workspace = true
