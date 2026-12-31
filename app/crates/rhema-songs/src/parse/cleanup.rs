@@ -210,7 +210,6 @@ const METADATA_KEYS: &[&str] = &[
     "capo",
     "tempo",
     "bpm",
-    "artist",
     "genre",
     "time signature",
     "release date",

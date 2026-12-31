@@ -22,7 +22,7 @@ use tokio::time::Instant;
 pub use http::LrcLib;
 
 use crate::fold::fold;
-use crate::model::Song;
+use crate::model::{Song, limits};
 use crate::parse::{ParseOptions, Parsed, name_parts, normalise, plain_from_synced};
 
 /// Wait this long after the last keystroke before searching (SONG-123).
@@ -103,7 +103,10 @@ impl Found {
     /// A new song from the corrected draft. The artist sings it but may not have written it, so
     /// the author and copyright stay empty until the operator fills them in (SONG-125).
     pub fn into_song(&self, draft: &Parsed) -> Song {
-        Song::new(&self.title, draft)
+        let mut song = Song::new(&self.title, draft);
+        let singer = self.artist.chars().take(limits::TITLE_CHARS).collect();
+        song.credits.singer = Some(singer).filter(|s: &String| !s.is_empty());
+        song
     }
 }
 

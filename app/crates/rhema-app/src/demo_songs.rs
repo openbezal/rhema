@@ -39,7 +39,14 @@ pub fn show(s: &mut AppState) {
         song("New Every Morning", "New every morning, new every day,\nYour kindness goes before me", "Sample words", None),
         song("Joy in the Morning", "[Verse 1]\nJoy in the morning, peace in the night,\nwe rest in the love of the Father", "Sample words", Some("88")),
     ];
+    let mut same = song("New Every Morning", "The night is gone, the morning sings,\nwe wake beneath Your wings", "Ada Obi", None);
+    same.credits.authors.push("Femi Cole".into());
+    same.credits.singer = Some("Harbour Choir".into());
+    let mut unknown = song("New Every Morning", "Every morning brings a song", "", None);
+    unknown.credits.authors.clear();
     let mut index = SearchIndex::default();
+    index.put(&same);
+    index.put(&unknown);
     set.iter().for_each(|x| index.put(x));
     let mut entries: Vec<PlaylistEntry> = set
         .iter()

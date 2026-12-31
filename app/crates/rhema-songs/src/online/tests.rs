@@ -89,6 +89,8 @@ async fn results_have_words_and_parts() {
     let song = found[0].into_song(&draft);
     song.check().unwrap();
     assert_eq!(song.groups()[1].name, "Refrain");
+    assert_eq!(song.credits.singer.as_deref(), Some("The Test Choir"));
+    assert!(song.credits.authors.is_empty(), "the singer may not have written it");
     assert!(song.credits.is_missing());
 }
 

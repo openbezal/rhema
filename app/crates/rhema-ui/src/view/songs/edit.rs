@@ -134,14 +134,15 @@ pub fn panel(s: &AppState, e: &Editor, width: f32) -> El {
     }
     let slides = col().w(half).min_h(0.0).gap(sp::S2).child(head).child(slides);
 
-    let quarter = ((inner - 3.0 * sp::S2) / 4.0).floor();
-    let detail = |label: &str, f: El| col().w(quarter).gap(sp::S1).child(text(label.to_owned()).font(ty::META).color(t.mute)).child(f);
+    let part = ((inner - 4.0 * sp::S2) / 5.0).floor();
+    let detail = |label: &str, f: El| col().w(part).gap(sp::S1).child(text(label.to_owned()).font(ty::META).color(t.mute)).child(f);
     let done = |_: &mut AppState, tx: &mut rune::Tx| tx.blur();
     let details = row()
         .px(sp::S4)
         .py(sp::S4)
         .gap(sp::S2)
-        .child(detail("Author", field("song-author", "Author", &e.author, "", edit_of!(author), done)))
+        .child(detail("Singer", field("song-singer", "Singer", &e.singer, "", edit_of!(singer), done)))
+        .child(detail("Writers", field("song-author", "Writers", &e.author, "", edit_of!(author), done)))
         .child(detail("Hymn number", field("song-hymn", "Hymn number", &e.hymn, "", edit_of!(hymn), done)))
         .child(detail("CCLI number", field("song-ccli", "CCLI number", &e.ccli, "", edit_of!(ccli), done)))
         .child(detail("Copyright", field("song-copyright", "Copyright", &e.copyright, "", edit_of!(copyright), done)));

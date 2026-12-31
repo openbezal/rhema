@@ -343,6 +343,28 @@ fn find_online_reaches_the_real_site() {
     until(&mut rt, "it is in the library", |s| s.songs.total() == 1);
 }
 
+#[test]
+fn a_song_found_online_keeps_its_singer_so_it_can_be_told_apart() {
+    let home = Home::new();
+    let mut rt = desk(&home);
+    add_song(&mut rt, "River Song", WORDS);
+    click(&mut rt, "find-online-open");
+    let words = "The river runs beside the road\nAnd never asks its way".to_owned();
+    let found = rhema_songs::online::Found { id: 1, title: "River Song".into(), artist: "Harbour Choir".into(), album: None, words, parts: 1 };
+    rt.update(|s, _| songs::receive(s, SongEvent::Found(Ok(vec![found]))));
+    settle(&mut rt);
+    click(&mut rt, "find-add");
+    until(&mut rt, "it is saved", |s| s.songs.total() == 2);
+    rt.update(|s, _| s.songs.search = TextEdit::new("river song"));
+    settle(&mut rt);
+    let mut by: Vec<_> = rt.state.songs.page.hits.iter().map(|h| h.by.as_ref().map(|b| b.text.clone())).collect();
+    by.sort();
+    assert_eq!(by, [None, Some("Harbour Choir".into())]);
+    rt.update(|s, _| songs::edit_open(s));
+    let editor = rt.state.songs.editing().unwrap();
+    assert_eq!((editor.singer.text.as_str(), editor.author.text.as_str()), ("Harbour Choir", ""));
+}
+
 /// Two made-up hymnals where Rhema looks for them. `words` is hymn 1 of the first book.
 fn put_hymnals(home: &Home, words: &str) {
     use rhema_songs::exchange::{Book, ReadOptions, SourceFile, Sources, read_files};

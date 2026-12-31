@@ -334,15 +334,20 @@ fn hit(s: &AppState, h: &Hit) -> El {
     let key = format!("song-{id}");
     let hovered = s.ui.hovered.as_deref() == Some(key.as_str());
     let opened = s.songs.open.as_ref().is_some_and(|o| o.stored.song.id == id);
-    let under = match (&h.line, h.matched) {
-        (Some(line), Matched::Lyrics | Matched::Words) => Some(marked(line, ty::META, t.mute)),
-        _ => h.author.clone().or_else(|| h.book.clone()).map(|a| text(a).font(ty::META).color(t.mute).truncate()),
+    let sung = h.line.as_ref().filter(|_| matches!(h.matched, Matched::Lyrics | Matched::Words));
+    // Who sings and wrote it, on every row: songs often share a title. Without a name, the book when several
+    // are listed, or how the song begins.
+    let book = h.book.as_ref().filter(|_| s.songs.book.is_none());
+    let plain = |words: &String| text(words.clone()).font(ty::META).color(t.mute).truncate();
+    let by = match (&h.by, book) {
+        (Some(a), _) => Some(marked(a, ty::META, t.soft)),
+        (None, Some(b)) => Some(plain(b)),
+        (None, None) if sung.is_none() => h.opening.as_ref().map(plain),
+        (None, None) => None,
     };
     let title = marked(&Marked { text: h.title.text.clone(), ranges: Vec::new() }, ty::BASE_STRONG, t.ink);
     let mut words = col().grow(1.0).shrink().min_w(0.0).child(title);
-    if let Some(u) = under {
-        words = words.child(u);
-    }
+    words = words.children(by).children(sung.map(|l| marked(l, ty::META, t.mute)));
     let mut line = row().key(key.clone()).role("listitem").label(h.title.text.clone()).gap(sp::S2).px(sp::S2).py(6.0).min_h(48.0).radius(r::MD).items_center().child(words);
     if hovered {
         line = line.child(tool(format!("add-{id}"), &icons::PLUS, "Add to the playlist").on_press(move |s: &mut AppState| songs::add_to_playlist(s, id)));

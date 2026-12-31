@@ -223,6 +223,7 @@ impl Song {
                 to.clone_from(from);
             }
         };
+        fill(&mut c.singer, &f.singer);
         fill(&mut c.copyright, &f.copyright);
         fill(&mut c.ccli_number, &f.ccli_number);
         fill(&mut c.publisher, &f.publisher);
@@ -580,6 +581,7 @@ impl Song {
             .iter()
             .chain(&self.topics)
             .chain(&self.credits.authors)
+            .chain(&self.credits.singer)
             .chain(&self.credits.copyright)
             .chain(&self.credits.publisher)
             .chain(&self.credits.ccli_number)

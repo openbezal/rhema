@@ -19,6 +19,7 @@ pub struct Editor {
     pub title: TextEdit,
     pub words: TextEdit,
     pub author: TextEdit,
+    pub singer: TextEdit,
     pub hymn: TextEdit,
     pub ccli: TextEdit,
     pub copyright: TextEdit,
@@ -40,6 +41,7 @@ impl Editor {
             title: TextEdit::new(song.title.clone()),
             words: TextEdit::new(song.lyrics.clone()),
             author: TextEdit::new(c.authors.join(", ")),
+            singer: field(c.singer.as_ref()),
             hymn: TextEdit::new(c.hymn.as_ref().map(HymnNumber::label).unwrap_or_default()),
             ccli: field(c.ccli_number.as_ref()),
             copyright: field(c.copyright.as_ref()),
@@ -63,6 +65,7 @@ impl Editor {
         let typed = |t: &TextEdit| Some(t.text.trim().to_owned()).filter(|t| !t.is_empty());
         song.title = self.title.text.trim().to_owned();
         song.credits.authors = self.author.text.split(',').map(|a| a.trim().to_owned()).filter(|a| !a.is_empty()).collect();
+        song.credits.singer = typed(&self.singer);
         song.credits.ccli_number = typed(&self.ccli);
         song.credits.copyright = typed(&self.copyright);
         let was = self.start.credits.hymn.as_ref();
@@ -106,6 +109,7 @@ impl Editor {
         };
         fill(&mut self.title, parsed.title.clone());
         fill(&mut self.author, Some(self.song.credits.authors.join(", ")).filter(|a| !a.is_empty()));
+        fill(&mut self.singer, self.song.credits.singer.clone());
         fill(&mut self.ccli, self.song.credits.ccli_number.clone());
         fill(&mut self.copyright, self.song.credits.copyright.clone());
     }

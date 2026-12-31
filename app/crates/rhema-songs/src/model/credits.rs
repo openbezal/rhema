@@ -57,6 +57,10 @@ impl HymnNumber {
 #[serde(default)]
 pub struct Credits {
     pub authors: Vec<String>,
+    /// Who is known for singing it, to tell songs with the same title apart. Not a credit: they may
+    /// not have written it. Left out when empty, so that a hymn keeps its mark (SONG-130).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub singer: Option<String>,
     /// Without the © sign: "2019 Hillside Songs".
     pub copyright: Option<String>,
     pub ccli_number: Option<String>,

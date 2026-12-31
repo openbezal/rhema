@@ -82,7 +82,10 @@ pub struct Marked {
 pub struct Hit {
     pub song: SongId,
     pub title: Marked,
-    pub author: Option<String>,
+    /// The singer, then every writer, to tell songs with the same title apart.
+    pub by: Option<Marked>,
+    /// The first line sung, for songs with neither.
+    pub opening: Option<String>,
     pub hymn: Option<HymnNumber>,
     /// The hymn book's full name, so that three different 202s can be told apart.
     pub book: Option<String>,
@@ -103,7 +106,7 @@ pub struct Page {
 struct Entry {
     id: SongId,
     title: String,
-    author: Option<String>,
+    by: Option<String>,
     hymn: Option<HymnNumber>,
     rights: Rights,
     /// Folded title first, then the folded aliases.
@@ -119,6 +122,16 @@ struct Entry {
     words: String,
     /// Where each line starts in `words`, with the line as sung.
     lines: Vec<(usize, String)>,
+}
+
+/// "Harbour Choir · Ada Obi, Femi Cole". Someone who sings what they wrote is named once.
+fn people(song: &Song) -> String {
+    let (singer, writers) = (&song.credits.singer, song.credits.authors.join(", "));
+    match singer {
+        Some(s) if writers.is_empty() || fold(s) == fold(&writers) => s.clone(),
+        Some(s) => format!("{s} \u{b7} {writers}"),
+        None => writers,
+    }
 }
 
 impl Entry {
@@ -151,14 +164,14 @@ impl Entry {
         Self {
             id: song.id,
             title: song.title.clone(),
-            author: song.credits.authors.first().cloned(),
+            by: Some(people(song)).filter(|p| !p.is_empty()),
             hymn: song.credits.hymn.clone(),
             rights: song.credits.rights,
             titles: named().map(|t| fold(t)).collect(),
             squashed: named().map(|t| squash(t)).collect(),
             ccli: squash(song.credits.ccli_number.as_deref().unwrap_or_default()),
             numbers,
-            authors: fold(&song.credits.authors.join(" ")),
+            authors: fold(&people(song)),
             topics: song.topics.iter().map(|t| fold(t)).collect(),
             topic_names: song.topics.clone(),
             words,
@@ -437,7 +450,14 @@ impl SearchIndex {
                     },
                     _ => needle.mark_words(&e.title),
                 },
-                author: e.author.clone(),
+                by: e.by.as_ref().map(|a| match matched {
+                    Matched::Author | Matched::Words => needle.mark_words(a),
+                    _ => Marked {
+                        text: a.clone(),
+                        ranges: Vec::new(),
+                    },
+                }),
+                opening: e.lines.first().map(|(_, l)| l.clone()),
                 hymn: e.hymn.clone(),
                 book: e
                     .hymn
@@ -524,6 +544,44 @@ mod tests {
 
     fn found(text: &str) -> Vec<String> {
         titles(text).into_iter().map(|t| t.0).collect()
+    }
+
+    #[test]
+    fn songs_with_the_same_title_show_who_wrote_them() {
+        let mut i = SearchIndex::default();
+        for (by, words) in [
+            (&["Ada Obi", "Femi Cole"][..], "Grace at the river"),
+            (&["Tunde Bello"][..], "Grace on the mountain"),
+            (&[][..], "Quiet is the evening"),
+        ] {
+            let mut s = song("Goodness", None, words);
+            s.credits.authors = by.iter().map(|a| (*a).to_owned()).collect();
+            i.put(&s);
+        }
+        let who = |text: &str| {
+            let hits = i.search(&Query::new(text)).hits.into_iter();
+            let mut out: Vec<_> = hits.map(|h| h.by.map(|a| a.text)).collect();
+            out.sort();
+            out
+        };
+        let (ada, tunde) = (Some("Ada Obi, Femi Cole".into()), Some("Tunde Bello".into()));
+        assert_eq!(who("goodness"), [None, ada.clone(), tunde.clone()]);
+        assert_eq!(who("grace"), [ada.clone(), tunde.clone()], "also when the words matched");
+        assert_eq!(who("goodness femi"), [ada]);
+        assert_eq!(who("goodness bello"), [tunde]);
+        let hit = &i.search(&Query::new("evening")).hits[0];
+        assert_eq!(hit.opening.as_deref(), Some("Quiet is the evening"));
+        let by = i.search(&Query::new("femi")).hits.remove(0).by.unwrap();
+        assert_eq!(&by.text[by.ranges[0].clone()], "Femi");
+
+        let mut s = song("Goodness", None, "Sung by many");
+        s.credits.singer = Some("Harbour Choir".into());
+        i.put(&s);
+        assert_eq!(i.search(&Query::new("goodness harbour")).hits[0].by.as_ref().unwrap().text, "Harbour Choir");
+        s.credits.authors = vec!["Ada Obi".into()];
+        assert_eq!(people(&s), "Harbour Choir \u{b7} Ada Obi");
+        s.credits.authors = vec!["Harbour Choir".into()];
+        assert_eq!(people(&s), "Harbour Choir");
     }
 
     #[test]

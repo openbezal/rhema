@@ -4,6 +4,7 @@
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FoundCredits {
     pub authors: Vec<String>,
+    pub singer: Option<String>,
     pub copyright: Option<String>,
     pub ccli_number: Option<String>,
     pub publisher: Option<String>,
@@ -29,6 +30,7 @@ impl FoundCredits {
                     }
                 }
             }
+            CreditLine::Singer(s) => self.singer = self.singer.take().or(Some(s)),
             CreditLine::Publisher(p) => self.publisher = self.publisher.take().or(Some(p)),
             CreditLine::PublicDomain => self.public_domain = true,
             CreditLine::Notice => {}
@@ -41,6 +43,8 @@ pub(super) enum CreditLine {
     Copyright(String),
     CcliSong(Option<String>),
     Authors(Vec<String>),
+    /// Who sings it, who may not have written it.
+    Singer(String),
     Publisher(String),
     PublicDomain,
     /// A licence notice with nothing to keep, such as the church's own licence number.
@@ -146,6 +150,9 @@ pub(super) fn credit_line(line: &str) -> Option<CreditLine> {
             "author" | "authors" | "writer" | "writers" | "songwriter" | "songwriters"
             | "composer" | "composers" | "written by" | "words" | "music" | "words and music"
             | "words & music" => return Some(CreditLine::Authors(split_authors(value))),
+            "singer" | "singers" | "artist" | "artists" | "sung by" if !value.is_empty() => {
+                return Some(CreditLine::Singer(value.to_owned()));
+            }
             "publisher" | "publishing" if !value.is_empty() => {
                 return Some(CreditLine::Publisher(value.to_owned()));
             }
@@ -211,6 +218,8 @@ mod tests {
                 names(&["Ada Obi", "Femi Cole"]),
             ),
             ("Written by Ada Obi", names(&["Ada Obi"])),
+            ("Singer: Harbour Choir", Some(Singer("Harbour Choir".into()))),
+            ("Artist: Harbour Choir", Some(Singer("Harbour Choir".into()))),
             ("Words: Ada Obi, 1779", names(&["Ada Obi"])),
             ("Public Domain", Some(PublicDomain)),
             ("Publisher: Hillside", Some(Publisher("Hillside".into()))),
