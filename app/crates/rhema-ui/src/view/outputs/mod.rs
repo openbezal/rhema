@@ -81,9 +81,9 @@ fn list(s: &AppState, w: f32) -> El {
     let header = zone_header("Outputs", None)
         .child(text(format!("{on} of {} on", o.settings.outputs.len())).font(ty::META).color(t.mute))
         .child(grow())
-        .child(add_button("add-screen", "Add screen", &icons::SCREEN, OutputKind::Display))
-        .child(add_button("add-ndi", "Add NDI feed", &icons::CAST, OutputKind::Ndi))
-        .child(add_button("add-omt", "Add OMT feed", &icons::CAST, OutputKind::Omt))
+        .child(add_button("add-screen", "Add screen", OutputKind::Display))
+        .child(add_button("add-ndi", "Add NDI feed", OutputKind::Ndi))
+        .child(add_button("add-omt", "Add OMT feed", OutputKind::Omt))
         .child(
             button(Some("Done"), None, Variant::Neutral, Size::Small).key("outputs-close").ml(sp::S2).mr(10.0).help("Back to the desk (Esc)").on_press(outputs::close),
         );
@@ -117,8 +117,17 @@ fn list(s: &AppState, w: f32) -> El {
     z.child(col().key("outputs-scroll").grow(1.0).min_h(0.0).pt(2.0).scroll(ScrollSpec::default()).child(rows))
 }
 
-fn add_button(key: &str, label: &str, glyph: &'static rune::Icon, kind: OutputKind) -> El {
-    button(Some(label), Some(glyph), Variant::Quiet, Size::Small).key(key.to_owned()).on_press(move |s: &mut AppState| outputs::add(s, kind))
+/// The icon of each type of output, on its card and on the button that adds one.
+fn glyph(kind: OutputKind) -> &'static rune::Icon {
+    match kind {
+        OutputKind::Display => &icons::SCREEN,
+        OutputKind::Ndi => &icons::CAST,
+        OutputKind::Omt => &icons::BROADCAST,
+    }
+}
+
+fn add_button(key: &str, label: &str, kind: OutputKind) -> El {
+    button(Some(label), Some(glyph(kind)), Variant::Quiet, Size::Small).key(key.to_owned()).on_press(move |s: &mut AppState| outputs::add(s, kind))
 }
 
 /// One output: its picture, name, what it is doing, and its switch.
@@ -158,7 +167,17 @@ fn card(s: &AppState, o: &OutputSpec, w: f32) -> El {
     if report.cut_off {
         about = about.child(text("Some words do not fit on this output").font(ty::META).color(t.warn).truncate());
     }
-    let mut foot = row().h(76.0).px(sp::S1).gap(sp::S2).items_center().child(about);
+    let kind = row()
+        .key(format!("output-kind-{}", id.0))
+        .w(36.0)
+        .min_w(36.0)
+        .h(36.0)
+        .radius(r::MD)
+        .fill(t.raise)
+        .items_center()
+        .justify_center()
+        .child(rune::icon(glyph(o.kind), 20.0).color(if o.enabled { t.accent } else { t.mute }));
+    let mut foot = row().h(76.0).px(sp::S1).gap(sp::S3).items_center().child(kind).child(about);
     if matches!(report.state, OutputState::Error(_)) {
         foot = foot.child(button(Some("Try again"), None, Variant::Quiet, Size::Small).key(format!("output-retry-{}", id.0)).on_press(move |s: &mut AppState| outputs::retry(s, Some(id))));
     }
