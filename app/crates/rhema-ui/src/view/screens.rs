@@ -400,7 +400,8 @@ fn following(s: &AppState) -> El {
         Follow::On(State::Unsure) => ("Not sure", "What is heard does not fit the song well. The slide stays.", t.warn),
         Follow::On(State::Lost) => ("Lost the place", "Go to the right slide, or wait until the singing fits the song again", t.warn),
     };
-    let mut line = row().gap(sp::S1).items_center();
+    // The switch ends where the words below it end.
+    let mut line = row().pr(sp::S1).gap(sp::S1).items_center();
     if how != Follow::Off {
         let state = row().key("song-following").role("status").gap(6.0).items_center().help(about).child(dot(7.0, colour)).child(text(words).font(ty::META).color(if colour == t.mute { t.mute } else { t.soft }).truncate());
         line = line.child(state);
