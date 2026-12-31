@@ -178,8 +178,9 @@ impl Draft {
             let at = |i: &usize| is.get(*i).copied().flatten();
             self.order.iter().filter_map(at).collect()
         };
-        // The file's order matters only when it is not simply every part once.
-        if labelled && !sung.iter().copied().eq(0..names.len()) {
+        // An order the file gives is kept; without one, every part once becomes the usual order.
+        let given = !self.order.is_empty() || !sung.iter().copied().eq(0..names.len());
+        if labelled && given {
             let ids: Option<Vec<_>> = sung
                 .iter()
                 .map(|i| {

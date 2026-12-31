@@ -23,6 +23,8 @@ time = { version = "0.3.55", default-features = false, features = ["std"] }
 encoding_rs = "0.8.35"
 zip = { version = "4.6.1", default-features = false, features = ["deflate-flate2"] }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+# ProPresenter keeps its words in base64.
+base64 = "0.23.1"
 # OpenLyrics. Refuses DTDs by default, so no entity can be declared at all.
 roxmltree = { version = "0.21.3", default-features = false, features = ["std"] }
 # Find online: HTTP/1.1 over the TLS stack rhema-stt already uses. Dropping the future closes
