@@ -34,6 +34,7 @@ cp "$kjv" "$stage/KJV.rhbible"
   --resource "$stage/libomt.dylib:libomt.dylib" --resource "$stage/libvmx.dylib:libvmx.dylib" \
   --resource "$stage/OMT-licence.txt:OMT-licence.txt" --sign-identity "${APPLE_SIGN_IDENTITY:--}"
 
+rm -rf "$out/app"
 if [ -n "${RHEMA_UPDATE_SEED:-}" ]; then
   tools=${RUNE_UPDATE_TOOLS:-target/tools/release}
   version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' Cargo.toml | head -1)
@@ -48,4 +49,4 @@ if [ -n "${RHEMA_UPDATE_SEED:-}" ]; then
     --sequence "$sequence" --key-file "$RHEMA_UPDATE_SEED" --out "$out/app/latest.json" \
     --target "darwin-aarch64=$out/app/$name.tar.zst" --target "macos-arm64-dmg=$out/app/$name.dmg"
 fi
-ls -l "$out" "$out"/app 2>/dev/null
+ls -lR "$out" | grep -E "dmg|zst|json"

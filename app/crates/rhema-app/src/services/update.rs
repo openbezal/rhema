@@ -27,6 +27,11 @@ const UNREACHED: &str = "The new version could not be looked for. Check the inte
 
 /// First thing in `main`: Rhema is also the program that swaps itself for the new one.
 pub fn swap_if_asked() {
+    // The updater opens a version it just fetched once, to have it ready. That one must not become
+    // a second Rhema beside the one in use.
+    if std::env::args().nth(1).is_some_and(|a| a == "--stage-warm") {
+        std::process::exit(0);
+    }
     run_if_asked_with(ApplyHostConfig::new(|| None));
 }
 
