@@ -7,6 +7,7 @@
 pub mod compositor;
 pub mod frame;
 pub mod ndi_out;
+pub mod omt_out;
 pub mod paced;
 pub mod pacing;
 pub mod pixels_sink;

@@ -1,0 +1,18 @@
+[package]
+name = "rhema-omt"
+description = "Open Media Transport runtime loader, sender and receiver (FFI isolated here)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror = { workspace = true }
+libloading = "0.8"
+
+# FFI crate: unsafe is denied by default and allowed only with #[allow(unsafe_code)] at the call site.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

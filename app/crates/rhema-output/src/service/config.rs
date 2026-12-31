@@ -15,7 +15,7 @@ use crate::sink::{SinkSnapshot, SinkState};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct OutputGen(pub u64);
 
-/// A transport factory for custom paced outputs (tests, future OMT).
+/// A transport factory for custom paced outputs (tests, OMT).
 pub type PacedFactory = Arc<dyn Fn() -> Result<Box<dyn VideoOut>, String> + Send + Sync>;
 
 /// Where an output's frames go.

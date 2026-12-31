@@ -10,6 +10,7 @@ publish.workspace = true
 rhema-core = { workspace = true }
 rhema-program = { workspace = true }
 rhema-ndi = { workspace = true }
+rhema-omt = { workspace = true }
 rune = { workspace = true }
 rune-codecs = { workspace = true }
 thiserror = { workspace = true }
