@@ -67,10 +67,11 @@ pub fn show(s: &mut AppState) {
     songs::receive(s, SongEvent::Library(library));
     songs::show_desk(s);
     songs::present(s, 3);
-    songs::step_preview(s, true);
     dispatch(s, Action::LiveSet(true), OperatorVia::Ui);
     s.songs.search = TextEdit::new("morning");
     s.ui.toast = None;
+    // The pointer is on a song, so that its buttons are in the picture.
+    s.ui.hovered = s.songs.library.songs.values().find(|x| x.song.title == "Mercy at the Dawn").map(|x| format!("song-{}", x.song.id));
 }
 
 /// Words as they come while people sing.
@@ -162,6 +163,8 @@ pub fn singers(s: &mut AppState) {
     s.songs.mode = Mode::Find(Box::default());
     songs::find_by(s, 1);
     let at = rhema_songs::singers::all().iter().position(|a| a.name == "Hillsong").unwrap_or(0);
+    songs::pick_genre(s, Some(5));
+    songs::pick_letter(s, 'H');
     songs::pick_singer(s, at);
 }
 

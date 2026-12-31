@@ -46,7 +46,7 @@ pub struct SongDesk {
     pub last: Option<CueKey>,
     /// All slides of the song on screen. They stay while another song is open on the desk.
     pub live: Arc<[SongCue]>,
-    /// Follow the singing. Off at every launch (SONG-141).
+    /// Follow the singing. Off at every launch (SONG-142).
     pub follow: bool,
     /// When Clear took a song off the screen.
     pub(super) cleared_at: Millis,
@@ -142,7 +142,7 @@ impl Core {
     }
 
     /// The singing has moved on. It never brings in another song, never undoes the operator, and
-    /// does nothing while the words are not on a screen (SONG-142, SONG-143).
+    /// does nothing while the words are not on a screen (SONG-143).
     pub(super) fn song_heard(&mut self, slide: &CueKey, seen: PresentRev) -> Outcome {
         if !self.songs.follow {
             return Outcome::NoOp("following the singing is off");

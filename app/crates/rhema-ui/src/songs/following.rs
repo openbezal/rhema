@@ -1,9 +1,9 @@
-//! Follow: the song on screen moves along with the singing (SONG-140 – SONG-151). The place in the
+//! Follow: the song on screen moves along with the singing (SONG-142 – SONG-149). The place in the
 //! song is found by [`rhema_songs::following`]; `Core` has the last word on every move.
 
 use std::sync::Arc;
 
-use rhema_core::{Input, Outcome, Segment, SongCue};
+use rhema_core::{Input, Outcome, PresentRev, Segment, SongCue};
 use rhema_songs::following::{Follower, Slide, State};
 
 use crate::{AppState, apply};
@@ -25,6 +25,8 @@ pub enum Follow {
 pub(crate) struct Following {
     song: Arc<[SongCue]>,
     follower: Follower,
+    /// The last change of the screen it knows of.
+    seen: PresentRev,
     /// What it was when the desk was last drawn.
     drawn: Option<Follow>,
 }
@@ -63,19 +65,21 @@ fn catch_up(s: &mut AppState) {
         s.songs.following = None;
         return;
     };
-    let now = s.now.0;
+    let (now, live) = (s.now.0, (s.core.live.rev, s.core.live.by_operator));
     match &mut s.songs.following {
         Some(f) if Arc::ptr_eq(&f.song, &song) || f.song == song => {
             f.song = song;
-            if f.follower.shown() != at {
+            // Showing the same slide once more is the operator's word too.
+            if f.follower.shown() != at || (f.seen != live.0 && live.1) {
                 f.follower.operator_moved(at, now);
             }
+            f.seen = live.0;
         }
         _ => {
             let mut chip = None;
             let slides: Vec<Slide> = song.iter().map(|c| Slide { words: &c.words, sung: c.sung, begins_part: chip.replace(c.chip) != Some(c.chip) }).collect();
             let follower = Follower::new(&slides, at, now);
-            s.songs.following = Some(Following { song, follower, drawn: None });
+            s.songs.following = Some(Following { song, follower, seen: live.0, drawn: None });
         }
     }
 }

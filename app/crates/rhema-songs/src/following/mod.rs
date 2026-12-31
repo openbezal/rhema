@@ -1,4 +1,4 @@
-//! Follows a song by the words being sung (SONG-140 – SONG-151).
+//! Follows a song by the words being sung (SONG-142 – SONG-149).
 //!
 //! [`Follower`] is given the slides of one song in running order, which of them is on screen, and
 //! the transcript as it comes in. It answers with the slide that should be on screen, or nothing.

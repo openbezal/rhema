@@ -350,6 +350,11 @@ fn hit(s: &AppState, h: &Hit) -> El {
     words = words.children(by).children(sung.map(|l| marked(l, ty::META, t.mute)));
     let mut line = row().key(key.clone()).role("listitem").label(h.title.text.clone()).gap(sp::S2).px(sp::S2).py(6.0).min_h(48.0).radius(r::MD).items_center().child(words);
     if hovered {
+        // A hymn is the hymnal's: it would be back at the next update.
+        if h.hymn.is_none() {
+            let title = h.title.text.clone();
+            line = line.child(tool(format!("delete-{id}"), &icons::TRASH, "Delete song").on_press(move |s: &mut AppState| s.songs.ask = Some(songs::Ask::DeleteSong { song: id, title: title.clone() })));
+        }
         line = line.child(tool(format!("add-{id}"), &icons::PLUS, "Add to the playlist").on_press(move |s: &mut AppState| songs::add_to_playlist(s, id)));
     } else if let Some(n) = &h.hymn {
         line = line.child(text(n.label()).font(ty::META).color(t.mute));

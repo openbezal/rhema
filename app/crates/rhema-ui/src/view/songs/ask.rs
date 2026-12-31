@@ -93,14 +93,17 @@ pub fn dialog(a: &Ask) -> El {
             vec![note("These were left out:"), col().key("skipped-list").max_h(280.0).gap(sp::S2).scroll(ScrollSpec::default()).children(lines.iter().map(|l| text(l.clone()).font(ty::BASE).color(t.soft).wrap()))],
             vec![cancel("OK")],
         ),
-        Ask::DeleteSong => (
-            "Delete this song?".into(),
+        Ask::DeleteSong { song, title } => (
+            format!("Delete \u{201c}{title}\u{201d}?"),
             vec![note("It is also taken out of every playlist. This can't be undone.")],
             vec![
                 cancel("Cancel"),
-                act("song-delete-ok", "Delete song", Variant::Primary).on_press(|s: &mut AppState| {
-                    s.songs.ask = None;
-                    songs::delete_open(s);
+                act("song-delete-ok", "Delete song", Variant::Primary).on_press({
+                    let song = *song;
+                    move |s: &mut AppState| {
+                        s.songs.ask = None;
+                        songs::delete(s, song);
+                    }
                 }),
             ],
         ),
