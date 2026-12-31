@@ -10,6 +10,7 @@
 pub mod books;
 pub mod clock;
 pub mod commands;
+pub mod cut;
 pub mod detector;
 pub mod direct;
 pub mod keyterms;

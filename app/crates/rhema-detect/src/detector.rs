@@ -12,7 +12,7 @@ use rhema_core::{
 };
 
 use crate::clock::{Clock, Millis};
-use crate::commands;
+use crate::{commands, cut};
 use crate::direct::{self, Context, Origin, Windows};
 use crate::paraphrase::{self, ParaphraseCard, ParaphraseJob, PassageSearch};
 use crate::parse::{self, Exists};
@@ -197,6 +197,8 @@ pub struct Detector {
     finalized: VecDeque<u64>,
     /// When a final ended on "verse" with its number still to come (DET-43a).
     verse_open: Option<Millis>,
+    /// What the last final left hanging, and when (DET-43b).
+    hanging: Option<(Vec<text::Tok>, Millis)>,
     /// The last phrase, for a quotation split in two (DET-60).
     said: Option<(String, Millis)>,
     /// Chapters cited or read lately, for DET-64.
@@ -222,6 +224,7 @@ impl Detector {
             partial_cards: None,
             finalized: VecDeque::new(),
             verse_open: None,
+            hanging: None,
             said: None,
             open: VecDeque::new(),
         }
@@ -260,6 +263,7 @@ impl Detector {
         self.partial_cards = None;
         self.finalized.clear();
         self.verse_open = None;
+        self.hanging = None;
         self.said = None;
         self.open.clear();
     }
@@ -389,7 +393,7 @@ impl Detector {
             self.last_partial = Some((t.utterance, t.text.clone()));
         }
         let now = self.clock.now_ms();
-        let toks = text::tokenize(&t.text);
+        let mut toks = text::tokenize(&t.text);
         let bible = Arc::clone(&self.bible);
         let primary = self.settings.primary.clone();
         let validator = Validator {
@@ -399,6 +403,12 @@ impl Detector {
         let verse_open = self
             .verse_open
             .is_some_and(|at| now.saturating_sub(at) <= reading::EXPECT_MS);
+        let hanging = self.hanging.as_ref().filter(|(_, at)| now.saturating_sub(*at) <= reading::EXPECT_MS);
+        let whole = hanging.and_then(|(before, _)| cut::join(before, &toks, &validator));
+        toks = whole.unwrap_or(toks);
+        if t.is_final {
+            self.hanging = cut::hanging(&toks).map(|h| (h, now));
+        }
         let analysis = parse::analyse(&toks, verse_open, &validator);
         if t.is_final {
             self.verse_open = parse::ends_open(&toks).then_some(now);

@@ -107,3 +107,27 @@ fn rc_70() {
         assert!(d(&next(&mut s, text)).is_empty(), "{text}");
     }
 }
+
+/// Deepgram ends a phrase wherever the speaker breathes (DET-43b).
+#[test]
+fn a_reference_cut_in_two_is_heard_whole() {
+    // The book, then its chapter: not that chapter of the book before.
+    let cut = ["Acts chapter 4 verse 33", "Look at Hebrews", "chapter 11. We're reading from verse 4. Hebrews", "chapter 11 verse 4"];
+    assert_eq!(steps(&cut), vec![v(&["ACT 4:33"]), v(NONE), v(&["HEB 11:4"]), v(&["HEB 11:4"])]);
+    // The tens of a chapter, then its last digit.
+    let cut = ["Romans 14:23", "2nd Samuel chapter 20", "4, our offering.", "verse 24"];
+    assert_eq!(steps(&cut), vec![v(&["ROM 14:23"]), v(NONE), v(NONE), v(&["2SA 24:24"])]);
+}
+
+#[test]
+fn only_what_goes_on_is_joined() {
+    // A sentence that ended, a name with other words after it, and a chapter that does not exist.
+    assert_eq!(steps(&["Acts 4:33", "I spoke to John.", "chapter 5 verse 1"])[2], v(NONE));
+    assert_eq!(steps(&["Acts 4:33", "I spoke to John", "and verse 34 says"])[2], v(&["ACT 4:34"]));
+    assert_eq!(steps(&["John chapter 20", "4 things to see", "verse 5"])[2], v(&["JHN 20:5"]));
+    assert_eq!(steps(&["John chapter 20", "4.", "verse 5"])[1], v(&["JHN 20:4"]));
+    // Too long after.
+    let mut s = after("Acts 4:33");
+    next(&mut s, "Look at Hebrews");
+    assert!(d(&s.at(60_000).say("chapter 11 verse 4")).iter().all(|r| r != "HEB 11:4"));
+}
