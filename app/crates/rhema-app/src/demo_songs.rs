@@ -4,10 +4,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use rhema_core::{Action, OperatorVia};
-use rhema_songs::model::{EntryId, EntryItem, HymnNumber, Playlist, PlaylistEntry, PlaylistId, PlaylistInfo, QuickText, Song};
+use rhema_songs::model::{EntryId, EntryItem, HymnNumber, LibraryId, Playlist, PlaylistEntry, PlaylistId, PlaylistInfo, QuickText, Song};
 use rhema_songs::online::Found;
 use rhema_songs::parse::{ParseOptions, parse};
-use rhema_songs::search::SearchIndex;
+use rhema_songs::search::{SearchIndex, Shelf};
 use rhema_songs::store::StoredSong;
 use rhema_ui::songs::{self, Find, FindState, Library, Mode, SongEvent};
 use rhema_ui::{AppState, Product, dispatch};
@@ -53,6 +53,8 @@ pub fn show(s: &mut AppState) {
         playlists: vec![info.clone()],
         playlist: Some(Playlist { info, entries }),
         templates: rhema_songs::model::built_in_templates(),
+        books: Vec::new(),
+        hymnals: None,
         songs: set.into_iter().map(stored).collect::<HashMap<_, _>>(),
     };
     songs::receive(s, SongEvent::Library(library));
@@ -62,6 +64,21 @@ pub fn show(s: &mut AppState) {
     dispatch(s, Action::LiveSet(true), OperatorVia::Ui);
     s.songs.search = TextEdit::new("morning");
     s.ui.toast = None;
+}
+
+pub fn hymnal_settings(s: &mut AppState) {
+    hymnals(s);
+    rhema_ui::settings::open(s, rhema_ui::settings::Section::Hymnals);
+}
+
+/// Made-up hymnals, so that no real book's words are in the app.
+pub fn hymnals(s: &mut AppState) {
+    show(s);
+    let book = |name: &str, code: &str, songs| rhema_songs::model::Library { id: LibraryId::new(), name: name.into(), code: Some(code.into()), songs };
+    s.songs.library.books = vec![book("Harbour Hymns", "HH", 465), book("Sample Book of Praise", "SBK", 260), book("Songs of the Valley Church", "SVC", 620)];
+    s.songs.library.hymnals = Some(rhema_songs::hymnals::Have { version: 3, date: "2026-12-31".into() });
+    s.songs.search.clear();
+    songs::show_shelf(s, Shelf::Hymnals);
 }
 
 pub fn edit(s: &mut AppState) {

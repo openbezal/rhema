@@ -16,9 +16,20 @@ use crate::model::{HymnNumber, LibraryId, Rights, Song, SongId};
 /// Results shown before "Show more".
 pub const PAGE: usize = 50;
 
+/// Hymns are kept apart from the church's other songs, which they would bury.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Shelf {
+    #[default]
+    All,
+    /// Everything that is not in a hymn book.
+    Songs,
+    Hymnals,
+}
+
 #[derive(Clone, Debug)]
 pub struct Query {
     pub text: String,
+    pub shelf: Shelf,
     /// Only songs of this library or hymn book.
     pub library: Option<LibraryId>,
     /// Only songs with this topic (compared folded).
@@ -31,6 +42,7 @@ impl Query {
     pub fn new(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
+            shelf: Shelf::All,
             library: None,
             topic: None,
             offset: 0,
@@ -151,6 +163,15 @@ impl Entry {
             topic_names: song.topics.clone(),
             words,
             lines,
+        }
+    }
+
+    fn is_on(&self, shelf: Shelf) -> bool {
+        let hymn = self.hymn.as_ref().is_some_and(|h| h.book.is_some());
+        match shelf {
+            Shelf::All => true,
+            Shelf::Songs => !hymn,
+            Shelf::Hymnals => hymn,
         }
     }
 
@@ -320,6 +341,10 @@ impl SearchIndex {
         self.songs.is_empty()
     }
 
+    pub fn count(&self, shelf: Shelf) -> usize {
+        self.songs.values().filter(|e| e.is_on(shelf)).count()
+    }
+
     pub fn put(&mut self, song: &Song) {
         self.songs.insert(song.id, Arc::new(Entry::new(song)));
     }
@@ -371,6 +396,7 @@ impl SearchIndex {
             .songs
             .values()
             .map(Arc::as_ref)
+            .filter(|e| e.is_on(query.shelf))
             .filter(|e| self.in_library(e.id, query.library))
             .filter(|e| topic.as_ref().is_none_or(|t| e.topics.contains(t)))
             .filter_map(|e| {
@@ -498,6 +524,22 @@ mod tests {
 
     fn found(text: &str) -> Vec<String> {
         titles(text).into_iter().map(|t| t.0).collect()
+    }
+
+    #[test]
+    fn hymns_and_other_songs_are_on_their_own_shelves() {
+        let i = index();
+        let on = |shelf| {
+            let p = i.search(&Query {
+                shelf,
+                ..Query::new("lantern")
+            });
+            p.hits.iter().filter(|h| h.hymn.is_some()).count() * 10 + p.total
+        };
+        let (all, songs, hymns) = (on(Shelf::All), on(Shelf::Songs), on(Shelf::Hymnals));
+        assert_eq!(songs, 1);
+        assert_eq!(hymns, all - 1);
+        assert_eq!(i.count(Shelf::Songs) + i.count(Shelf::Hymnals), i.len());
     }
 
     #[test]

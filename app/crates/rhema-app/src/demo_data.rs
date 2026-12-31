@@ -42,6 +42,7 @@ pub const SCENES: &[Scene] = &[
         rhema_ui::dispatch(s, Action::VerseNext, OperatorVia::Ui);
     }),
     ("songs", crate::demo_songs::show),
+    ("songs-hymnals", crate::demo_songs::hymnals),
     ("songs-edit", crate::demo_songs::edit),
     ("songs-text", crate::demo_songs::quick),
     ("songs-leaving", crate::demo_songs::leaving),
@@ -53,6 +54,7 @@ pub const SCENES: &[Scene] = &[
         s.ui.settings.test = MicTest::Off;
     }),
     ("settings-verses", |s| settings(s, Section::Verses)),
+    ("settings-hymnals", crate::demo_songs::hymnal_settings),
     ("settings-remote", |s| settings(s, Section::Remote)),
     ("settings-remote-ask", |s| {
         settings(s, Section::Remote);

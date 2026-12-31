@@ -318,8 +318,45 @@ fn formats_are_known_by_content() {
     assert_eq!(of("<song/>"), Some(Format::OpenLyrics));
     assert_eq!(of("Some words"), Some(Format::PlainText));
     assert_eq!(of("PK\u{3}\u{4}"), Some(Format::Bundle));
+    assert_eq!(of("[{\"id\": 1, \"verses\": []}]"), Some(Format::HymnArrayJson));
+    assert_eq!(of("[Verse 1]\nSome words"), Some(Format::PlainText));
+    assert_eq!(of("[1, 2]"), None);
     assert_eq!(of("{\"songs\": []}"), None);
     assert_eq!(of("{\"hymns\": "), None);
+}
+
+#[test]
+fn a_list_with_the_refrain_after_each_verse() {
+    let refrain = json!({"type": "refrain", "lines": ["Ring out", "Ring on"]});
+    let text = json!([{"index": "007", "number": 7, "title": "Bell Song", "lyrics": [
+        {"type": "verse", "index": 1, "lines": ["Bells on the hill"]}, refrain,
+        {"type": "heading", "lines": ["Second tune"]},
+        {"type": "verse", "index": 2, "lines": ["Bells by the sea"]}, refrain,
+    ]}]);
+    let i = read("a.json", &text.to_string(), &book());
+    let s = &i.songs[0];
+    assert_eq!(number(s), "7");
+    assert_eq!(order(&s.song), ["Verse 1", "Refrain", "Verse 2", "Refrain"]);
+    assert_eq!(s.song.groups().len(), 3);
+    assert_eq!(words(&s.song, "Refrain"), "Ring out/Ring on");
+    assert!(s.removed.iter().any(|r| r.text == "Second tune"));
+}
+
+#[test]
+fn a_list_with_verses_and_one_chorus() {
+    let text = json!([
+        {"id": 1, "title": "Oar Song", "author": "Ada Obi", "verses": [["Pull for the shore"], ["Rest on the sand"]],
+         "chorus": ["Row", "Row on"], "addedChorus": []},
+        {"id": 2, "title": "Net Song", "author": "", "verses": [["Cast it wide"], ["Draw it in"]],
+         "chorus": [], "addedChorus": ["Full to the brim"]},
+        {"id": 3, "title": "Sail Song", "author": "", "verses": [["Up with the sail"]],
+         "chorus": ["Blow"], "addedChorus": ["Home at last"]},
+    ]);
+    let i = read("a.json", &text.to_string(), &book());
+    assert_eq!(order(&i.songs[0].song), ["Verse 1", "Chorus", "Verse 2", "Chorus"]);
+    assert_eq!(i.songs[0].song.credits.authors, ["Ada Obi"]);
+    assert_eq!(order(&i.songs[1].song), ["Verse 1", "Chorus", "Verse 2", "Chorus"]);
+    assert_eq!(order(&i.songs[2].song), ["Verse 1", "Chorus", "Tag"]);
 }
 
 // --- OpenLyrics ---

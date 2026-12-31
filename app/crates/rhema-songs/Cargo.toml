@@ -13,6 +13,7 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 unicode-normalization = "0.1.26"
 memchr = "2"
+sha2 = "0.10"
 uuid = { version = "1.30.0", default-features = false, features = ["std", "v4", "serde"] }
 time = { version = "0.3.55", default-features = false, features = ["std"] }
 # Song files (.rhemasongs) are zip archives; flate2 supplies the pure-Rust deflate.

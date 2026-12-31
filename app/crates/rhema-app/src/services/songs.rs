@@ -8,11 +8,12 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::time::{Duration, SystemTime};
 
-use rhema_songs::exchange::{self, ReadError, ReadOptions, Skipped};
+use rhema_songs::exchange::{self, ReadError, ReadOptions, SkipReason, Skipped};
+use rhema_songs::hymnals::{self, HymnalError};
 use rhema_songs::model::{EntryItem, PlaylistId, SongId};
 use rhema_songs::online::{Finder, LrcLib};
 use rhema_songs::store::{Choices, RemovedEntry, SONGS_FILE, SongStore, Standing, StoreError};
-use rhema_ui::songs::{Library, SongEvent, SongRequest};
+use rhema_ui::songs::{Library, Pulled, SongEvent, SongRequest};
 
 pub type Emit = Arc<dyn Fn(SongEvent) + Send + Sync>;
 
@@ -20,6 +21,8 @@ pub type Emit = Arc<dyn Fn(SongEvent) + Send + Sync>;
 const QUIT_WAIT: Duration = Duration::from_secs(2);
 /// Problems listed after an import; the rest are counted.
 const LISTED: usize = 200;
+/// Where the hymnals come from until they have a home on the internet: a folder in the app's data.
+pub const HYMNALS_FOLDER: &str = "hymnal-library";
 
 enum Msg {
     Do(SongRequest),
@@ -80,6 +83,7 @@ fn find(mut asked: tokio::sync::mpsc::UnboundedReceiver<Option<String>>, emit: &
 }
 
 struct Desk {
+    dir: PathBuf,
     store: SongStore,
     shown: Option<PlaylistId>,
     removed: Option<RemovedEntry>,
@@ -101,7 +105,7 @@ fn run(dir: &Path, emit: &Emit, rx: &Receiver<Msg>) {
                 tracing::warn!(target: "rhema::songs", "no backup today: {e}");
             }
             let shown = opened.store.playlists(None).ok().and_then(|p| p.last().map(|p| p.id));
-            Desk { store: opened.store, shown, removed: None }
+            Desk { dir: dir.to_path_buf(), store: opened.store, shown, removed: None }
         }
         Err(e) => {
             tracing::error!(target: "rhema::songs", "{e}");
@@ -149,7 +153,9 @@ impl Desk {
                 songs.insert(*song, Arc::new(self.store.song(*song)?));
             }
         }
-        Ok(Library { index: self.store.index(), playlists, playlist, songs, templates: self.store.templates()? })
+        let mut books = self.store.libraries()?;
+        books.retain(|b| b.code.is_some());
+        Ok(Library { index: self.store.index(), playlists, playlist, songs, templates: self.store.templates()?, books, hymnals: hymnals::have(&self.dir.join(hymnals::LOCAL)) })
     }
 
     fn tell(&self, emit: &Emit) {
@@ -171,6 +177,32 @@ impl Desk {
         let id = self.store.create_playlist("My playlist", None)?;
         self.shown = Some(id);
         Ok(id)
+    }
+
+    /// Every hymnal is matched by its hymn numbers, so doing this twice, or again after it was
+    /// interrupted, changes nothing that is already right.
+    fn pull(&mut self) -> Result<Pulled, PullError> {
+        let from = self.dir.join(HYMNALS_FOLDER);
+        let local = self.dir.join(hymnals::LOCAL);
+        let latest = hymnals::latest(&from)?;
+        match hymnals::have(&local).map(|h| h.version) {
+            // An older library must never undo corrections.
+            Some(have) if have > latest.version => return Ok(Pulled::default()),
+            Some(have) if have == latest.version => {}
+            _ => hymnals::fetch(&from, &latest, &local)?,
+        }
+        let mut out = Pulled::default();
+        for book in hymnals::read(&local)? {
+            let r = self.store.import(book, &Choices::default())?;
+            out.books += 1;
+            out.added += r.added.len();
+            out.corrected += r.updated.len();
+            out.kept += r.skipped.iter().filter(|s| s.reason == SkipReason::NeedsAnswer).count();
+            for s in r.skipped.iter().filter(|s| s.reason != SkipReason::NeedsAnswer) {
+                tracing::warn!(target: "rhema::songs", "a hymn was left out: {}", s.reason);
+            }
+        }
+        Ok(out)
     }
 
     fn handle(&mut self, req: SongRequest, emit: &Emit) -> Result<(), StoreError> {
@@ -259,11 +291,29 @@ impl Desk {
                 emit(SongEvent::Imported { summary: report.summary(), skipped: left_out(&report.skipped), only });
                 return Ok(());
             }
+            SongRequest::PullHymnals => {
+                let r = self.pull().map_err(|e| {
+                    tracing::warn!(target: "rhema::songs", "hymnals: {e:?}");
+                    e.to_string()
+                });
+                // Books that came in before a problem are there to use.
+                self.tell(emit);
+                emit(SongEvent::Hymnals(r));
+                return Ok(());
+            }
             SongRequest::Find(_) | SongRequest::StopFinding => return Ok(()),
         }
         self.tell(emit);
         Ok(())
     }
+}
+
+#[derive(Debug, thiserror::Error)]
+enum PullError {
+    #[error(transparent)]
+    Hymnal(#[from] HymnalError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
 }
 
 fn left_out(skipped: &[Skipped]) -> Vec<String> {

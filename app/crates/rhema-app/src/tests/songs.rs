@@ -342,3 +342,118 @@ fn find_online_reaches_the_real_site() {
     click(&mut rt, "find-add");
     until(&mut rt, "it is in the library", |s| s.songs.total() == 1);
 }
+
+/// Two made-up hymnals where Rhema looks for them. `words` is hymn 1 of the first book.
+fn put_hymnals(home: &Home, words: &str) {
+    use rhema_songs::exchange::{Book, ReadOptions, SourceFile, Sources, read_files};
+    let book = |code: &str, name: &str, hymns: &[(u32, &str)]| {
+        let list: Vec<_> = hymns.iter().map(|(n, w)| serde_json::json!({"id": n, "title": format!("{name} {n}"), "verses": [[w]]})).collect();
+        let files = vec![SourceFile { name: "book.json".into(), bytes: serde_json::to_vec(&list).unwrap() }];
+        let options = ReadOptions { book: Some(Book { name: name.into(), code: code.into() }), ..ReadOptions::default() };
+        read_files(&Sources { files, skipped: Vec::new() }, &options).unwrap()
+    };
+    let books = [
+        book("HB", "Harbour Hymns", &[(1, words), (2, "Lanterns along the quay"), (10, "Home before the rain")]),
+        book("VB", "Valley Hymns", &[(1, "Barley in the wind")]),
+    ];
+    rhema_songs::hymnals::publish(&home.data().join(crate::services::songs::HYMNALS_FOLDER), "2026-12-31", &books).unwrap();
+}
+
+#[test]
+fn one_click_gets_every_hymnal_and_later_the_corrections() {
+    let home = Home::new();
+    let mut rt = desk(&home);
+    add_song(&mut rt, "River Song", WORDS);
+    click(&mut rt, "song-shelf-1");
+    click(&mut rt, "pull-hymnals");
+    until(&mut rt, "it says there are none", |s| !s.songs.pulling);
+    assert!(rt.state.ui.toast.as_ref().unwrap().text.contains("can't reach"));
+    assert_eq!(rt.state.songs.total(), 1);
+
+    put_hymnals(&home, "Boats upon the water");
+    click(&mut rt, "pull-hymnals");
+    until(&mut rt, "the hymnals", |s| !s.songs.pulling);
+    let names: Vec<_> = rt.state.songs.library.books.iter().map(|b| (b.name.as_str(), b.songs)).collect();
+    assert_eq!(names, [("Harbour Hymns", 3), ("Valley Hymns", 1)]);
+
+    // A book opens in number order, and a hymn by its number.
+    click(&mut rt, "book-HB");
+    let numbers: Vec<_> = rt.state.songs.page.hits.iter().map(|h| h.hymn.as_ref().unwrap().number.clone()).collect();
+    assert_eq!(numbers, ["1", "2", "10"]);
+    click(&mut rt, "all-hymnals");
+    assert!(songs::shows_books(&rt.state));
+    rt.update(|s, _| s.songs.search = TextEdit::new("HB 10"));
+    settle(&mut rt);
+    assert_eq!(rt.state.songs.page.hits[0].title.text, "Harbour Hymns 10");
+
+    // The church's songs are not among them, nor the other way round.
+    assert_eq!(rt.state.songs.page.total, 1);
+    click(&mut rt, "song-shelf-0");
+    assert_eq!(rt.state.songs.page.total, 0);
+    click(&mut rt, "look-in-hymnals");
+    assert_eq!(rt.state.songs.page.total, 1);
+    rt.update(|s, _| s.songs.search.clear());
+    click(&mut rt, "song-shelf-0");
+    let titles: Vec<_> = rt.state.songs.page.hits.iter().map(|h| h.title.text.as_str()).collect();
+    assert_eq!(titles, ["River Song"]);
+
+    put_hymnals(&home, "Boats upon the wide water");
+    rt.update(|s, _| rhema_ui::settings::open(s, rhema_ui::settings::Section::Hymnals));
+    settle(&mut rt);
+    click(&mut rt, "hymnals-update");
+    until(&mut rt, "the corrections", |s| !s.songs.pulling);
+    assert_eq!(rt.state.songs.library.hymnals.as_ref().unwrap().version, 2);
+    assert_eq!(rt.state.ui.toast.as_ref().unwrap().text, "1 hymn corrected");
+    assert_eq!(rt.state.songs.total(), 5);
+}
+
+#[test]
+fn a_hymn_book_can_be_imported_from_settings_on_any_page() {
+    let home = Home::new();
+    let mut rt = desk(&home);
+    click(&mut rt, "product-bible");
+    let file = home.path("GHX.json");
+    std::fs::write(&file, r#"[{"id": 1, "title": "Lamp Song", "verses": [["Keep the lamp alight"]]}]"#).unwrap();
+    rt.update(|s, _| rhema_ui::settings::open(s, rhema_ui::settings::Section::Hymnals));
+    let import = |rt: &mut Runtime<AppState>, file: std::path::PathBuf| {
+        rt.update(move |s, _| rhema_ui::EffectSink::songs(&mut *s.services.effects, songs::SongRequest::Import { paths: vec![file], book: None, same: None }));
+        until(rt, "the question about the book", |s| s.songs.ask.is_some());
+    };
+    import(&mut rt, file.clone());
+    press(&mut rt, Key::Escape, false);
+    assert!(rt.state.songs.ask.is_none() && rt.state.ui.settings.is_open(), "Escape answers the question and leaves Settings open");
+
+    import(&mut rt, file);
+    rt.update(|s, _| {
+        let Some(Ask::Book { name, .. }) = &mut s.songs.ask else { panic!("no question") };
+        *name = TextEdit::new("Lamp Book");
+    });
+    click(&mut rt, "book-import");
+    until(&mut rt, "the book", |s| s.songs.library.books.len() == 1);
+    assert_eq!(rt.state.songs.library.books[0].name, "Lamp Book");
+}
+
+/// `RHEMA_HYMNALS=/folder cargo test real_hymnals -- --ignored --nocapture`
+#[test]
+#[ignore = "needs the published hymnals"]
+fn the_real_hymnals_come_in_with_one_click() {
+    let home = Home::new();
+    let mut rt = desk(&home);
+    let to = home.data().join(crate::services::songs::HYMNALS_FOLDER);
+    std::fs::create_dir_all(&to).unwrap();
+    for f in std::fs::read_dir(std::env::var("RHEMA_HYMNALS").unwrap()).unwrap() {
+        let f = f.unwrap();
+        std::fs::copy(f.path(), to.join(f.file_name())).unwrap();
+    }
+    click(&mut rt, "song-shelf-1");
+    for _ in 0..2 {
+        let start = std::time::Instant::now();
+        rt.update(|s, _| songs::pull(s));
+        until(&mut rt, "the hymnals", |s| !s.songs.pulling);
+        println!("{:?}: {:?}", start.elapsed(), rt.state.ui.toast.as_ref().map(|t| &t.text));
+    }
+    for b in &rt.state.songs.library.books {
+        println!("{} {} {}", b.code.as_deref().unwrap_or_default(), b.name, b.songs);
+    }
+    assert!(!rt.state.songs.library.books.is_empty());
+}

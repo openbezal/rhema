@@ -52,6 +52,8 @@ pub enum Format {
     HymnMapJson,
     /// `{"hymns": [{"number": "1", "lyrics": […]}]}`
     HymnListJson,
+    /// `[{"number": 1, "lyrics": […]}]` or `[{"id": 1, "verses": [[…]], "chorus": […]}]`
+    HymnArrayJson,
     /// `001 – Title`, then blocks headed by a verse number or "Refrain".
     NumberedHymn,
     /// `Title:`, `Author:`, `Hymnal:` … then `[Verse 1]` blocks.
@@ -65,7 +67,11 @@ impl Format {
     pub fn is_hymn_book(self) -> bool {
         matches!(
             self,
-            Self::HymnMapJson | Self::HymnListJson | Self::NumberedHymn | Self::LabelledHymn
+            Self::HymnMapJson
+                | Self::HymnListJson
+                | Self::HymnArrayJson
+                | Self::NumberedHymn
+                | Self::LabelledHymn
         )
     }
 }
@@ -316,6 +322,16 @@ fn open(f: &SourceFile) -> Result<Opened, SkipReason> {
             _ => Err(SkipReason::UnknownFormat),
         };
     }
+    // A song in plain text may start with "[Verse 1]", so only a list that reads is one.
+    if start.starts_with('[')
+        && let Ok(v @ serde_json::Value::Array(_)) = serde_json::from_str(start)
+    {
+        return if book_json::is_array_of_hymns(&v) {
+            Ok(Opened::Json(Format::HymnArrayJson, v))
+        } else {
+            Err(SkipReason::UnknownFormat)
+        };
+    }
     if s.len() > MAX_TEXT {
         return Err(SkipReason::TooLarge);
     }
@@ -362,6 +378,10 @@ pub fn read_files(sources: &Sources, options: &ReadOptions) -> Result<Incoming, 
             Opened::Xml(s) => openlyrics::read(&s, &f.name, options).map(Some),
             Opened::Json(Format::HymnListJson, v) => {
                 book_json::read_list(&v, &f.name, &mut hymns);
+                Ok(None)
+            }
+            Opened::Json(Format::HymnArrayJson, v) => {
+                book_json::read_array(&v, &f.name, &mut hymns);
                 Ok(None)
             }
             Opened::Json(_, v) => {

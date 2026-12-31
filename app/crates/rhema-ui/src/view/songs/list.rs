@@ -1,10 +1,11 @@
 //! Column 1: the Playlist and the Songs list.
 
-use rhema_songs::search::{Hit, Marked, Matched, PAGE};
+use rhema_songs::model::Library;
+use rhema_songs::search::{Hit, Marked, Matched, PAGE, Shelf};
 use rune::{El, ScrollSpec, Span, col, icon, rich, row, text, text_input};
 
 use super::super::set_hover;
-use super::super::widgets::{Size, Variant, button, choice, disabled, grow, menu, zone, zone_header};
+use super::super::widgets::{Size, Variant, button, choice, disabled, grow, menu, segments, zone, zone_header};
 use super::{field, note, small};
 use crate::songs::{self, Menu, NAME_KEY, Row, SEARCH_KEY, SongRequest, ask};
 use crate::theme::{NAVE, h, r, sp, ty};
@@ -182,11 +183,21 @@ pub fn songs(s: &AppState) -> El {
     if let Some(why) = &u.problem {
         return z.child(zone_header("Songs", None)).child(col().px(sp::S4).child(text(why.clone()).font(ty::BASE).color(t.warn).wrap()));
     }
-    let header = zone_header("Songs", Some(u.total())).child(grow()).child(tool("new-song".into(), &icons::PLUS, "New song").on_press(songs::paste_words));
+    let hymnals = u.shelf() == Shelf::Hymnals;
+    let switch = segments("song-shelf", "Songs or hymnals", &["Songs", "Hymnals"], Some(hymnals as usize), |s, i| songs::show_shelf(s, if i == 0 { Shelf::Songs } else { Shelf::Hymnals })).w(156.0);
+    let count = u.library.index.count(u.shelf());
+    let mut header = zone_header("", None).child(switch);
+    if count > 0 {
+        header = header.child(text(count.to_string()).font(ty::BASE_MEDIUM).color(t.mute));
+    }
+    header = header.child(grow());
+    if !hymnals {
+        header = header.child(tool("new-song".into(), &icons::PLUS, "New song").on_press(songs::paste_words));
+    }
     let search = row().h(h::BUTTON).mx(sp::S4).mb(sp::S2).px(sp::S3).gap(sp::S2).radius(r::MD).fill(t.well).items_center().child(icon(&icons::SEARCH, sp::ICON).color(t.mute)).child(
         text_input(&u.search, ty::BASE_MEDIUM)
             .key(SEARCH_KEY)
-            .label("Search songs")
+            .label(if hymnals { "Search hymnals" } else { "Search songs" })
             .single_line()
             .placeholder("Title, number or words", t.mute)
             .color(t.ink)
@@ -196,6 +207,9 @@ pub fn songs(s: &AppState) -> El {
             .on_submit(|s: &mut AppState, tx: &mut rune::Tx| {
                 // Enter opens the best match, even before the list has caught up.
                 songs::search_now(s);
+                if songs::shows_books(s) {
+                    return;
+                }
                 if let Some(id) = s.songs.page.hits.first().map(|h| h.song) {
                     songs::open(s, id);
                     tx.blur();
@@ -203,11 +217,26 @@ pub fn songs(s: &AppState) -> El {
             }),
     ).child(text("/").font(ty::META).color(t.mute));
     let hits = &u.page.hits;
-    let list = if u.total() == 0 {
+    let list = if songs::shows_books(s) && !u.library.books.is_empty() {
+        col().key("book-list").grow(1.0).min_h(0.0).px(sp::S2).scroll(ScrollSpec::default()).children(u.library.books.iter().map(book))
+    } else if hymnals && count == 0 {
+        let words = if u.loaded { "Get every hymnal Rhema has with one click. Updates are in Settings, under Hymnals." } else { "Opening your hymnals…" };
+        col().grow(1.0).px(sp::S4).child(note(words))
+    } else if count == 0 && u.search.text.trim().is_empty() {
         let words = if u.loaded { "Find a song online, paste its words, or import files to start your library." } else { "Opening your songs…" };
         col().grow(1.0).px(sp::S4).child(note(words))
     } else if hits.is_empty() {
-        col().grow(1.0).px(sp::S4).child(note(format!("No songs match \u{201c}{}\u{201d}. Try fewer words, or Find online.", u.search.text.trim())))
+        let typed = u.search.text.trim();
+        let mut none = col().grow(1.0).px(sp::S4).gap(sp::S3).items_start();
+        none = if hymnals {
+            none.child(note(format!("No hymns match \u{201c}{typed}\u{201d}. Try the number, or fewer words.")))
+        } else {
+            none.child(note(format!("No songs match \u{201c}{typed}\u{201d}. Try fewer words, or Find online.")))
+        };
+        if !hymnals && !u.library.books.is_empty() {
+            none = none.child(small("look-in-hymnals", "Look in Hymnals").on_press(|s: &mut AppState| songs::show_shelf(s, Shelf::Hymnals)));
+        }
+        none
     } else {
         let mut l = col().key("song-list").grow(1.0).min_h(0.0).px(sp::S2).scroll(ScrollSpec::default()).children(hits.iter().map(|h| hit(s, h)));
         if u.page.total > hits.len() {
@@ -217,15 +246,76 @@ pub fn songs(s: &AppState) -> El {
         }
         l
     };
-    let foot = row()
-        .px(sp::S4)
-        .pt(sp::S2)
-        .pb(sp::S4)
-        .gap(sp::S1)
+    let mut foot = row().px(sp::S4).pt(sp::S2).pb(sp::S4).gap(sp::S1);
+    if hymnals {
+        let mut z = z.child(header).child(search);
+        if let Some(b) = u.book.and_then(|id| u.library.books.iter().find(|b| b.id == id)) {
+            z = z.child(back(b));
+        }
+        // Updating is in Settings; before the first time the button is here, where they are missed.
+        if count == 0 {
+            let get = button(Some(if u.pulling { "Getting hymnals…" } else { "Get all hymnals" }), None, Variant::Primary, Size::Small).key("pull-hymnals").grow(1.0).justify_center();
+            foot = foot.child(if u.pulling || !u.loaded { disabled(get) } else { get.on_press(songs::pull) });
+            return z.child(list).child(foot);
+        }
+        return z.child(list.mb(sp::S2));
+    }
+    foot = foot
         .child(foot_button("find-online-open", "Find online").on_press(songs::open_find))
         .child(foot_button("paste-words", "Paste words").on_press(songs::paste_words))
         .child(foot_button("import-songs", "Import").on_press(|_: &mut AppState, tx: &mut rune::Tx| songs::choose_files(tx)));
     z.child(header).child(search).child(list).child(foot)
+}
+
+/// One hymnal in the list of books.
+fn book(b: &Library) -> El {
+    let t = &*NAVE;
+    let id = b.id;
+    let mut line = row()
+        .key(format!("book-{}", b.code.as_deref().unwrap_or_default()))
+        .role("listitem")
+        .label(b.name.clone())
+        .focusable(true)
+        .gap(sp::S2)
+        .px(sp::S2)
+        .py(6.0)
+        .min_h(48.0)
+        .radius(r::MD)
+        .items_center()
+        .hover_fill(t.zone2)
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .child(text(b.name.clone()).font(ty::BASE_STRONG).color(t.ink).truncate())
+                .child(text(format!("{} hymns", b.songs)).font(ty::META).color(t.mute).truncate()),
+        );
+    if let Some(code) = &b.code {
+        line = line.child(text(code.clone()).font(ty::META).color(t.mute));
+    }
+    line.on_press(move |s: &mut AppState| songs::open_book(s, Some(id)))
+}
+
+/// The hymnal that is open; a click goes back to all of them.
+fn back(b: &Library) -> El {
+    let t = &*NAVE;
+    row()
+        .key("all-hymnals")
+        .role("button")
+        .label("All hymnals")
+        .help("All hymnals")
+        .focusable(true)
+        .mx(sp::S2)
+        .px(sp::S2)
+        .h(h::BUTTON_SMALL)
+        .gap(sp::S1)
+        .radius(r::SM)
+        .items_center()
+        .hover_fill(t.zone2)
+        .child(icon(&icons::LEFT, sp::ICON).color(t.mute))
+        .child(text(b.name.clone()).font(ty::META_STRONG).color(t.soft).shrink().truncate())
+        .on_press(|s: &mut AppState| songs::open_book(s, None))
 }
 
 /// The three share the width, so that all of them fit the narrowest window.

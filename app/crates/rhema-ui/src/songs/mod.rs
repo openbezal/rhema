@@ -5,6 +5,7 @@
 
 mod edit;
 mod find;
+mod hymnals;
 mod import;
 mod leaving;
 mod quick;
@@ -16,10 +17,11 @@ use std::sync::Arc;
 
 use rhema_core::{Action, CueKey, Desk, Input, LiveContent, OperatorVia, Outcome};
 use rhema_songs::exchange::Book;
-use rhema_songs::model::{ArrangementId, EntryId, Playlist, PlaylistId, PlaylistInfo, QuickText, Song, SongId, Template, TemplateId};
+use rhema_songs::hymnals::Have;
+use rhema_songs::model::{ArrangementId, EntryId, LibraryId, Playlist, PlaylistId, PlaylistInfo, QuickText, Song, SongId, Template, TemplateId};
 use rhema_songs::online::{FindError, Found};
 use rhema_songs::run::RunSlide;
-use rhema_songs::search::{PAGE, Page, Query, SearchIndex};
+use rhema_songs::search::{PAGE, Page, Query, SearchIndex, Shelf};
 use rhema_songs::store::{Choice, StoredSong};
 use rune::{TextEdit, Tx};
 
@@ -28,6 +30,7 @@ use crate::{AppState, Product, apply, dispatch};
 
 pub use edit::{Editor, TITLE_KEY, WORDS_KEY, add_part, cancel_edit, edit_open, paste_words, remove_part, save_edit, set_lines, show_unsaved};
 pub use find::{FIND_KEY, Find, FindState, Hit, add_found, close_find, edit_found, open_find, search_online};
+pub use hymnals::{Pulled, open_book, pull, show_shelf, shows_books};
 pub use import::{Ask, BOOK_KEY, answer, choose_files, name_book};
 pub use leaving::{close_without_saving, dismiss, save_and_close};
 pub(crate) use leaving::may_close;
@@ -60,6 +63,8 @@ pub enum SongRequest {
     MoveEntry(EntryId, usize),
     SetArrangement(EntryId, ArrangementId),
     Import { paths: Vec<PathBuf>, book: Option<Book>, same: Option<Choice> },
+    /// The latest version of every hymnal Rhema provides.
+    PullHymnals,
     Find(String),
     StopFinding,
 }
@@ -74,6 +79,10 @@ pub struct Library {
     pub songs: HashMap<SongId, Arc<StoredSong>>,
     /// Quick texts to start from.
     pub templates: Vec<Template>,
+    /// The hymnals, by name.
+    pub books: Vec<rhema_songs::model::Library>,
+    /// The version Rhema provided last.
+    pub hymnals: Option<Have>,
 }
 
 #[derive(Clone, Debug)]
@@ -91,6 +100,7 @@ pub enum SongEvent {
     /// Some songs are in the library already.
     NeedsAnswer { paths: Vec<PathBuf>, book: Option<Book>, same: usize, total: usize },
     Imported { summary: String, skipped: Vec<String>, only: Option<SongId> },
+    Hymnals(Result<Pulled, String>),
     Found(Result<Vec<Found>, FindError>),
     /// Something was refused, in words for the operator. An open editor keeps its text.
     Failed(String),
@@ -129,6 +139,15 @@ pub enum Menu {
     Parts,
 }
 
+/// What the list was last made for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Searched {
+    text: String,
+    shelf: Shelf,
+    book: Option<LibraryId>,
+    listed: usize,
+}
+
 #[derive(Default)]
 pub struct SongsUi {
     pub library: Library,
@@ -147,10 +166,16 @@ pub struct SongsUi {
     pub naming: Option<Naming>,
     pub ask: Option<Ask>,
     pub search: TextEdit,
+    /// Songs or Hymnals.
+    pub shelf: Shelf,
+    /// The hymnal opened from the list of books.
+    pub book: Option<LibraryId>,
+    /// The hymnals are on their way.
+    pub pulling: bool,
     pub page: Page,
     /// How many results are listed.
     pub listed: usize,
-    searched: Option<(String, usize)>,
+    searched: Option<Searched>,
     /// The playlist's rows, and the songs and texts of the running order.
     pub rows: Vec<Row>,
     pub items: Vec<Item>,
@@ -166,6 +191,11 @@ pub struct SongsUi {
 impl SongsUi {
     pub fn total(&self) -> usize {
         self.library.index.len()
+    }
+
+    /// Songs is where the list starts.
+    pub fn shelf(&self) -> Shelf {
+        if self.shelf == Shelf::Hymnals { Shelf::Hymnals } else { Shelf::Songs }
     }
 
     pub fn editing(&self) -> Option<&Editor> {
@@ -214,6 +244,9 @@ pub fn receive(s: &mut AppState, ev: SongEvent) {
             s.songs.loaded = true;
             s.songs.problem = None;
             s.songs.searched = None;
+            if s.songs.book.is_some_and(|b| !s.songs.library.books.iter().any(|l| l.id == b)) {
+                s.songs.book = None;
+            }
             running::rebuild(s, None);
         }
         SongEvent::Unavailable(why) => {
@@ -261,6 +294,7 @@ pub fn receive(s: &mut AppState, ev: SongEvent) {
                 s.songs.ask = Some(Ask::Skipped { summary, lines: skipped });
             }
         }
+        SongEvent::Hymnals(r) => hymnals::pulled(s, r),
         SongEvent::Found(r) => find::found(s, r),
         SongEvent::Failed(why) => {
             if let Mode::Edit(e) = &mut s.songs.mode {
@@ -469,16 +503,16 @@ pub(crate) fn escape(s: &mut AppState, tx: &mut Tx) -> bool {
 /// Bring the list up to date with what is typed.
 pub(crate) fn search_now(s: &mut AppState) -> bool {
     let u = &mut s.songs;
-    let listed = u.listed.max(PAGE);
-    if !u.loaded || u.searched.as_ref().is_some_and(|(q, n)| *q == u.search.text && *n == listed) {
+    let mut now = Searched { text: u.search.text.clone(), shelf: u.shelf(), book: u.book, listed: u.listed.max(PAGE) };
+    if !u.loaded || u.searched.as_ref() == Some(&now) {
         return false;
     }
-    if u.searched.as_ref().is_some_and(|(q, _)| *q != u.search.text) {
+    if u.searched.as_ref().is_some_and(|q| q.text != now.text) {
         u.listed = PAGE;
+        now.listed = PAGE;
     }
-    let listed = u.listed.max(PAGE);
-    u.page = u.library.index.search(&Query { limit: listed, ..Query::new(u.search.text.clone()) });
-    u.searched = Some((u.search.text.clone(), listed));
+    u.page = u.library.index.search(&Query { limit: now.listed, shelf: now.shelf, library: now.book, ..Query::new(now.text.clone()) });
+    u.searched = Some(now);
     true
 }
 

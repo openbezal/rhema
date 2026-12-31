@@ -112,7 +112,7 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
     if let Some(c) = &s.ui.confirm {
         root = root.child(confirm_dialog(&c.question));
     }
-    if let Some(a) = s.songs.ask.as_ref().filter(|a| s.ui.product == Product::Songs || matches!(a, crate::songs::Ask::Leaving(_))) {
+    if let Some(a) = &s.songs.ask {
         root = root.child(scrim(songs::dialog(a)));
     }
     if let Some(a) = &s.outputs.ask {

@@ -58,6 +58,7 @@ pub fn name_book(s: &mut AppState) {
     }
     let paths = paths.clone();
     s.songs.ask = None;
+    super::show_shelf(s, rhema_songs::search::Shelf::Hymnals);
     ask(s, SongRequest::Import { paths, book: Some(book), same: None });
 }
 

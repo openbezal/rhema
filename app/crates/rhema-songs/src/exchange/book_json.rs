@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::SkipReason;
 use super::book::{Collector, Draft, Order, Part, PartName, tidy_number};
-use crate::parse::{normalise, split_authors, split_lines};
+use crate::parse::{Removed, Why, normalise, split_authors, split_lines};
 
 /// Text of a string or number field.
 fn text(v: Option<&Value>) -> String {
@@ -162,5 +162,73 @@ pub(super) fn read_list(v: &Value, source: &str, out: &mut Collector<'_>) {
             order: Order::AsWritten,
             ..Draft::default()
         });
+    }
+}
+
+/// A list of strings, each one line.
+fn line_list(v: Option<&Value>) -> Vec<String> {
+    let all = v.and_then(Value::as_array).into_iter().flatten();
+    all.filter_map(Value::as_str).flat_map(lines).collect()
+}
+
+pub(super) fn is_array_of_hymns(v: &Value) -> bool {
+    v.as_array().and_then(|a| a.first()).is_some_and(|h| {
+        let list = |key| h.get(key).is_some_and(Value::is_array);
+        (h.get("number").is_some() && list("lyrics")) || (h.get("id").is_some() && list("verses"))
+    })
+}
+
+/// Two kinds of plain list. `[{number, title, lyrics: [{type, lines}]}]` has the refrain written
+/// out after each verse; `[{id, title, author, verses, chorus, addedChorus}]` has it once.
+pub(super) fn read_array(v: &Value, source: &str, out: &mut Collector<'_>) {
+    for h in v.as_array().into_iter().flatten() {
+        let mut draft = Draft {
+            source: source.to_owned(),
+            title: text(h.get("title")),
+            authors: split_authors(&text(h.get("author"))),
+            ..Draft::default()
+        };
+        if let Some(lyrics) = h.get("lyrics").and_then(Value::as_array) {
+            draft.number = text(h.get("number"));
+            draft.order = Order::AsWritten;
+            for p in lyrics {
+                let lines = line_list(p.get("lines"));
+                let kind = text(p.get("type"));
+                if kind == "heading" {
+                    // Printed above a part, not sung.
+                    draft.removed.extend(lines.into_iter().map(|text| Removed {
+                        line: 0,
+                        text,
+                        why: Why::HeadingNote,
+                    }));
+                    continue;
+                }
+                draft.parts.push(Part {
+                    name: part_name(&kind, None),
+                    lines,
+                });
+            }
+        } else {
+            draft.number = text(h.get("id"));
+            let verses = h.get("verses").and_then(Value::as_array);
+            let verses = verses.into_iter().flatten().map(|v| Part {
+                name: PartName::Verse(None),
+                lines: line_list(Some(v)),
+            });
+            draft.parts.extend(verses);
+            let mut name = "Chorus";
+            for key in ["chorus", "addedChorus"] {
+                let lines = line_list(h.get(key));
+                if !lines.is_empty() {
+                    draft.parts.push(Part {
+                        name: PartName::Other(name.into()),
+                        lines,
+                    });
+                    // An added chorus beside the hymn's own is sung once, at the end.
+                    name = "Tag";
+                }
+            }
+        }
+        out.add(draft);
     }
 }

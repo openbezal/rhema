@@ -21,6 +21,7 @@ pub enum Section {
     #[default]
     Listening,
     Verses,
+    Hymnals,
     Remote,
     Data,
     Shortcuts,
@@ -28,9 +29,10 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 6] = [
+    pub const ALL: [Section; 7] = [
         Section::Listening,
         Section::Verses,
+        Section::Hymnals,
         Section::Remote,
         Section::Data,
         Section::Shortcuts,
@@ -41,6 +43,7 @@ impl Section {
         match self {
             Section::Listening => "Listening",
             Section::Verses => "Verses",
+            Section::Hymnals => "Hymnals",
             Section::Remote => "Remote control",
             Section::Data => "Saved data",
             Section::Shortcuts => "Shortcuts",
@@ -52,6 +55,7 @@ impl Section {
         match self {
             Section::Listening => "listening",
             Section::Verses => "verses",
+            Section::Hymnals => "hymnals",
             Section::Remote => "remote",
             Section::Data => "data",
             Section::Shortcuts => "shortcuts",
