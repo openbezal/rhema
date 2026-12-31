@@ -224,7 +224,7 @@ mod tests {
         assert_eq!(
             words(br"{\rtf1 \u7884?l\u7885\'3f\u769?run {\uc0\u-10179\u-8704}\uc2\u233\'c3\'a9!}")
                 .unwrap(),
-            "\u{1ecc}l\u{1ecd}\u{301}run \u{1f600}\u{e9}!".replace('\u{1ecc}', "\u{1ecc}")
+            "\u{1ecc}l\u{1ecd}\u{301}run \u{1f600}\u{e9}!"
         );
         // Cocoa writes a backslash before a real line break.
         assert_eq!(words(b"{\\rtf1 one\\\ntwo}").unwrap(), "one\ntwo");
