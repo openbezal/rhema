@@ -126,7 +126,9 @@ mod tests {
             titles.values().filter(|n| **n > 1).count()
         );
         let home = tempfile::tempdir().unwrap();
-        let mut store = crate::store::SongStore::open(&home.path().join("songs.sqlite3")).unwrap().store;
+        let mut store = crate::store::SongStore::open(&home.path().join("songs.sqlite3"))
+            .unwrap()
+            .store;
         let began = std::time::Instant::now();
         let r = store.import(i, &crate::store::Choices::default()).unwrap();
         println!("{} in {:?}", r.summary(), began.elapsed());
