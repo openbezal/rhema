@@ -229,6 +229,23 @@ pub(super) fn is_sqlite(bytes: &[u8]) -> bool {
     bytes.starts_with(b"SQLite format 3\0")
 }
 
+/// The database with the changes its program has not folded in yet, which it keeps in a `-wal` file
+/// beside it while it is open. `None` when they cannot be folded in; the database is used as it is.
+pub(super) fn with_changes(bytes: &[u8], changes: &[u8]) -> Option<Vec<u8>> {
+    let folder = tempfile::tempdir().ok()?;
+    let copy = folder.path().join("copy.db");
+    std::fs::write(&copy, bytes).ok()?;
+    std::fs::write(folder.path().join("copy.db-wal"), changes).ok()?;
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let db = Connection::open_with_flags(&copy, flags).ok()?;
+    db.pragma_update(None, "trusted_schema", false).ok()?;
+    let busy: i64 = db
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
+        .ok()?;
+    db.close().ok()?;
+    (busy == 0).then(|| std::fs::read(&copy).ok()).flatten()
+}
+
 /// Another program's database, open on a private copy that goes away with it.
 pub(super) struct Database {
     // Closed before its file is removed.

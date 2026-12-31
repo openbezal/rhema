@@ -605,6 +605,26 @@ fn folders_and_limits() {
     );
     assert_eq!(names(deep.join("Songs.db")), ["SongWords.db", "Songs.db"]);
 
+    // A song typed while the other program is still open is in the file beside its database.
+    let open = d.path().join("open.db");
+    let db = rusqlite::Connection::open(&open).unwrap();
+    db.pragma_update(None, "journal_mode", "wal").unwrap();
+    db.execute_batch("CREATE TABLE a (t TEXT); INSERT INTO a VALUES ('new');")
+        .unwrap();
+    let before = std::fs::read(&open).unwrap();
+    let read = load_paths(std::slice::from_ref(&open));
+    let copy = foreign::open_database(&read.files[0].bytes).unwrap();
+    let t: String = copy.query_row("SELECT t FROM a", [], |r| r.get(0)).unwrap();
+    assert_eq!(t, "new");
+    assert_eq!(
+        std::fs::read(&open).unwrap(),
+        before,
+        "their file is left as it was"
+    );
+    std::fs::write(d.path().join("open.db-wal"), "not changes").unwrap();
+    assert_eq!(load_paths(std::slice::from_ref(&open)).files.len(), 1);
+    drop(db);
+
     let big = "la\n".repeat(MAX_TEXT / 3 + 1);
     assert_eq!(plain("a.txt", &big).skipped[0].reason, SkipReason::TooLarge);
     let many: String = (0..200)

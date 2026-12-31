@@ -276,6 +276,27 @@ fn programs_under(folder: &Path, deeper: usize, seen: &mut usize, out: &mut Vec<
     }
 }
 
+/// What a program that is still open has written beside its database.
+fn unsaved_changes(database: &Path, limit: usize) -> Option<Vec<u8>> {
+    let mut beside = database.as_os_str().to_owned();
+    beside.push("-wal");
+    let beside = Path::new(&beside);
+    let size = fs::metadata(beside)
+        .ok()
+        .filter(fs::Metadata::is_file)?
+        .len();
+    if size == 0 || size > limit as u64 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(beside)
+        .ok()?
+        .take(limit as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(bytes)
+}
+
 /// The other half of EasyWorship's pair, beside the one picked.
 fn other_half(path: &Path) -> Option<PathBuf> {
     let name = path.file_name()?;
@@ -347,6 +368,13 @@ pub fn load_paths(paths: &[PathBuf]) -> Sources {
                 .map_err(bad)?;
             if bytes.len() > cap {
                 return Err(SkipReason::TooLarge);
+            }
+            if foreign::is_sqlite(&bytes)
+                && let Some(changes) = unsaved_changes(path, cap)
+                && let Some(newer) = foreign::with_changes(&bytes, &changes)
+                && newer.len() <= cap
+            {
+                bytes = newer;
             }
             Ok(bytes)
         };
