@@ -1,7 +1,7 @@
 //! The Outputs screen (04-outputs §5, §7): every output with the picture it is sending on the
 //! left, the selected one's settings on the right.
 
-use rhema_core::{OutputId, OutputKind, OutputSpec, OutputState};
+use rhema_core::{Desk, OutputId, OutputKind, OutputSpec, OutputState};
 use rune::{Color, Cx, El, Pixels, ScrollSpec, SurfaceFit, col, el, row, text};
 
 use super::widgets::{Size, Variant, button, dot, grow, switch, zone, zone_header};
@@ -53,6 +53,17 @@ fn details(s: &AppState, o: &OutputSpec) -> String {
             let key = if o.see_through { " · see-through" } else { "" };
             format!("{sort} · {} × {} · {} fps{key}", o.size.0, o.size.1, o.fps)
         }
+    }
+}
+
+/// "Classic Dark", "Bible: Classic Dark · Songs: Lower Thirds", "Songs only: Lower Thirds".
+fn looks(s: &AppState, o: &OutputSpec) -> String {
+    let theme = |what| s.outputs.theme_name(o.theme_for(what));
+    match (o.bible, o.songs) {
+        (true, false) => format!("Bible only: {}", theme(Desk::Bible)),
+        (false, true) => format!("Songs only: {}", theme(Desk::Songs)),
+        _ if o.theme_for(Desk::Bible) == o.theme_for(Desk::Songs) => theme(Desk::Bible).to_string(),
+        _ => format!("Bible: {} · Songs: {}", theme(Desk::Bible), theme(Desk::Songs)),
     }
 }
 
@@ -159,7 +170,8 @@ fn card(s: &AppState, o: &OutputSpec, w: f32) -> El {
         .min_w(0.0)
         .gap(2.0)
         .child(title)
-        .child(text(format!("{} · {}", details(s, o), s.outputs.theme_name(&o.theme))).font(ty::META).color(t.mute).truncate());
+        .child(text(details(s, o)).font(ty::META).color(t.mute).truncate())
+        .child(text(looks(s, o)).font(ty::META).color(t.mute).truncate().key(format!("output-looks-{}", id.0)));
     // The switch already says Off.
     if o.enabled || report.state != OutputState::Off {
         about = about.child(row().gap(6.0).items_center().child(dot(7.0, colour)).child(text(s.outputs.status_line(id)).font(ty::META).color(words).shrink().truncate().key(format!("output-status-{}", id.0))));
@@ -177,7 +189,7 @@ fn card(s: &AppState, o: &OutputSpec, w: f32) -> El {
         .items_center()
         .justify_center()
         .child(rune::icon(glyph(o.kind), 20.0).color(if o.enabled { t.accent } else { t.mute }));
-    let mut foot = row().h(76.0).px(sp::S1).gap(sp::S3).items_center().child(kind).child(about);
+    let mut foot = row().h(88.0).px(sp::S1).gap(sp::S3).items_center().child(kind).child(about);
     if matches!(report.state, OutputState::Error(_)) {
         foot = foot.child(button(Some("Try again"), None, Variant::Quiet, Size::Small).key(format!("output-retry-{}", id.0)).on_press(move |s: &mut AppState| outputs::retry(s, Some(id))));
     }

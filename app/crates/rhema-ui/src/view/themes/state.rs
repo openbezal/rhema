@@ -20,13 +20,6 @@ pub enum Page {
     Builder,
 }
 
-/// An output and the theme it draws with, as the output service reports it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OutputUse {
-    pub output: String,
-    pub theme_id: String,
-}
-
 /// Where the operator was going when unsaved edits stopped them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Then {
@@ -69,8 +62,6 @@ pub struct ThemesState {
     pub ask: Option<Ask>,
     pub menu: Option<Menu>,
     pub rename: Option<Rename>,
-    /// Themes used by outputs other than the main one.
-    pub output_uses: Vec<OutputUse>,
     /// Theme files being read or written.
     pub(super) slow: Vec<Slow>,
     /// Why the video on the builder's canvas is not playing.

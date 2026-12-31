@@ -1,11 +1,11 @@
 //! Changes the operator makes to outputs. One output is changed at a time; the service only
 //! touches what differs, so the others keep running.
 
-use rhema_core::{Action, OperatorVia, OutputId, OutputKind, OutputSpec};
+use rhema_core::{Action, Desk, OperatorVia, OutputId, OutputKind, OutputSpec};
 
 use super::{Ask, Change};
 use crate::data::DataRequest;
-use crate::view::themes::{self, OutputUse};
+use crate::view::themes;
 use crate::{AppState, dispatch};
 
 /// The operator changed the settings: put them to work and save them.
@@ -18,7 +18,7 @@ fn save_settings(s: &mut AppState) {
     s.services.effects.data(DataRequest::Outputs(s.outputs.settings.clone()));
 }
 
-/// Hand the settings to the service, and tell the rest of the app what uses which theme.
+/// Hand the settings to the service.
 pub(super) fn start(s: &mut AppState) {
     // "Go live with nobody watching?" was asked about the outputs as they were (OUT-61).
     s.ui.confirm = None;
@@ -26,18 +26,11 @@ pub(super) fn start(s: &mut AppState) {
     if let Some(c) = &mut o.control {
         c.apply(&o.settings);
     }
-    let main = o.settings.main().map(|m| (m.id, m.theme.clone()));
-    s.themes.output_uses = o
-        .settings
-        .outputs
-        .iter()
-        .filter(|x| main.as_ref().is_none_or(|m| m.0 != x.id))
-        .map(|x| OutputUse { output: x.name.clone(), theme_id: x.theme.clone() })
-        .collect();
+    let main = o.settings.main_for(Desk::Bible).map(|m| m.theme.clone());
     s.services.effects.outputs_changed(&s.core, &s.outputs);
     super::count_parts(s);
     // The main output's theme is also the one voice, remote control and the gallery talk about.
-    if let Some((_, theme)) = main
+    if let Some(theme) = main
         && theme != themes::main_theme_id(s)
         && let Some(t) = themes::find(s, &theme)
     {
@@ -137,10 +130,10 @@ pub fn retry(s: &mut AppState, id: Option<OutputId>) {
     }
 }
 
-/// Which output the Main output panel shows (UI-82). The outputs themselves do not change.
+/// Which output the Main output panel of this page shows (UI-82). The outputs themselves do not change.
 pub fn set_monitor(s: &mut AppState, id: OutputId) {
     s.outputs.menu_open = false;
-    s.outputs.settings.monitor = Some(id);
+    s.outputs.settings.set_monitor(s.outputs.desk, id);
     let o = &mut s.outputs;
     if let Some(c) = &mut o.control {
         c.apply(&o.settings);
@@ -248,7 +241,7 @@ fn commit(s: &mut AppState, change: Change) {
                 s.outputs.drafts.remove(&id);
                 push(s);
                 if s.outputs.selected == Some(id)
-                    && let Some(m) = s.outputs.settings.monitored().map(|m| m.id)
+                    && let Some(m) = s.outputs.monitored().map(|m| m.id)
                 {
                     select(s, m);
                 }

@@ -210,7 +210,7 @@ impl Watcher {
 
 impl Status {
     pub fn start(bell: Bell, live: Arc<OutputService>, preview: Arc<OutputService>, errors: Errors, screens: ScreenStates, news: Sender<OutputEvent>, wake: Wake) -> std::io::Result<Status> {
-        let settings = Arc::new(Mutex::new(OutputSettings { outputs: vec![], monitor: None }));
+        let settings = Arc::new(Mutex::new(OutputSettings { outputs: vec![], ..OutputSettings::default() }));
         let (unheard, receivers) = (Arc::new(AtomicUsize::new(0)), Receivers::default());
         let watcher = Watcher { live, preview, errors, screens, settings: settings.clone(), news, unheard: unheard.clone(), receivers: receivers.clone(), wake };
         let mine = bell.clone();

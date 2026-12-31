@@ -183,6 +183,11 @@ impl Core {
     }
 
     pub(super) fn commit(&mut self, content: LiveContent, by_operator: bool) {
+        self.shown = match &content {
+            LiveContent::Scripture { .. } => Desk::Bible,
+            LiveContent::Song(_) => Desk::Songs,
+            LiveContent::Cleared(_) => self.shown,
+        };
         self.live = Live { rev: PresentRev(self.live.rev.0 + 1), content, by_operator };
     }
 

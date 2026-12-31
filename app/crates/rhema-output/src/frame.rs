@@ -28,7 +28,7 @@ pub enum Motion {
 }
 
 /// One composed picture, shared by every sink of its Look (`Arc<Frame>`).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Frame {
     pub look: LookId,
     pub rev: FrameRev,

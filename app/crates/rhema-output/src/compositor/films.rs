@@ -29,7 +29,7 @@ impl Films {
             let Some(theme) = want.themes.get(&key.theme) else { continue };
             let Some(asset) = theme.background.video() else { continue };
             // The words make no difference to whether the background shows.
-            let backdrop = ProgramScene::derive(&want.state, theme, &key.spec(), None, 0).backdrop;
+            let backdrop = ProgramScene::derive(&key.state(&want.state), theme, &key.spec(), None, 0).backdrop;
             *files.entry(asset).or_insert(false) |= backdrop == Backdrop::Theme && (want.watched || b.sink.full_rate());
         }
         let gap = if want.bindings.iter().any(|b| b.sink.full_rate()) { FULL_RATE } else { MONITOR_GAP };

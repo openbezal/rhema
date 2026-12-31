@@ -153,7 +153,7 @@ fn it_stands_still_while_nothing_shows_it_and_stops_when_unused() {
     let count = videos.decoded();
     wait_for(Duration::from_secs(5), || (videos.decoded() > count + 3).then_some(()));
 
-    svc.restyle(A, rhema_program::theme::CLASSIC_DARK, KeyedBlack::Opaque).unwrap();
+    svc.restyle(A, rhema_program::theme::CLASSIC_DARK, Default::default(), KeyedBlack::Opaque).unwrap();
     wait_for(Duration::from_secs(5), || (videos.open_files() == 0).then_some(()));
     quiet("another theme");
     svc.shutdown();
@@ -211,7 +211,7 @@ fn a_decoder_that_hangs_or_fails_never_delays_the_words_clear_or_black() {
         svc.submit(john(500));
         assert!(is_behind(&frame_for(&svc, A, 500), behind), "the last picture stays");
         assert_eq!(svc.health().problem, None);
-        svc.restyle(A, rhema_program::theme::CLASSIC_DARK, KeyedBlack::Opaque).unwrap();
+        svc.restyle(A, rhema_program::theme::CLASSIC_DARK, Default::default(), KeyedBlack::Opaque).unwrap();
         let still = worst(&svc);
         println!("after {good} pictures: hung {hung:.1?} ms, still {still:.1?} ms");
         for (h, s) in hung.iter().zip(still) {

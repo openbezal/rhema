@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-use rhema_core::OutputId;
+use rhema_core::{Desk, OutputId};
 use rhema_ndi::{AlphaMode, FrameRate};
 use rhema_program::KeyedBlack;
 
@@ -46,6 +46,35 @@ impl std::fmt::Debug for OutputKind {
     }
 }
 
+/// What an output is for: verses, songs or both, and the theme songs have there.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Uses {
+    pub bible: bool,
+    pub songs: bool,
+    /// `None` = the same as for verses.
+    pub song_theme: Option<String>,
+}
+
+impl Default for Uses {
+    fn default() -> Self {
+        Uses { bible: true, songs: true, song_theme: None }
+    }
+}
+
+impl Uses {
+    /// The theme to draw with while `what` is Live, and whether its words are shown at all. An
+    /// output that does not show them looks as it does when it is clear.
+    pub(crate) fn pick<'a>(&'a self, theme: &'a str, what: Desk) -> (&'a str, bool) {
+        let songs = self.song_theme.as_deref().unwrap_or(theme);
+        match (what, self.bible, self.songs) {
+            (Desk::Bible, true, _) => (theme, true),
+            (Desk::Songs, _, true) => (songs, true),
+            (Desk::Bible, false, true) => (songs, false),
+            _ => (theme, false),
+        }
+    }
+}
+
 /// An output's configuration (persisted by the app; runtime status never is, OUT-65).
 #[derive(Clone, Debug)]
 pub struct OutputConfig {
@@ -53,7 +82,9 @@ pub struct OutputConfig {
     pub width: u32,
     pub height: u32,
     pub alpha: AlphaMode,
+    /// For verses.
     pub theme: String,
+    pub uses: Uses,
     pub keyed_black: KeyedBlack,
     /// Draw the probe stamp (latency testing only).
     pub stamp: bool,
@@ -67,6 +98,7 @@ impl OutputConfig {
             height,
             alpha: AlphaMode::Straight,
             theme: crate::compositor::DEFAULT_THEME.into(),
+            uses: Uses::default(),
             keyed_black: KeyedBlack::Transparent,
             stamp: false,
         }
@@ -80,12 +112,15 @@ impl OutputConfig {
     pub fn tap(width: u32, height: u32, alpha: AlphaMode) -> Self {
         OutputConfig { kind: OutputKind::Tap, alpha, ..Self::ndi("", FrameRate::Fps30, width, height) }
     }
-    pub(super) fn look(&self) -> LookKey {
+    pub(super) fn look(&self, what: Desk) -> LookKey {
+        let (theme, shown) = self.uses.pick(&self.theme, what);
         LookKey {
             width: self.width,
             height: self.height,
             alpha: self.alpha,
-            theme: self.theme.clone(),
+            theme: theme.to_owned(),
+            shown,
+            of: (self.theme.clone(), self.uses.clone()),
             keyed_black: self.keyed_black,
             stamp: self.stamp,
         }

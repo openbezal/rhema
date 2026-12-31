@@ -140,6 +140,9 @@ pub struct ProgramState {
     pub live: Live,
     pub on_air: bool,
     pub black: bool,
+    /// Whose settings the outputs use: those for the Bible or those for songs. After a Clear it
+    /// stays what it was, so that only the words go.
+    pub desk: Desk,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -190,6 +193,8 @@ pub struct Core {
     pub(crate) before_clear_page: u16,
     pub songs: SongDesk,
     pub desk: Desk,
+    /// What was last on screen: a verse or a song.
+    shown: Desk,
     next_id: u64,
     effects: Vec<Effect>,
 }
@@ -233,6 +238,7 @@ impl Core {
             before_clear_page: 0,
             songs: SongDesk::default(),
             desk: Desk::default(),
+            shown: Desk::default(),
             next_id: 1,
             effects: Vec::new(),
         }
@@ -252,7 +258,7 @@ impl Core {
     }
 
     pub fn program(&self) -> Arc<ProgramState> {
-        Arc::new(ProgramState { live: self.live.clone(), on_air: self.on_air, black: self.black })
+        Arc::new(ProgramState { live: self.live.clone(), on_air: self.on_air, black: self.black, desk: self.shown })
     }
 
     /// `apply_at` at the time of the previous call.

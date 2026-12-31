@@ -105,7 +105,7 @@ fn a_theme_that_fails_shows_the_verse_in_a_plain_one_and_says_so() {
     svc.submit(john(3));
     assert!(svc.wait_idle(LONG));
     assert_eq!(svc.health().problem, None, "the warning goes away when drawing works again");
-    svc.restyle(OutputId(1), "no.such.theme", Default::default()).unwrap();
+    svc.restyle(OutputId(1), "no.such.theme", Default::default(), Default::default()).unwrap();
     assert!(svc.wait_idle(LONG));
     assert_eq!(svc.health().problem, Some(Problem::PlainTheme), "a missing theme is reported");
     svc.shutdown();

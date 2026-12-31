@@ -36,7 +36,7 @@ fn saving_or_deleting_a_theme_redraws_only_the_outputs_that_use_it_once() {
     let mut own = (*d.own_theme("Easter", OutputId(2))).clone();
     d.act(Action::PresentPassage(john(16)));
     d.all_show_live(&NAMES);
-    assert_eq!(themes::used_by(&d.rt.state, &own.id), ["Stream"]);
+    assert_eq!(themes::used_by(&d.rt.state, &own.id), ["Stream (Bible)"]);
     assert_eq!(themes::used_by(&d.rt.state, theme::CLASSIC_DARK), ["Main"]);
     assert_eq!(themes::used_by(&d.rt.state, theme::MODERN_LIGHT), ["Overflow"]);
     d.until("all is drawn", |d| d.svc.wait_idle(Duration::ZERO) && d.rt.state.outputs.control.as_ref().unwrap().is_settled());
@@ -64,7 +64,7 @@ fn saving_or_deleting_a_theme_redraws_only_the_outputs_that_use_it_once() {
     d.run_for(Duration::from_millis(300));
     assert_eq!([0, 1, 2].map(|i| d.pictures(NAMES[i], from[i]).len()), [1, 2, 1]);
     assert_eq!(d.rt.state.outputs.problem, None);
-    assert_eq!(themes::used_by(&d.rt.state, theme::CLASSIC_DARK), ["Main", "Stream"]);
+    assert_eq!(themes::used_by(&d.rt.state, theme::CLASSIC_DARK), ["Main", "Stream (Bible)"]);
 }
 
 #[test]
@@ -79,7 +79,7 @@ fn the_main_outputs_theme_is_the_same_everywhere() {
     });
     assert_eq!(d.rt.state.core.main_theme.as_deref(), Some("Lower Thirds"));
     assert_eq!(themes::main_theme_id(&d.rt.state), theme::LOWER_THIRDS);
-    assert_eq!(themes::used_by(&d.rt.state, theme::LOWER_THIRDS), ["Main", "Stream"]);
+    assert_eq!(themes::used_by(&d.rt.state, theme::LOWER_THIRDS), ["Main (Bible)", "Stream"]);
 }
 
 #[test]

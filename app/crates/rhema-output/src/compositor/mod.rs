@@ -6,6 +6,7 @@
 //! the graphics device, themes or text layout: they are filled on the CPU before anything else
 //! in a turn, and the [`watchdog`] pushes them itself when this thread is stuck.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Weak};
@@ -20,6 +21,7 @@ use rhema_program::{KeyedBlack, LookSpec, Pagination, ProgramScene, RuneMeasurer
 use rune::Gpu;
 
 use crate::frame::{Frame, FrameRev, LookId, Motion};
+use crate::service::Uses;
 use crate::video::{FULL_RATE, Videos, Viewer};
 
 mod fade;
@@ -43,11 +45,25 @@ pub struct LookKey {
     pub height: u32,
     pub alpha: AlphaMode,
     pub theme: String,
+    /// The words of what is Live are for this output.
+    pub shown: bool,
+    /// The theme for verses and the settings this comes from. Outputs share pictures only when
+    /// all of it is the same: else, going from a verse to a song, one would take over a picture
+    /// another had, older than its own, and fade from words it never showed.
+    pub of: (String, Uses),
     pub keyed_black: KeyedBlack,
     pub stamp: bool,
 }
 
 impl LookKey {
+    /// What this output shows of `state`: without the words, if they are not for it.
+    fn state<'a>(&self, state: &'a ProgramState) -> Cow<'a, ProgramState> {
+        if self.shown || matches!(state.live.content, LiveContent::Cleared(_)) {
+            return Cow::Borrowed(state);
+        }
+        let live = Live { content: LiveContent::Cleared(ClearMode::Transparent), ..state.live.clone() };
+        Cow::Owned(ProgramState { live, ..state.clone() })
+    }
     fn spec(&self) -> LookSpec {
         LookSpec { width: self.width, height: self.height, keyed: self.alpha.is_keyed(), keyed_black: self.keyed_black, stamp: self.stamp }
     }
@@ -57,6 +73,7 @@ impl LookKey {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PartLook {
     pub theme: String,
+    pub uses: Uses,
     pub width: u32,
     pub height: u32,
 }
@@ -134,6 +151,15 @@ impl Shared {
         g.entry(key).or_insert(split).clone()
     }
 
+    /// The theme of an output that looks like this, and how it splits what is Live. `None` if it
+    /// is not shown there.
+    fn split_for(&self, want: &Desired, l: &PartLook) -> Option<(Arc<Theme>, Arc<Pagination>)> {
+        let (theme, shown) = l.uses.pick(&l.theme, want.state.desk);
+        let theme = self.theme(want, theme);
+        let split = if shown { self.split(&want.state, &theme, l.width, l.height) } else { None };
+        split.map(|s| (theme, s))
+    }
+
     fn theme(&self, want: &Desired, id: &str) -> Arc<Theme> {
         want.themes.get(id).cloned().unwrap_or_else(|| self.safe.clone())
     }
@@ -147,17 +173,13 @@ impl Shared {
     /// Where an output that looks like this splits what is Live right now, in words.
     pub fn word_ends_now(&self, look: &PartLook) -> Option<(PresentRev, WordEnds)> {
         let want = self.mail.latest();
-        let theme = self.theme(&want, &look.theme);
-        let split = catch_unwind(AssertUnwindSafe(|| self.split(&want.state, &theme, look.width, look.height))).ok().flatten()?;
+        let split = catch_unwind(AssertUnwindSafe(|| self.split_for(&want, look))).ok().flatten()?.1;
         let (primary, secondary) = split.word_ends();
         Some((want.state.live.rev, WordEnds { primary, secondary }))
     }
 
     fn count(&self, want: &Desired, looks: &[(OutputId, PartLook)]) -> Parts {
-        let count = |l: &PartLook| {
-            let theme = self.theme(want, &l.theme);
-            catch_unwind(AssertUnwindSafe(|| self.split(&want.state, &theme, l.width, l.height))).ok().flatten().map_or(1, |p| p.pages())
-        };
+        let count = |l: &PartLook| catch_unwind(AssertUnwindSafe(|| self.split_for(want, l))).ok().flatten().map_or(1, |p| p.1.pages());
         let by_output = looks.iter().map(|(id, l)| (*id, count(l).min(usize::from(u16::MAX)) as u16)).collect();
         Parts { rev: want.state.live.rev, by_output }
     }
@@ -319,7 +341,7 @@ struct Compositor {
 
 /// After a restart nothing is on air: outputs open in Clear (OUT-65).
 pub fn initial_state() -> ProgramState {
-    ProgramState { live: Live { rev: PresentRev(0), content: LiveContent::Cleared(ClearMode::Transparent), by_operator: true }, on_air: false, black: false }
+    ProgramState { live: Live { rev: PresentRev(0), content: LiveContent::Cleared(ClearMode::Transparent), by_operator: true }, on_air: false, black: false, desk: rhema_core::Desk::Bible }
 }
 
 /// Why a draw produced nothing usable.
@@ -377,7 +399,8 @@ impl Compositor {
 
     /// The outputs whose parts are counted: the ones drawn for, and the ones only asked about.
     fn counted(want: &Desired) -> Vec<(OutputId, PartLook)> {
-        let look = |l: &LookKey| PartLook { theme: l.theme.clone(), width: l.width, height: l.height };
+        let uses = |shown| Uses { bible: shown, songs: shown, song_theme: None };
+        let look = |l: &LookKey| PartLook { theme: l.theme.clone(), uses: uses(l.shown), width: l.width, height: l.height };
         want.bindings.iter().map(|b| (b.id, look(&b.look))).chain(want.count.iter().cloned()).collect()
     }
 
@@ -398,6 +421,22 @@ impl Compositor {
             l.overtaken = true;
             l.fade = None;
         }
+    }
+
+    /// An output that joins a Look may have shown something newer than the picture this Look has,
+    /// and takes nothing older: the same picture then goes out again as a new one.
+    fn renew(&mut self, want: &Desired, key: &LookKey, frame: Arc<Frame>) -> Option<Arc<Frame>> {
+        let newer = |b: &Binding| b.look == *key && b.sink.snapshot().last_rev.is_some_and(|r| r > frame.rev.0);
+        if !want.bindings.iter().any(newer) {
+            return Some(frame);
+        }
+        let rev = FrameRev(self.next_rev()?);
+        let metadata = Frame::metadata_xml(frame.look, rev, frame.present_rev, frame.page, frame.pages, frame.trace, frame.accepted_epoch_ms);
+        let new = Arc::new(Frame { rev, metadata, ..(*frame).clone() });
+        if let Some(l) = self.looks.get_mut(key).and_then(|l| l.last.as_mut()) {
+            l.frame = new.clone();
+        }
+        Some(new)
     }
 
     /// Make a place for each new Look. When outputs only change theme, theirs starts with what
@@ -448,8 +487,8 @@ impl Compositor {
                 problem = Some(Problem::PlainTheme);
             }
             let theme = self.shared.theme(want, &key.theme);
-            let parts = if text_free { None } else { self.shared.split(&want.state, &theme, key.width, key.height) };
-            let mut scene = ProgramScene::derive(&want.state, &theme, &key.spec(), parts.as_deref(), step);
+            let parts = if text_free || !key.shown { None } else { self.shared.split(&want.state, &theme, key.width, key.height) };
+            let mut scene = ProgramScene::derive(&key.state(&want.state), &theme, &key.spec(), parts.as_deref(), step);
             scene.image = self.films.background(&self.shared, want, &scene);
             let last = self.looks.get(&key).and_then(|l| l.last.as_ref());
             let same = last.is_some_and(|l| l.scene.same_apart_from_video(&scene));
@@ -467,6 +506,7 @@ impl Compositor {
                 let frame = l.frame.clone();
                 // Whether a fade is due its next picture, and whether that needs drawing.
                 let step = l.fade.as_ref().filter(|f| f.next <= Instant::now()).map(|f| f.over.is_some() || l.scene != scene);
+                let frame = self.renew(want, &key, frame)?; // (this thread was replaced)
                 self.publish(want, &key, &frame); // for an output that just joined
                 match step {
                     None => _ = self.shared.stats.skipped.fetch_add(1, Relaxed),
@@ -667,8 +707,7 @@ impl Compositor {
         }
         let mut cut: Vec<OutputId> = Vec::new();
         for (id, l) in Self::counted(&job.want) {
-            let theme = self.shared.theme(&job.want, &l.theme);
-            if self.shared.split(&job.want.state, &theme, l.width, l.height).is_some_and(|p| p.cuts_text(&theme, l.width, l.height, &RuneMeasurer)) {
+            if self.shared.split_for(&job.want, &l).is_some_and(|(theme, p)| p.cuts_text(&theme, l.width, l.height, &RuneMeasurer)) {
                 cut.push(id);
             }
         }

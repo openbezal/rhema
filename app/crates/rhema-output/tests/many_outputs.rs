@@ -33,7 +33,7 @@ fn three_outputs_with_different_themes_run_independently() {
     while started.elapsed() < Duration::from_millis(1500) {
         let size = if edits % 2 == 0 { (640, 360) } else { (320, 180) };
         svc.configure(OutputId(2), OutputConfig { width: size.0, height: size.1, ..outs[1].output(theme::LOWER_THIRDS, AlphaMode::Straight) }).unwrap();
-        svc.restyle(OutputId(2), if edits % 2 == 0 { theme::CLASSIC_DARK } else { theme::LOWER_THIRDS }, Default::default()).unwrap();
+        svc.restyle(OutputId(2), if edits % 2 == 0 { theme::CLASSIC_DARK } else { theme::LOWER_THIRDS }, Default::default(), Default::default()).unwrap();
         edits += 1;
         std::thread::sleep(Duration::from_millis(50));
     }

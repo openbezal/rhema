@@ -10,8 +10,8 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use rhema_core::{OutputId, OutputKind, OutputSettings, OutputSpec, PresentRev, ProgramState};
-use rhema_output::{omt_out, SinkState, AlphaMode, FrameRate, KeyedBlack, LoadOptions, OutputConfig, OutputKind as Transport, OutputService, PacedFactory, PartLook, ServiceOptions, ThemeAssets, Videos};
+use rhema_core::{Desk, OutputId, OutputKind, OutputSettings, OutputSpec, PresentRev, ProgramState};
+use rhema_output::{omt_out, SinkState, AlphaMode, FrameRate, KeyedBlack, LoadOptions, OutputConfig, OutputKind as Transport, OutputService, PacedFactory, PartLook, ServiceOptions, ThemeAssets, Uses, Videos};
 use rhema_ui::outputs::{DisplayChoice, OutputEvent, OutputsControl, Parts, WordEnds};
 use rhema_ui::themes::ThemesChanged;
 use rune::Pixels;
@@ -59,6 +59,10 @@ const CLOSING: Duration = Duration::from_secs(2);
 /// How often to check which display the desk is on.
 const DESK_CHECK: Duration = Duration::from_millis(500);
 
+fn uses(o: &OutputSpec) -> Uses {
+    Uses { bible: o.bible, songs: o.songs, song_theme: Some(o.theme_for(Desk::Songs).to_owned()) }
+}
+
 fn desk_id(id: OutputId) -> OutputId {
     OutputId(DESK_BASE + 1 + id.0)
 }
@@ -85,6 +89,8 @@ pub struct OutputsHandle {
     initial: OutputSettings,
     wake: Wake,
     settings: OutputSettings,
+    /// The page Preview was last drawn for.
+    preview_of: Desk,
     errors: Errors,
     /// The desk's copy of each output's picture.
     pictures: BTreeMap<OutputId, Pixels>,
@@ -151,7 +157,8 @@ impl OutputsHandle {
             fake_feed: options.fake_feed,
             initial: options.settings,
             wake: options.wake,
-            settings: OutputSettings { outputs: vec![], monitor: None },
+            settings: OutputSettings { outputs: vec![], ..OutputSettings::default() },
+            preview_of: Desk::Bible,
             errors,
             pictures: BTreeMap::new(),
             news,
@@ -192,6 +199,7 @@ impl OutputsHandle {
             height,
             alpha: if see_through { AlphaMode::Straight } else { AlphaMode::None },
             theme: o.theme.clone(),
+            uses: uses(o),
             keyed_black: if see_through && !o.solid_black { KeyedBlack::Transparent } else { KeyedBlack::Opaque },
             stamp: false,
         }
@@ -240,17 +248,17 @@ impl OutputsHandle {
     fn part_looks(&self, of: &[OutputId]) -> Vec<(OutputId, PartLook)> {
         let looks = of.iter().filter_map(|id| self.settings.get(*id)).map(|o| {
             let (width, height) = self.size(o);
-            (o.id, PartLook { theme: o.theme.clone(), width, height })
+            (o.id, PartLook { theme: o.theme.clone(), uses: uses(o), width, height })
         });
         looks.collect()
     }
 
-    /// The pictures the desk shows: every running output's and the monitored one's. They use the
+    /// The pictures the desk shows: every running output's and the monitored ones'. They use the
     /// output's own look, so they cost no extra drawing and show exactly what it sends.
     fn update_desk(&mut self) {
         let settings = self.settings.clone();
-        let monitored = settings.monitored().map(|m| m.id);
-        let shown: Vec<&OutputSpec> = settings.outputs.iter().filter(|o| o.enabled || Some(o.id) == monitored).collect();
+        let monitored = [Desk::Bible, Desk::Songs].map(|d| settings.monitored(d).map(|m| m.id));
+        let shown: Vec<&OutputSpec> = settings.outputs.iter().filter(|o| o.enabled || monitored.contains(&Some(o.id))).collect();
         let gone: Vec<OutputId> = self.pictures.keys().filter(|id| !shown.iter().any(|o| o.id == **id)).copied().collect();
         for id in gone {
             self.pictures.remove(&id);
@@ -264,17 +272,19 @@ impl OutputsHandle {
         self.waiting.push(OutputEvent::Pictures(self.pictures.clone()));
         self.waiting.push(OutputEvent::Screens(self.screens.pictures()));
         // Preview says how many parts the staged verse will have on each of them (OUT-08).
-        let ids: Vec<OutputId> = settings.outputs.iter().filter(|o| o.enabled || Some(o.id) == monitored).map(|o| o.id).collect();
+        let ids: Vec<OutputId> = settings.outputs.iter().filter(|o| o.enabled || monitored.contains(&Some(o.id))).map(|o| o.id).collect();
         self.preview.count_parts_for(self.part_looks(&ids));
-        self.update_preview(monitored.and_then(|id| settings.get(id)));
+        self.update_preview();
     }
 
     /// Preview looks like the output that Main output shows, so the two can be compared.
-    fn update_preview(&mut self, like: Option<&OutputSpec>) {
-        let Some(o) = like else { return };
+    fn update_preview(&mut self) {
+        let Some(o) = self.settings.monitored(self.preview_of).cloned() else { return };
         let first = self.status.preview.lock().is_none();
         let px = self.status.preview.lock().get_or_insert_with(Pixels::default).clone();
-        let config = self.look(o, Transport::Monitor(px.clone()));
+        // What is staged is always shown, even if that output would not.
+        let look = self.look(&o, Transport::Monitor(px.clone()));
+        let config = OutputConfig { uses: Uses { bible: true, songs: true, ..look.uses }, ..look };
         // Monitors start and stop at once: there is no sender to wait for.
         let _ = self.preview.configure(PREVIEW, config);
         if first {
@@ -348,7 +358,11 @@ impl OutputsControl for OutputsHandle {
     }
 
     fn preview(&mut self, program: Arc<ProgramState>) {
+        let desk = program.desk;
         self.preview.submit(program);
+        if std::mem::replace(&mut self.preview_of, desk) != desk {
+            self.update_preview();
+        }
     }
 
     fn parts(&self, of: &[OutputId]) -> (PresentRev, Parts) {

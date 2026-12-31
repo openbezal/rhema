@@ -1,7 +1,7 @@
 //! The selected output's settings. Nothing changes on the output until Save.
 
 use rhema_core::outputs::{OUTPUT_RATES, OUTPUT_SIZES};
-use rhema_core::{OutputKind, OutputSpec};
+use rhema_core::{Desk, OutputKind, OutputSpec};
 use rune::{El, ScrollSpec, col, el, row, text, text_input};
 
 use super::super::widgets::{Size, Variant, button, choice, disabled, grow, segments, switch, zone, zone_header};
@@ -62,11 +62,11 @@ pub fn panel(s: &AppState, w: f32) -> El {
         OutputKind::Display => form.child(field("Display", displays(s, e))),
         OutputKind::Ndi | OutputKind::Omt => feed(form, e),
     };
-    form = form.child(field("Theme", themes(s, e)));
+    form = form.child(field("Bible and songs", shows(s, e)));
     let main_switch = row()
         .gap(sp::S2)
         .items_center()
-        .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text("Main output").font(ty::BASE_MEDIUM).color(t.ink)).child(note("A theme picked in Themes or by remote control is for this output.")))
+        .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text("Main output").font(ty::BASE_MEDIUM).color(t.ink)).child(note("A theme picked in Themes is used here.")))
         .child(switch("output-main", if e.main { "On" } else { "Off" }, e.main).on_press(|s: &mut AppState| edit(s, |e| e.main = !e.main)));
     form = form.child(if main { main_switch.help("To change it, turn this on for another output") } else { main_switch });
 
@@ -127,17 +127,40 @@ fn feed(form: El, e: &OutputSpec) -> El {
     form
 }
 
-fn themes(s: &AppState, e: &OutputSpec) -> El {
+/// The Bible and songs each have a switch and a theme of their own on every output.
+fn shows(s: &AppState, e: &OutputSpec) -> El {
+    let t = &*NAVE;
+    let what = s.outputs.editing_for;
+    let tabs = segments("output-for", "Settings for", &["Bible", "Songs"], Some((what == Desk::Songs) as usize), |s, i| s.outputs.editing_for = if i == 1 { Desk::Songs } else { Desk::Bible });
+    let (label, off) = match what {
+        Desk::Bible => ("Show Bible verses here", "This output stays clear while a verse is on screen."),
+        Desk::Songs => ("Show songs here", "This output stays clear while a song is on screen."),
+    };
+    let on = e.shows(what);
+    let turn = row().h(h::BUTTON).gap(sp::S2).items_center().child(text(label).font(ty::BASE_MEDIUM).color(t.ink)).child(grow()).child(
+        switch("output-shows", if on { "On" } else { "Off" }, on).on_press(move |s: &mut AppState| {
+            edit(s, |e| match what {
+                Desk::Bible => e.bible = !on,
+                Desk::Songs => e.songs = !on,
+            });
+        }),
+    );
+    let body = col().gap(sp::S2).child(tabs).child(turn);
+    if on { body.child(field(if what == Desk::Songs { "Theme for songs" } else { "Theme for the Bible" }, themes(s, e, what))) } else { body.child(note(off)) }
+}
+
+fn themes(s: &AppState, e: &OutputSpec, what: Desk) -> El {
+    let chosen = e.theme_for(what);
     let mut items: Vec<El> = s
         .outputs
         .themes
         .iter()
         .map(|th| {
             let id = th.id.clone();
-            choice(format!("theme-{}", th.id), "radio", &th.name, None, *th.id == *e.theme).on_press(move |s: &mut AppState| edit(s, |e| e.theme = id.to_string()))
+            choice(format!("theme-{}", th.id), "radio", &th.name, None, *th.id == *chosen).on_press(move |s: &mut AppState| edit(s, |e| e.set_theme(what, id.to_string())))
         })
         .collect();
-    if !s.outputs.themes.iter().any(|t| *t.id == *e.theme) {
+    if !s.outputs.themes.iter().any(|t| *t.id == *chosen) {
         items.push(choice("theme-missing".into(), "radio", "Missing theme", Some("A plain one is used".into()), true));
     }
     choices("output-themes", items)

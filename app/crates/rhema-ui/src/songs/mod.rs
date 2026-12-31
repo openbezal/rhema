@@ -255,6 +255,7 @@ pub fn show_desk(s: &mut AppState) {
     let desk = if s.ui.product == Product::Songs { Desk::Songs } else { Desk::Bible };
     if s.core.desk != desk {
         apply(s, Input::DeskShown(desk));
+        crate::outputs::show_desk(s, desk);
     }
 }
 

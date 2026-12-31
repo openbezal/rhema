@@ -126,7 +126,7 @@ pub(super) fn run(shared: Arc<Shared>, limits: Limits) {
 fn push_clear(shared: &Shared, want: &Desired) {
     for key in want.looks() {
         let theme = want.themes.get(&key.theme).cloned().unwrap_or_else(|| shared.safe.clone());
-        let scene = ProgramScene::derive(&want.state, &theme, &key.spec(), None, 0);
+        let scene = ProgramScene::derive(&key.state(&want.state), &theme, &key.spec(), None, 0);
         if scene.text.is_some() {
             continue;
         }

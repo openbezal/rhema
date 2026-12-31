@@ -36,7 +36,7 @@ fn render_on_many_devices() {
         .map(|_| {
             std::thread::spawn(|| {
                 let live = Live { rev: PresentRev(1), content: LiveContent::Cleared(ClearMode::Background), by_operator: true };
-                let state = ProgramState { live, on_air: true, black: false };
+                let state = ProgramState { live, on_air: true, black: false, desk: rhema_core::Desk::Bible };
                 let started = std::time::Instant::now();
                 let mut stage = Stage::new(320, 180, None).unwrap();
                 let scene = ProgramScene::compose(&state, &Arc::new(Theme::classic_dark()), &LookSpec::opaque(320, 180), 0, &RuneMeasurer);

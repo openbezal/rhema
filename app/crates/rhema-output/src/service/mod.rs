@@ -15,7 +15,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use parking_lot::{Condvar, Mutex};
-use rhema_core::{OutputId, PresentRev, ProgramState};
+use rhema_core::{Desk, OutputId, PresentRev, ProgramState};
 use rhema_ndi::{FrameRate, LoadOptions, NdiRuntime};
 use rhema_program::{KeyedBlack, Theme};
 
@@ -27,7 +27,7 @@ use crate::sink::{Sink, SinkSnapshot, SinkState};
 use crate::video::Videos;
 
 mod config;
-pub use config::{CompositorSnapshot, OutputConfig, OutputError, OutputGen, OutputKind, OutputStatus, PacedFactory};
+pub use config::{CompositorSnapshot, OutputConfig, OutputError, OutputGen, OutputKind, OutputStatus, PacedFactory, Uses};
 
 struct Entry {
     generation: OutputGen,
@@ -210,6 +210,9 @@ impl OutputService {
             for e in self.registry.lock().values_mut().filter(|e| e.cfg.theme == from) {
                 e.cfg.theme = to.into();
             }
+            for e in self.registry.lock().values_mut().filter(|e| e.cfg.uses.song_theme.as_deref() == Some(from)) {
+                e.cfg.uses.song_theme = Some(to.into());
+            }
         }
         let bindings = self.bindings();
         self.shared.mail.change(|w| {
@@ -354,12 +357,13 @@ impl OutputService {
 
     /// Change how an output looks while it keeps running: the transport is not touched, so an
     /// NDI source or projector window never disappears for a theme change (OUT-62).
-    pub fn restyle(&self, id: OutputId, theme: &str, keyed_black: KeyedBlack) -> Result<(), OutputError> {
+    pub fn restyle(&self, id: OutputId, theme: &str, uses: Uses, keyed_black: KeyedBlack) -> Result<(), OutputError> {
         let _turn = self.turn(id);
         {
             let mut map = self.registry.lock();
             let e = map.get_mut(&id).ok_or(OutputError::Unknown)?;
             e.cfg.theme = theme.into();
+            e.cfg.uses = uses;
             e.cfg.keyed_black = keyed_black;
         }
         self.publish_bindings();
@@ -408,7 +412,7 @@ impl OutputService {
         ids.into_iter()
             .filter_map(|id| {
                 let e = map.get(id)?;
-                Some(Binding { id: *id, look: e.cfg.look(), sink: e.sink.clone()? })
+                Some(Binding::new(*id, [e.cfg.look(Desk::Bible), e.cfg.look(Desk::Songs)], e.sink.clone()?))
             })
             .collect()
     }

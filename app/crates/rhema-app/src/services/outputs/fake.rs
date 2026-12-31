@@ -116,6 +116,6 @@ pub fn demo_settings() -> OutputSettings {
             OutputSpec { see_through: true, ..ndi(spec(2, "Livestream", rhema_program::theme::LOWER_THIRDS)) },
             ndi(spec(3, "Overflow room", rhema_program::theme::MODERN_LIGHT)),
         ],
-        monitor: None,
+        ..OutputSettings::default()
     }
 }

@@ -3,7 +3,7 @@
 //! The monitors show the compositor's own frames: Main output is the very picture the chosen
 //! output sends, and Preview is the staged verse drawn the same way.
 
-use rhema_core::{Action, ClearMode, LiveContent, OperatorVia, OutputState};
+use rhema_core::{Action, ClearMode, Desk, LiveContent, OperatorVia, OutputState};
 use rune::{El, Pixels, ScrollSpec, col, el, icon, row, text};
 
 use super::outputs::{picture, status_colour};
@@ -31,26 +31,33 @@ fn monitor(key: &str, px: Option<&Pixels>, col_w: f32, badge: Option<String>, ov
 
 /// Which output the Main output panel shows (UI-82).
 fn output_menu(s: &AppState) -> El {
-    let shown = s.outputs.settings.monitored().map(|o| o.id);
+    let shown = s.outputs.monitored().map(|o| o.id);
     let mut m = menu("output-menu").absolute(sp::S2, sp::ZONE_HEADER - sp::S1).w(300.0);
     for o in &s.outputs.settings.outputs {
         let id = o.id;
-        m = m.child(choice(format!("output-pick-{}", id.0), "menuitemradio", &o.name, Some(s.outputs.status_line(id)), shown == Some(id)).on_press(move |s: &mut AppState| outputs::set_monitor(s, id)));
+        let about = if o.shows(s.outputs.desk) { s.outputs.status_line(id) } else { does_not_show(s).to_owned() };
+        m = m.child(choice(format!("output-pick-{}", id.0), "menuitemradio", &o.name, Some(about), shown == Some(id)).on_press(move |s: &mut AppState| outputs::set_monitor(s, id)));
     }
     m.child(choice("output-menu-edit".into(), "menuitem", "Set up outputs…", None, false).on_press(|s: &mut AppState| outputs::open(s, None)))
         .on_escape(|s: &mut AppState, _: &mut rune::Tx| s.outputs.menu_open = false)
 }
 
+fn does_not_show(s: &AppState) -> &'static str {
+    if s.outputs.desk == Desk::Songs { "Does not show songs" } else { "Does not show the Bible" }
+}
+
 /// Why the shown output is not on screen, with a way to fix it (UI-85).
 fn not_showing(s: &AppState) -> Option<El> {
     let t = &*NAVE;
-    let o = s.outputs.settings.monitored()?;
+    let o = s.outputs.monitored()?;
     let id = o.id;
     let state = s.outputs.report(id).state;
-    if state == OutputState::Live || s.outputs.control.is_none() {
+    let hidden = !o.shows(s.outputs.desk);
+    if !hidden && state == OutputState::Live || s.outputs.control.is_none() {
         return None;
     }
     let why = match &state {
+        _ if hidden || s.outputs.none_shows_this() => if s.outputs.desk == Desk::Songs { "it is not for songs" } else { "it is not for the Bible" }.to_owned(),
         OutputState::Off => "it is turned off".to_owned(),
         OutputState::Opening if outputs::covers_desk(s, o) => "it is set to the screen Rhema is on".to_owned(),
         OutputState::Opening => "it is starting".to_owned(),
@@ -100,7 +107,7 @@ pub fn main_output(s: &AppState, col_w: f32) -> El {
             .child(dot(7.0, t.live_text))
             .child(text("On air").font(ty::BADGE).color(t.live_text))
     };
-    let shown = s.outputs.settings.monitored();
+    let shown = s.outputs.monitored();
     let name = shown.map(|o| o.name.clone()).unwrap_or_default();
     let mut header = zone_header("Main output", None)
         .child(

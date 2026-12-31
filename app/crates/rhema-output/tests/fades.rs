@@ -265,9 +265,9 @@ fn a_new_theme_fades_in_with_its_own_setting() {
     let [night, night_cut] = pair("night", Theme::classic_dark(), 300);
     let [day, day_cut] = pair("day", Theme::modern_light(), 300);
     let rig = Rig::new(&[night, night_cut, day.clone(), day_cut.clone()], "night", AlphaMode::None);
-    rig.svc.restyle(A, "day", KeyedBlack::Opaque).unwrap();
+    rig.svc.restyle(A, "day", Default::default(), KeyedBlack::Opaque).unwrap();
     let seen = rig.watch();
-    rig.cut.restyle(A, "day-cut", KeyedBlack::Opaque).unwrap();
+    rig.cut.restyle(A, "day-cut", Default::default(), KeyedBlack::Opaque).unwrap();
     assert!(rig.cut.wait_idle(LONG));
     let to = rig.last_cut();
     assert!(seen.len() > 5, "{}", seen.len());
@@ -277,7 +277,7 @@ fn a_new_theme_fades_in_with_its_own_setting() {
     rig.svc.set_themes([edited(&day), day_cut.clone()]);
     assert!(rig.watch().len() > 5);
     // To a theme that cuts, and an output that has only just been opened: at once.
-    rig.svc.restyle(A, "day-cut", KeyedBlack::Opaque).unwrap();
+    rig.svc.restyle(A, "day-cut", Default::default(), KeyedBlack::Opaque).unwrap();
     assert_eq!(rig.watch().len(), 1);
     rig.svc.configure(B, tap("day", AlphaMode::Straight)).unwrap();
     assert_eq!(watch(&rig.svc, B, |_| false).len(), 1);

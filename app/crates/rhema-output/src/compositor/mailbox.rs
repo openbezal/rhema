@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex};
-use rhema_core::{LiveContent, OutputId, PresentRev, ProgramState};
+use rhema_core::{Desk, LiveContent, OutputId, PresentRev, ProgramState};
 use rhema_program::Theme;
 
 use super::{LookKey, PartLook, initial_state};
@@ -18,8 +18,25 @@ use crate::sink::Sink;
 #[derive(Clone)]
 pub(crate) struct Binding {
     pub id: OutputId,
+    /// How it looks with what is Live now.
     pub look: LookKey,
     pub sink: Arc<dyn Sink>,
+    /// How it looks with a verse, and with a song.
+    looks: [LookKey; 2],
+}
+
+impl Binding {
+    pub fn new(id: OutputId, looks: [LookKey; 2], sink: Arc<dyn Sink>) -> Self {
+        let [look, _] = &looks;
+        Binding { id, look: look.clone(), sink, looks }
+    }
+    fn turn_to(&mut self, what: Desk) {
+        let [bible, songs] = &self.looks;
+        let look = if what == Desk::Songs { songs } else { bible };
+        if self.look != *look {
+            self.look = look.clone();
+        }
+    }
 }
 
 /// A failure to act out at the next GPU draw (tests only).
@@ -141,6 +158,8 @@ impl Mailbox {
     pub fn change(&self, f: impl FnOnce(&mut Desired)) {
         self.with(|g| {
             f(&mut g.want);
+            let what = g.want.state.desk;
+            g.want.bindings.iter_mut().for_each(|b| b.turn_to(what));
             g.seq += 1;
             g.changed_at = Instant::now();
             g.pressed.get_or_insert(g.changed_at);

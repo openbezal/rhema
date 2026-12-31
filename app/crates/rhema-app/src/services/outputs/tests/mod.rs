@@ -17,6 +17,7 @@ mod ndi_e2e;
 mod omt_e2e;
 mod parts;
 mod saved;
+mod songs;
 mod steps;
 mod themes;
 mod tiles;
@@ -143,7 +144,7 @@ fn screen(id: u32, name: &str) -> OutputSpec {
     OutputSpec { kind: OutputKind::Display, display: Some(projector()), ..ndi(id, name, theme::CLASSIC_DARK) }
 }
 fn with(outputs: Vec<OutputSpec>) -> OutputSettings {
-    OutputSettings { outputs, monitor: None }.sanitized()
+    OutputSettings { outputs, ..OutputSettings::default() }.sanitized()
 }
 /// A projector, lower thirds for the stream and a second feed.
 fn three() -> OutputSettings {

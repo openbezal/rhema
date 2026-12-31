@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use rhema_core::Desk;
 use rhema_program::theme::Background;
 use rhema_program::Theme;
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text, text_input};
@@ -12,7 +13,7 @@ use super::picture::thumb;
 use super::place::Part;
 use super::sample::{FRAME, Sample};
 use super::state::{Menu, Rename};
-use super::{ask_delete, ask_export, ask_import, commit_rename, duplicate, edit, listed, main_theme_id, selected, use_on_main, used_by};
+use super::{ask_delete, ask_export, ask_import, commit_rename, duplicate, edit, listed, main_theme_for, selected, use_for_songs, use_on_main, used_by};
 use crate::theme::{NAVE, h, r, sp, ty};
 use crate::{AppState, icons};
 
@@ -130,7 +131,6 @@ fn details(s: &AppState, theme: &Arc<Theme>, w: f32, hgt: f32) -> El {
     let inner = w - 2.0 * sp::S4;
     let id = theme.id.clone();
     let users = used_by(s, &id);
-    let on_main = main_theme_id(s) == id;
 
     let name = match s.themes.rename.as_ref().filter(|r| r.id == id) {
         Some(rn) => row()
@@ -170,13 +170,27 @@ fn details(s: &AppState, theme: &Arc<Theme>, w: f32, hgt: f32) -> El {
         tiles = tiles.child(row().gap(sp::S2).child(small(Sample::Yoruba)).child(small(Sample::Empty)));
     }
 
-    let (e, m) = (id.clone(), id.clone());
-    let use_btn = button(Some(if on_main { "On the main output" } else { "Use on main output" }), Some(if on_main { &icons::CHECK } else { &icons::CAST }), Variant::Neutral, Size::Regular)
-        .key("theme-use")
-        .grow(1.0)
-        .flex_basis(0.0)
-        .justify_center()
-        .on_press(move |s: &mut AppState| use_on_main(s, &m));
+    let e = id.clone();
+    // Songs and the Bible each have their own theme; a tick marks the one in use.
+    let use_for = |what: Desk| {
+        let m = id.clone();
+        let on = main_theme_for(s, what) == id;
+        let (key, name, press): (_, _, fn(&mut AppState, &str)) = match what {
+            Desk::Bible => ("theme-use", "Bible", use_on_main),
+            Desk::Songs => ("theme-use-songs", "Songs", use_for_songs),
+        };
+        let label = if on { name.to_owned() } else { format!("Use for {}", if what == Desk::Songs { "songs" } else { name }) };
+        let output = s.outputs.settings.main_for(what).map(|o| o.name.clone()).unwrap_or_default();
+        let b = button(Some(&label), on.then_some(&icons::CHECK), Variant::Neutral, Size::Regular)
+            .key(key)
+            .grow(1.0)
+            .flex_basis(0.0)
+            .justify_center()
+            .label(if on { format!("In use for {name}") } else { label.clone() })
+            .help(format!("{name} on {output}"))
+            .on_press(move |s: &mut AppState| press(s, &m));
+        if on { b.inert() } else { b }
+    };
     let actions = row()
         .gap(sp::S2)
         .child(
@@ -187,7 +201,8 @@ fn details(s: &AppState, theme: &Arc<Theme>, w: f32, hgt: f32) -> El {
                 .justify_center()
                 .on_press(move |s: &mut AppState| edit(s, &e)),
         )
-        .child(if on_main { use_btn.inert() } else { use_btn });
+        .child(use_for(Desk::Bible))
+        .child(use_for(Desk::Songs));
 
     let fact = |name: &str, value: String| {
         row()

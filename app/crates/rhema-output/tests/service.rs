@@ -24,11 +24,12 @@ fn john(rev: u64) -> Arc<ProgramState> {
         },
         on_air: true,
         black: false,
+        desk: rhema_core::Desk::Bible,
     })
 }
 
 fn cleared(rev: u64, mode: ClearMode) -> Arc<ProgramState> {
-    Arc::new(ProgramState { live: Live { rev: PresentRev(rev), content: LiveContent::Cleared(mode), by_operator: true }, on_air: true, black: false })
+    Arc::new(ProgramState { live: Live { rev: PresentRev(rev), content: LiveContent::Cleared(mode), by_operator: true }, on_air: true, black: false, desk: rhema_core::Desk::Bible })
 }
 
 fn wait_for<T>(timeout: Duration, mut f: impl FnMut() -> Option<T>) -> T {
@@ -228,7 +229,7 @@ const ESTHER_8_9: &str = "Then were the king's scribes called at that time in th
 fn esther(rev: u64) -> Arc<ProgramState> {
     let v = PassageRef::new(17, 8, 9).unwrap();
     let content = LiveContent::Scripture { passage: Passage::verse(v), primary: TranslationCode::new("KJV").unwrap(), secondary: None, verses: vec![LiveVerse { verse: v, primary: ESTHER_8_9.into(), secondary: None }] };
-    Arc::new(ProgramState { live: Live { rev: PresentRev(rev), content, by_operator: true }, on_air: true, black: false })
+    Arc::new(ProgramState { live: Live { rev: PresentRev(rev), content, by_operator: true }, on_air: true, black: false, desk: rhema_core::Desk::Bible })
 }
 
 /// OUT-07, OUT-08: each output splits for itself and all share one step. An output that has
@@ -429,4 +430,30 @@ fn an_ndi_name_is_reserved_while_its_output_is_still_starting() {
     }
     assert_eq!(clashes.load(Relaxed), 0, "two outputs held the same NDI name at once");
     Arc::try_unwrap(svc).ok().expect("workers are done").shutdown();
+}
+
+#[test]
+fn an_output_given_the_theme_of_another_shows_it_at_once() {
+    let svc = service();
+    for (id, theme) in [(1, theme::CLASSIC_DARK), (2, theme::MODERN_LIGHT)] {
+        svc.configure(OutputId(id), tap(AlphaMode::None, theme)).unwrap();
+    }
+    svc.submit(cleared(1, ClearMode::Background));
+    assert!(svc.wait_idle(Duration::from_secs(20)));
+    let corner = |id| svc.latest_frame(OutputId(id)).unwrap().pixels[0];
+    assert!(corner(1) < 128 && corner(2) > 128);
+    // The picture it takes over may have been made before its own: tried both ways round.
+    svc.restyle(OutputId(2), theme::CLASSIC_DARK, Default::default(), Default::default()).unwrap();
+    assert!(svc.wait_idle(Duration::from_secs(20)));
+    assert!(corner(2) < 128);
+    svc.restyle(OutputId(2), theme::MODERN_LIGHT, Default::default(), Default::default()).unwrap();
+    assert!(svc.wait_idle(Duration::from_secs(20)));
+    assert!(corner(2) > 128);
+    svc.restyle(OutputId(1), theme::MODERN_LIGHT, Default::default(), Default::default()).unwrap();
+    svc.restyle(OutputId(2), theme::CLASSIC_DARK, Default::default(), Default::default()).unwrap();
+    assert!(svc.wait_idle(Duration::from_secs(20)));
+    assert!(corner(1) > 128 && corner(2) < 128);
+    svc.restyle(OutputId(2), theme::MODERN_LIGHT, Default::default(), Default::default()).unwrap();
+    assert!(svc.wait_idle(Duration::from_secs(20)));
+    assert!(corner(2) > 128);
 }

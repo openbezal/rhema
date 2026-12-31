@@ -113,7 +113,7 @@ fn an_output_picks_up_its_saved_theme_when_the_themes_arrive() {
 
     let mut d = launch(&home);
     assert_eq!(d.rt.state.outputs.settings.get(OutputId(2)).unwrap().theme, own.id);
-    assert_eq!(rhema_ui::themes::used_by(&d.rt.state, &own.id), ["Stream"]);
+    assert_eq!(rhema_ui::themes::used_by(&d.rt.state, &own.id), ["Stream (Bible)"]);
     d.on_air();
     d.act(Action::PresentPassage(john(16)));
     d.all_show_live(&["Main", "Stream"]);

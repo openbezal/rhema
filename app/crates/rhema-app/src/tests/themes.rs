@@ -243,7 +243,7 @@ fn deleting_a_theme_in_use_asks_and_names_the_outputs() {
     click(&mut rt, &format!("theme-{stream}"));
     click(&mut rt, "theme-delete");
     assert!(matches!(rt.state.themes.ask, Some(Ask::Delete { .. })));
-    assert_eq!(themes::used_by(&rt.state, &stream), ["Livestream"]);
+    assert_eq!(themes::used_by(&rt.state, &stream), ["Livestream (Bible)"]);
     click(&mut rt, "ask-cancel");
     assert!(names(&rt).contains(&"Stream".to_owned()));
 
@@ -253,7 +253,7 @@ fn deleting_a_theme_in_use_asks_and_names_the_outputs() {
     click(&mut rt, "ask-delete");
     assert!(!names(&rt).contains(&"Stream".to_owned()));
     assert_eq!(sent.borrow().changes.last().unwrap().moved, Some((stream, lower.clone())));
-    assert_eq!(themes::used_by(&rt.state, &lower), ["Livestream"]);
+    assert_eq!(themes::used_by(&rt.state, &lower), ["Livestream (Bible)"]);
 
     // Built-ins can't be deleted at all.
     rt.update(|s, _| themes::ask_delete(s, CLASSIC_DARK));

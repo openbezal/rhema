@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::Desk;
+
 /// Stable id of a configured output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -75,8 +77,14 @@ pub struct OutputSpec {
     /// the desk shows unless another is chosen. Exactly one is main.
     pub main: bool,
     pub kind: OutputKind,
-    /// Theme id.
+    /// Whether verses are shown here, and whether songs are. At least one is.
+    pub bible: bool,
+    pub songs: bool,
+    /// Theme id, for verses.
     pub theme: String,
+    /// Theme id, for songs. Empty = the same as for verses, as saved before they were separate.
+    #[serde(default = "String::new")]
+    pub song_theme: String,
     pub display: Option<DisplayKey>,
     /// A feed's picture size.
     pub size: (u32, u32),
@@ -101,7 +109,10 @@ impl Default for OutputSpec {
             enabled: false,
             main: false,
             kind: OutputKind::Display,
+            bible: true,
+            songs: true,
             theme: DEFAULT_OUTPUT_THEME.into(),
+            song_theme: String::new(),
             display: None,
             size: (1920, 1080),
             fps: 30,
@@ -112,6 +123,25 @@ impl Default for OutputSpec {
 }
 
 impl OutputSpec {
+    /// Whether this output shows verses, or songs.
+    pub fn shows(&self, what: Desk) -> bool {
+        match what {
+            Desk::Bible => self.bible,
+            Desk::Songs => self.songs,
+        }
+    }
+    pub fn theme_for(&self, what: Desk) -> &str {
+        if what == Desk::Songs && !self.song_theme.is_empty() { &self.song_theme } else { &self.theme }
+    }
+    pub fn set_theme(&mut self, what: Desk, id: String) {
+        // The other one keeps what it had.
+        self.song_theme = self.theme_for(Desk::Songs).to_owned();
+        match what {
+            Desk::Bible => self.theme = id,
+            Desk::Songs => self.song_theme = id,
+        }
+    }
+
     /// Whether going from `self` to `new` means stopping and starting the output (OUT-62). A
     /// theme or Black change is applied while it runs.
     pub fn needs_restart(&self, new: &OutputSpec) -> bool {
@@ -128,13 +158,15 @@ impl OutputSpec {
 #[serde(default)]
 pub struct OutputSettings {
     pub outputs: Vec<OutputSpec>,
-    /// The output the desk's Main output panel shows; `None` = the main one.
+    /// The output the Bible page's Main output panel shows; `None` = the main one.
     pub monitor: Option<OutputId>,
+    /// The same for the Songs page.
+    pub song_monitor: Option<OutputId>,
 }
 
 impl Default for OutputSettings {
     fn default() -> Self {
-        OutputSettings { outputs: vec![OutputSpec { main: true, ..OutputSpec::default() }], monitor: None }
+        OutputSettings { outputs: vec![OutputSpec { main: true, song_theme: DEFAULT_OUTPUT_THEME.into(), ..OutputSpec::default() }], monitor: None, song_monitor: None }
     }
 }
 
@@ -148,9 +180,25 @@ impl OutputSettings {
     pub fn main(&self) -> Option<&OutputSpec> {
         self.outputs.iter().find(|o| o.main).or(self.outputs.first())
     }
-    /// The output the Main output panel mirrors.
-    pub fn monitored(&self) -> Option<&OutputSpec> {
-        self.monitor.and_then(|id| self.get(id)).or_else(|| self.main())
+    /// The main output for verses or for songs: the main one if it shows them, else the first
+    /// that does, one that is turned on before others.
+    pub fn main_for(&self, what: Desk) -> Option<&OutputSpec> {
+        let shows = || self.outputs.iter().filter(|o| o.shows(what));
+        self.main().filter(|m| m.shows(what)).or_else(|| shows().find(|o| o.enabled)).or_else(|| shows().next()).or_else(|| self.main())
+    }
+    /// The output the Main output panel mirrors, on the Bible page or on the Songs page.
+    pub fn monitored(&self, on: Desk) -> Option<&OutputSpec> {
+        let chosen = match on {
+            Desk::Bible => self.monitor,
+            Desk::Songs => self.song_monitor,
+        };
+        chosen.and_then(|id| self.get(id)).or_else(|| self.main_for(on))
+    }
+    pub fn set_monitor(&mut self, on: Desk, id: OutputId) {
+        match on {
+            Desk::Bible => self.monitor = Some(id),
+            Desk::Songs => self.song_monitor = Some(id),
+        }
     }
 
     fn next_id(&self) -> OutputId {
@@ -180,7 +228,7 @@ impl OutputSettings {
             OutputKind::Ndi => "Rhema NDI",
             OutputKind::Omt => "Rhema OMT",
         };
-        self.outputs.push(OutputSpec { id, name: self.free_name(base, id), kind, main: self.outputs.is_empty(), ..OutputSpec::default() });
+        self.outputs.push(OutputSpec { id, name: self.free_name(base, id), kind, main: self.outputs.is_empty(), song_theme: DEFAULT_OUTPUT_THEME.into(), ..OutputSpec::default() });
         id
     }
 
@@ -202,9 +250,8 @@ impl OutputSettings {
             return Err("This is the main output. Make another output the main one first.");
         }
         self.outputs.retain(|o| o.id != id);
-        if self.monitor == Some(id) {
-            self.monitor = None;
-        }
+        self.monitor = self.monitor.filter(|m| *m != id);
+        self.song_monitor = self.song_monitor.filter(|m| *m != id);
         Ok(())
     }
 
@@ -232,6 +279,9 @@ impl OutputSettings {
         if self.name_taken(&spec.name, spec.id) {
             return Some("Another output already has this name.".into());
         }
+        if !spec.bible && !spec.songs {
+            return Some("Turn on Bible or songs, or both.".into());
+        }
         if spec.kind == OutputKind::Display
             && let Some(d) = &spec.display
             && let Some(o) = self.outputs.iter().find(|o| o.id != spec.id && o.kind == OutputKind::Display && o.display.as_ref() == Some(d))
@@ -255,6 +305,11 @@ impl OutputSettings {
         let main = self.outputs.iter().position(|o| o.main).unwrap_or(0);
         for (i, o) in self.outputs.iter_mut().enumerate() {
             o.main = i == main;
+            if !o.bible && !o.songs {
+                (o.bible, o.songs) = (true, true);
+            }
+            // From here on the two are separate.
+            o.song_theme = o.theme_for(Desk::Songs).to_owned();
             if !OUTPUT_SIZES.contains(&o.size) {
                 o.size = (1920, 1080);
             }
@@ -271,6 +326,7 @@ impl OutputSettings {
             }
         }
         self.monitor = self.monitor.filter(|id| self.get(*id).is_some());
+        self.song_monitor = self.song_monitor.filter(|id| self.get(*id).is_some());
         self
     }
 }
@@ -319,7 +375,7 @@ mod tests {
         assert_eq!(s.outputs.iter().filter(|o| o.main).count(), 1);
         s.monitor = Some(OutputId(1));
         s.remove(OutputId(1)).unwrap();
-        assert_eq!(s.monitored().unwrap().id, b, "a removed output is no longer mirrored");
+        assert_eq!(s.monitored(Desk::Bible).unwrap().id, b, "a removed output is no longer mirrored");
         let mut off = s.get(b).unwrap().clone();
         off.main = false;
         s.put(off);
@@ -362,15 +418,37 @@ mod tests {
                 OutputSpec { id: OutputId(2), name: "a".into(), main: true, ..OutputSpec::default() },
             ],
             monitor: Some(OutputId(9)),
+            song_monitor: Some(OutputId(9)),
         }
         .sanitized();
         assert_eq!(bad.outputs.len(), 2);
         assert_eq!((bad.outputs[0].size, bad.outputs[0].fps), ((1920, 1080), 30));
         assert_ne!(bad.outputs[0].name.to_lowercase(), bad.outputs[1].name.to_lowercase());
-        assert_eq!((bad.main().unwrap().id, bad.monitor), (OutputId(2), None));
+        assert_eq!((bad.main().unwrap().id, bad.monitor, bad.song_monitor), (OutputId(2), None, None));
         let json = serde_json::to_string(&bad).unwrap();
         assert_eq!(serde_json::from_str::<OutputSettings>(&json).unwrap(), bad);
-        assert_eq!(OutputSettings { outputs: vec![], monitor: None }.sanitized(), OutputSettings::default());
+        assert_eq!(OutputSettings { outputs: vec![], ..OutputSettings::default() }.sanitized(), OutputSettings::default());
+    }
+
+    #[test]
+    fn songs_have_a_theme_and_a_main_output_of_their_own() {
+        // Saved before songs had their own: they start with the theme they were shown in.
+        let old = r#"{"outputs":[{"id":1,"name":"Hall","theme":"x","main":true},{"id":2,"name":"Stream","theme":"y"}]}"#;
+        let mut s = serde_json::from_str::<OutputSettings>(old).unwrap().sanitized();
+        let hall = |s: &OutputSettings| s.get(OutputId(1)).unwrap().clone();
+        assert_eq!((hall(&s).bible, hall(&s).songs, hall(&s).song_theme.as_str()), (true, true, "x"));
+        s.get_mut(OutputId(1)).unwrap().set_theme(Desk::Bible, "z".into());
+        assert_eq!((hall(&s).theme_for(Desk::Bible), hall(&s).theme_for(Desk::Songs)), ("z", "x"));
+
+        s.get_mut(OutputId(1)).unwrap().songs = false;
+        assert_eq!(s.main_for(Desk::Bible).unwrap().id, OutputId(1));
+        assert_eq!(s.monitored(Desk::Songs).unwrap().id, OutputId(2), "the main output does not show songs");
+        s.set_monitor(Desk::Bible, OutputId(2));
+        s.set_monitor(Desk::Songs, OutputId(1));
+        assert_eq!((s.monitored(Desk::Bible).unwrap().id, s.monitored(Desk::Songs).unwrap().id), (OutputId(2), OutputId(1)));
+
+        let none = OutputSpec { bible: false, ..hall(&s) };
+        assert!(s.problem(&none).unwrap().contains("Bible or songs"));
     }
 
     #[test]

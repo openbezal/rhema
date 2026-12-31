@@ -26,7 +26,7 @@ fn scripture(verses: Vec<LiveVerse>, secondary: Option<&str>) -> LiveContent {
 }
 
 fn state(content: LiveContent, on_air: bool, black: bool) -> ProgramState {
-    ProgramState { live: Live { rev: PresentRev(1), content, by_operator: true }, on_air, black }
+    ProgramState { live: Live { rev: PresentRev(1), content, by_operator: true }, on_air, black, desk: rhema_core::Desk::Bible }
 }
 
 fn px(f: &RgbaFrame, x: u32, y: u32) -> [u8; 4] {

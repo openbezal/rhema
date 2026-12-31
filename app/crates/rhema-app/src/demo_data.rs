@@ -48,6 +48,17 @@ pub const SCENES: &[Scene] = &[
         rhema_ui::present(s, Passage { book: 43, chapter: 3, start: 16, end: 16 });
         rhema_ui::outputs::open(s, Some(OutputId(2)));
     }),
+    ("outputs-songs", |s| {
+        s.outputs.settings.outputs.iter_mut().for_each(|o| match o.id.0 {
+            1 => o.set_theme(rhema_core::Desk::Songs, rhema_program::theme::MODERN_LIGHT.into()),
+            2 => o.songs = false,
+            _ => o.bible = false,
+        });
+        let settings = s.outputs.settings.clone();
+        rhema_ui::outputs::load(s, settings);
+        rhema_ui::outputs::open(s, Some(OutputId(1)));
+        s.outputs.editing_for = rhema_core::Desk::Songs;
+    }),
     ("outputs-omt", |s| {
         demo::seed(s);
         rhema_ui::present(s, Passage { book: 43, chapter: 3, start: 16, end: 16 });

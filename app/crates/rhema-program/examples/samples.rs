@@ -66,7 +66,7 @@ fn main() {
         let theme = Arc::new(theme);
         let look = LookSpec { keyed: theme.id == rhema_program::theme::LOWER_THIRDS, ..LookSpec::opaque(1920, 1080) };
         for (name, c) in &samples {
-            let st = ProgramState { live: Live { rev: PresentRev(1), content: c.clone(), by_operator: true }, on_air: true, black: false };
+            let st = ProgramState { live: Live { rev: PresentRev(1), content: c.clone(), by_operator: true }, on_air: true, black: false, desk: rhema_core::Desk::Bible };
             let pages = Pagination::compute(c, &theme, 1920, 1080, &RuneMeasurer);
             let n = pages.as_ref().map_or(1, Pagination::pages);
             for page in 0..n {

@@ -19,7 +19,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rhema_core::{Action, CardKind, Input, OperatorVia};
+use rhema_core::{Action, CardKind, Desk, Input, OperatorVia, OutputSpec};
 use rhema_program::Theme;
 use rhema_program::theme::CLASSIC_DARK;
 use rune::{CloseResponse, El, FileDialogOptions, Key, KeyEvent, QuitResponse, Tx, col};
@@ -27,7 +27,7 @@ use rune::{CloseResponse, El, FileDialogOptions, Key, KeyEvent, QuitResponse, Tx
 pub use library::{BuiltinsOnly, ChosenVideo, Job, ThemeLibrary, ThemesChanged};
 pub use place::{Grip, Guide, Part};
 pub use sample::Sample;
-pub use state::{Ask, Builder, ColorField, Menu, OutputUse, Page, TextPart, Then, ThemesState};
+pub use state::{Ask, Builder, ColorField, Menu, Page, TextPart, Then, ThemesState};
 
 use state::{Slow, Waiting};
 
@@ -36,7 +36,6 @@ use rhema_program::theme::LayoutKind;
 
 /// File name ending of an exported theme.
 pub const FILE_ENDING: &str = "rhematheme";
-const MAIN_OUTPUT: &str = "Main output";
 
 /// The screen under the top bar.
 pub(super) fn screen(s: &AppState, w: f32, body_h: f32) -> El {
@@ -75,12 +74,33 @@ pub fn main_theme_id(s: &AppState) -> String {
 
 /// The outputs drawing with theme `id`, by name.
 pub fn used_by(s: &AppState, id: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    if main_theme_id(s) == id {
-        out.push(s.outputs.settings.main().map_or_else(|| MAIN_OUTPUT.to_owned(), |m| m.name.clone()));
-    }
-    out.extend(s.themes.output_uses.iter().filter(|u| u.theme_id == id).map(|u| u.output.clone()));
-    out
+    let all = &s.outputs.settings;
+    let mut order: Vec<&OutputSpec> = all.outputs.iter().collect();
+    order.sort_by_key(|o| !o.main);
+    order
+        .into_iter()
+        .filter_map(|o| {
+            let has = |what| o.shows(what) && theme_of(s, o, what) == id;
+            // Only said when the output's other words look different.
+            match (has(Desk::Bible), has(Desk::Songs)) {
+                (false, false) => None,
+                (true, false) if o.songs => Some(format!("{} (Bible)", o.name)),
+                (false, true) if o.bible => Some(format!("{} (songs)", o.name)),
+                _ => Some(o.name.clone()),
+            }
+        })
+        .collect()
+}
+
+/// The theme an output has for verses or for songs.
+fn theme_of(s: &AppState, o: &OutputSpec, what: Desk) -> String {
+    let main = s.outputs.settings.main_for(Desk::Bible).is_some_and(|m| m.id == o.id);
+    if what == Desk::Bible && main { main_theme_id(s) } else { o.theme_for(what).to_owned() }
+}
+
+/// The main output's theme for verses or for songs.
+pub fn main_theme_for(s: &AppState, what: Desk) -> String {
+    s.outputs.settings.main_for(what).map_or_else(|| main_theme_id(s), |o| theme_of(s, o, what))
 }
 
 /// "Main output", "Main output and Stream", "Main output, Stream and Foyer".
@@ -112,11 +132,6 @@ pub fn publish(s: &mut AppState, moved: Option<(String, String)>) {
     let images = themes.iter().filter_map(|t| Some((t.background.asset()?.to_owned(), picture::image_of(s, t)?))).collect();
     // A video that cannot be found is told too, so that the outputs say so.
     let videos = themes.iter().filter_map(|t| t.background.video()).map(|v| (v.to_owned(), s.services.themes.video(v).unwrap_or_default())).collect();
-    if let Some((from, to)) = &moved {
-        for u in s.themes.output_uses.iter_mut().filter(|u| &u.theme_id == from) {
-            u.theme_id = to.clone();
-        }
-    }
     apply(s, Input::ThemesAvailable(names));
     s.services.effects.themes_changed(ThemesChanged { themes: themes.clone(), images, videos, moved: moved.clone() });
     crate::outputs::themes_changed(s, &themes, moved.as_ref());
@@ -278,10 +293,16 @@ pub fn duplicate(s: &mut AppState, id: &str) {
     }
 }
 
+/// Use a theme for verses on the main output.
 pub fn use_on_main(s: &mut AppState, id: &str) {
     if let Some(t) = find(s, id) {
         dispatch(s, Action::ThemeSet(t.name.clone()), OperatorVia::Ui);
     }
+}
+
+/// Use a theme for songs on their main output.
+pub fn use_for_songs(s: &mut AppState, id: &str) {
+    crate::outputs::set_theme(s, Desk::Songs, id);
 }
 
 /// Ask before deleting, naming the outputs that use the theme (OUT-77).

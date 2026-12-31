@@ -153,6 +153,8 @@ type PreviewKey = (Option<Passage>, TranslationCode, Option<TranslationCode>, Op
 #[derive(Default)]
 pub struct Outputs {
     pub settings: OutputSettings,
+    /// The page the operator is on. Each has its own Main output panel.
+    pub desk: Desk,
     pub reports: BTreeMap<OutputId, OutputReport>,
     pub displays: Vec<DisplayChoice>,
     pub themes: Vec<ThemeChoice>,
@@ -176,6 +178,8 @@ pub struct Outputs {
     // The Outputs screen.
     pub open: bool,
     pub selected: Option<OutputId>,
+    /// Whether the settings shown are those for the Bible or those for songs.
+    pub editing_for: Desk,
     /// Edits not saved yet, kept while the operator looks at another output.
     pub drafts: BTreeMap<OutputId, OutputSpec>,
     pub name: TextEdit,
@@ -189,6 +193,17 @@ pub struct Outputs {
 }
 
 impl Outputs {
+    /// The output the Main output panel shows on this page.
+    pub fn monitored(&self) -> Option<&OutputSpec> {
+        self.settings.monitored(self.desk)
+    }
+
+    /// Outputs are on, but none of them shows what this page is for.
+    pub fn none_shows_this(&self) -> bool {
+        let mut on = self.settings.outputs.iter().filter(|o| o.enabled).peekable();
+        on.peek().is_some() && !on.any(|o| o.shows(self.desk))
+    }
+
     /// What `id` is doing. An output that is on but has not reported yet is starting.
     pub fn report(&self, id: OutputId) -> OutputReport {
         let enabled = self.settings.get(id).is_some_and(|o| o.enabled);
@@ -208,7 +223,7 @@ impl Outputs {
     /// one on the desk, so that a verse can be tried out; nobody else sees it.
     fn counted(&self) -> Vec<OutputId> {
         let on: Vec<OutputId> = self.settings.outputs.iter().map(|o| o.id).filter(|id| self.may_be_seen(*id)).collect();
-        if on.is_empty() { self.settings.monitored().map(|o| o.id).into_iter().collect() } else { on }
+        if on.is_empty() { self.settings.monitored(self.desk).map(|o| o.id).into_iter().collect() } else { on }
     }
 
     /// Whether something needs the operator's attention (UI-32).
@@ -261,7 +276,7 @@ impl Outputs {
         if count < 2 {
             return None;
         }
-        let shown = self.settings.monitored().map(|o| o.id);
+        let shown = self.settings.monitored(self.desk).map(|o| o.id);
         let by = self.parts.split_by(shown).and_then(|id| self.settings.get(id));
         Some(match by {
             Some(o) => format!("{}: part {} of {count}", o.name, step + 1),
@@ -286,7 +301,7 @@ impl Outputs {
     pub fn preview_line(&self) -> Option<String> {
         let parts = &self.preview_info.parts;
         let n = parts.count();
-        let shown = self.settings.monitored().map(|o| o.id);
+        let shown = self.settings.monitored(self.desk).map(|o| o.id);
         let by = parts.split_by(shown).and_then(|id| self.settings.get(id));
         (n > 1).then(|| by.map_or_else(|| format!("{n} parts"), |o| format!("{}: {n} parts", o.name)))
     }
@@ -303,11 +318,19 @@ impl Outputs {
 pub fn open(s: &mut AppState, id: Option<OutputId>) {
     let o = &mut s.outputs;
     o.open = true;
+    o.editing_for = o.desk;
     o.menu_open = false;
-    let id = id.or(o.selected).filter(|id| o.settings.get(*id).is_some()).or_else(|| o.settings.monitored().map(|m| m.id));
+    let id = id.or(o.selected).filter(|id| o.settings.get(*id).is_some()).or_else(|| o.settings.monitored(o.desk).map(|m| m.id));
     if let Some(id) = id {
         select(s, id);
     }
+}
+
+/// The operator went to the other page.
+pub(crate) fn show_desk(s: &mut AppState, desk: Desk) {
+    s.outputs.desk = desk;
+    s.outputs.menu_open = false;
+    count_parts(s);
 }
 
 /// Close it. Unsaved edits are dropped, as with any Cancel.
@@ -339,9 +362,13 @@ pub(crate) fn themes_changed(s: &mut AppState, themes: &[Arc<Theme>], moved: Opt
     o.themes = list;
     let mut any = false;
     if let Some((from, to)) = moved {
-        for spec in o.settings.outputs.iter_mut().chain(o.drafts.values_mut()).filter(|x| x.theme == *from) {
-            spec.theme = to.clone();
-            any = true;
+        for spec in o.settings.outputs.iter_mut().chain(o.drafts.values_mut()) {
+            for what in [Desk::Bible, Desk::Songs] {
+                if spec.theme_for(what) == from {
+                    spec.set_theme(what, to.clone());
+                    any = true;
+                }
+            }
         }
     }
     if any {
@@ -349,13 +376,18 @@ pub(crate) fn themes_changed(s: &mut AppState, themes: &[Arc<Theme>], moved: Opt
     }
 }
 
-/// The operator (or a voice command) picked a theme for what is on screen: the main output's.
+/// The operator (or a voice command) picked a theme for verses: the main output's.
 pub fn set_main_theme(s: &mut AppState, name: &str) {
+    set_theme(s, Desk::Bible, name);
+}
+
+/// Pick a theme, by name or id, for verses or for songs on their main output.
+pub fn set_theme(s: &mut AppState, what: Desk, name: &str) {
     let o = &mut s.outputs;
     let Some(theme) = o.themes.iter().find(|t| *t.id == *name || t.name.eq_ignore_ascii_case(name)).map(|t| t.id.to_string()) else { return };
-    let main = o.settings.main().map(|m| m.id);
-    if let Some(m) = main.and_then(|id| o.settings.get_mut(id)).filter(|m| m.theme != theme) {
-        m.theme = theme;
+    let main = o.settings.main_for(what).map(|m| m.id);
+    if let Some(m) = main.and_then(|id| o.settings.get_mut(id)).filter(|m| m.theme_for(what) != theme) {
+        m.set_theme(what, theme);
         changes::push(s);
     }
 }
@@ -418,7 +450,7 @@ pub(crate) fn count_live(s: &mut AppState) {
     let Some((rev, parts)) = s.outputs.control.as_ref().map(|c| c.parts(&of)) else { return };
     let count = parts.count();
     // The same output the "Part 1 of 2" line speaks of.
-    let shown = s.outputs.settings.monitored().map(|o| o.id);
+    let shown = s.outputs.monitored().map(|o| o.id);
     let by = if count > 1 { parts.split_by(shown).or(shown) } else { None };
     s.outputs.ends = by.and_then(|id| s.outputs.control.as_ref()?.word_ends(id));
     s.outputs.parts = parts;
@@ -452,7 +484,7 @@ fn sync_preview(s: &mut AppState) -> bool {
     o.preview_rev += 1;
     let live = Live { rev: PresentRev(o.preview_rev), content, by_operator: true };
     if let Some(c) = &mut o.control {
-        c.preview(Arc::new(ProgramState { live, on_air: true, black: false }));
+        c.preview(Arc::new(ProgramState { live, on_air: true, black: false, desk: s.core.desk }));
     }
     true
 }
