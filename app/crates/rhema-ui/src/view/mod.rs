@@ -21,7 +21,7 @@ use crate::icons;
 use crate::keymap::{self, GROUPS};
 use crate::theme::{NAVE, h, r, sp, ty};
 use crate::{AppState, Product, Toast, dispatch, undo_clear};
-use widgets::{Size, Variant, button, dot, grow, zone};
+use widgets::{Size, Variant, button, dot, grow};
 
 /// Hover tracking for cards whose actions appear on hover.
 fn set_hover(s: &mut AppState, key: &str, on: bool) {
@@ -88,7 +88,6 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
         _ if s.outputs.open => outputs::screen(s, w, body_h),
         Product::Bible => desk_columns(s, w, body_h),
         Product::Songs => songs::desk(s, w, body_h),
-        Product::Streaming => coming_soon("Streaming"),
     };
     let body = if s.ui.settings.is_open() { settings::over(s, body, w, (body_h - sp::TOP_BAR).max(0.0)) } else { body };
     let mut root = col()
@@ -168,8 +167,7 @@ fn top_bar(s: &AppState, lead: f32) -> El {
         .role("tablist")
         .gap(sp::S2)
         .child(product("Bible", &icons::BOOK, Product::Bible))
-        .child(product("Songs", &icons::MUSIC, Product::Songs))
-        .child(product("Streaming", &icons::VIDEO, Product::Streaming));
+        .child(product("Songs", &icons::MUSIC, Product::Songs));
 
     let on_air = s.core.on_air;
     let (fill, ink) = if on_air { (t.live, t.live_ink) } else { (rune::Color::TRANSPARENT, t.soft) };
@@ -327,27 +325,6 @@ fn desk_columns(s: &AppState, w: f32, hgt: f32) -> El {
                 .child(screens::preview(s, c4))
                 .child(screens::live_display(s)),
         )
-}
-
-fn coming_soon(product: &str) -> El {
-    let t = &*NAVE;
-    row().px(sp::S2).pb(sp::S2).child(
-        zone("coming-soon")
-            .grow(1.0)
-            .items_center()
-            .justify_center()
-            .gap(sp::S2)
-            .child(
-                text(format!("{product} is coming soon"))
-                    .font(ty::ZONE_TITLE)
-                    .color(t.ink),
-            )
-            .child(
-                text("Switching here never changes what is on screen.")
-                    .font(ty::BASE)
-                    .color(t.mute),
-            ),
-    )
 }
 
 fn confirm_dialog(question: &str) -> El {
