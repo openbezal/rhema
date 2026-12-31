@@ -233,6 +233,7 @@ impl DeepgramProvider {
             audio_open: true,
             ever_live: false,
             malformed: 0,
+            had_words: false,
         };
         let join = tokio::spawn(run.run(conn));
         // Built before awaiting, so dropping this future cancels the run (STT-44).
@@ -268,6 +269,10 @@ impl SttProvider for DeepgramProvider {
         token: RunToken,
     ) -> BoxFuture<'_, Result<RunHandle, SttStartError>> {
         Box::pin(self.start_run(cfg, audio, events, token))
+    }
+
+    fn prepare(&self) -> BoxFuture<'_, ()> {
+        self.transport.prepare(&self.endpoint)
     }
 
     fn check_key(&self, key: ApiKey) -> BoxFuture<'_, Result<(), SttFailure>> {
@@ -365,6 +370,8 @@ struct Run {
     /// Live was reported once; later confirmations are "Recovered".
     ever_live: bool,
     malformed: u64,
+    /// Unfinished words came for the phrase now being heard.
+    had_words: bool,
 }
 
 impl Run {
@@ -684,7 +691,13 @@ impl Run {
                 .collect::<Vec<_>>()
                 .join(" ");
         }
+        let had_words = self.had_words;
+        self.had_words = !r.is_final && (had_words || !text.is_empty());
         if text.is_empty() {
+            // Times only: what was said is never logged.
+            if r.is_final && end_ms >= start_ms + 2_000 {
+                tracing::info!(target: "stt", "no words from {:.1} s to {:.1} s{}", start_ms as f64 / 1000.0, end_ms as f64 / 1000.0, if had_words { ", though there were some at first" } else { "" });
+            }
             return;
         }
         let at = epoch_ms();

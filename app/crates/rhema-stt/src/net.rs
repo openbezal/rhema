@@ -1,7 +1,10 @@
 //! Real WebSocket transport: TCP (direct or via HTTP CONNECT proxy) → TLS validated by the OS
 //! trust store (STT-32) → WebSocket handshake with `Authorization: Token …` (STT-20).
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -35,6 +38,19 @@ pub struct WsTransport;
 impl Transport for WsTransport {
     fn connect(&self, req: ConnectRequest) -> BoxFuture<'_, Result<Connection, SttFailure>> {
         Box::pin(connect(req))
+    }
+
+    fn prepare(&self, url: &str) -> BoxFuture<'_, ()> {
+        let t = target(url);
+        Box::pin(async move {
+            let Ok(t) = t else { return };
+            for wait in [0, 1, 5, 20] {
+                tokio::time::sleep(Duration::from_secs(wait)).await;
+                if look_up(&t.host, t.port).await.is_ok() {
+                    return;
+                }
+            }
+        })
     }
 }
 
@@ -102,19 +118,55 @@ async fn connect(req: ConnectRequest) -> Result<Connection, SttFailure> {
     })
 }
 
+/// Where each host was last found. Some routers leave a lookup unanswered for ten seconds or more,
+/// and the system forgets an address within a minute; the address itself still works then. Who
+/// answers there is checked by TLS as always.
+static FOUND: LazyLock<Mutex<HashMap<String, Vec<SocketAddr>>>> = LazyLock::new(Mutex::default);
+
+/// A lookup slower than this gives way to the address found before.
+const SLOW_LOOKUP: Duration = Duration::from_millis(500);
+/// How long an address found before has to answer.
+const FOUND_ANSWERS: Duration = Duration::from_secs(3);
+
+async fn look_up(host: &str, port: u16) -> Result<Vec<SocketAddr>, SttFailure> {
+    let name = host.to_owned();
+    // A task of its own: when the connection cannot wait for it, its answer still serves the next.
+    let task = tokio::spawn(async move {
+        let found: Vec<SocketAddr> = tokio::net::lookup_host((name.as_str(), port)).await.map_err(|_| SttFailure::DnsFailed)?.collect();
+        if found.is_empty() {
+            return Err(SttFailure::DnsFailed);
+        }
+        FOUND.lock().unwrap_or_else(PoisonError::into_inner).insert(name, found.clone());
+        Ok(found)
+    });
+    task.await.unwrap_or(Err(SttFailure::DnsFailed))
+}
+
 async fn direct(host: &str, port: u16) -> Result<TcpStream, SttFailure> {
-    let addrs: Vec<_> = tokio::net::lookup_host((host, port))
-        .await
-        .map_err(|_| SttFailure::DnsFailed)?
-        .collect();
-    if addrs.is_empty() {
-        return Err(SttFailure::DnsFailed);
-    }
-    let tcp = TcpStream::connect(&addrs[..])
-        .await
-        .map_err(|e| SttFailure::Network(e.to_string()))?;
+    let found = FOUND.lock().unwrap_or_else(PoisonError::into_inner).get(host).cloned().unwrap_or_default();
+    let tcp = reach(found.into_iter().map(|a| SocketAddr::new(a.ip(), port)).collect(), look_up(host, port)).await?;
     let _ = tcp.set_nodelay(true);
     Ok(tcp)
+}
+
+/// Connects to what `lookup` finds, or to `found` when that is slow or fails.
+async fn reach(found: Vec<SocketAddr>, lookup: impl Future<Output = Result<Vec<SocketAddr>, SttFailure>>) -> Result<TcpStream, SttFailure> {
+    tokio::pin!(lookup);
+    let mut answer = None;
+    if !found.is_empty() {
+        answer = tokio::time::timeout(SLOW_LOOKUP, &mut lookup).await.ok();
+        if !matches!(answer, Some(Ok(_))) {
+            tracing::info!(target: "stt", "the address lookup is slow or failed; using the address found before");
+            if let Ok(Ok(tcp)) = tokio::time::timeout(FOUND_ANSWERS, TcpStream::connect(&found[..])).await {
+                return Ok(tcp);
+            }
+        }
+    }
+    let addrs = match answer {
+        Some(a) => a,
+        None => lookup.await,
+    }?;
+    TcpStream::connect(&addrs[..]).await.map_err(|e| SttFailure::Network(e.to_string()))
 }
 
 /// HTTP CONNECT tunnel to `host:port` through `proxy`.
@@ -294,6 +346,28 @@ mod tests {
         assert_eq!(map_handshake_status(429, b""), SttFailure::ServerError(429));
         assert!(map_handshake_status(503, b"").is_retryable());
         assert!(!map_handshake_status(400, b"x").is_retryable());
+    }
+
+    #[tokio::test]
+    async fn a_lookup_without_an_answer_does_not_hold_up_the_connection() {
+        let here = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = here.local_addr().unwrap();
+        let asked = std::time::Instant::now();
+        let tcp = reach(vec![at], std::future::pending()).await.unwrap();
+        assert_eq!(tcp.peer_addr().unwrap(), at);
+        assert!(asked.elapsed() < Duration::from_secs(3));
+        assert!(reach(vec![at], async { Err(SttFailure::DnsFailed) }).await.is_ok(), "nor does one that fails");
+        // A new address wins over the one found before, and is all there is the first time.
+        let gone = SocketAddr::from(([127, 0, 0, 1], 1));
+        assert!(reach(vec![gone], async { Ok(vec![at]) }).await.is_ok());
+        assert!(reach(Vec::new(), async { Ok(vec![at]) }).await.is_ok());
+        assert!(matches!(reach(Vec::new(), async { Err(SttFailure::DnsFailed) }).await, Err(SttFailure::DnsFailed)));
+        // The address found before is gone and the lookup takes its time.
+        let slow = async {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            Ok(vec![at])
+        };
+        assert!(reach(vec![gone], slow).await.is_ok());
     }
 
     #[test]

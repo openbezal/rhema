@@ -183,3 +183,41 @@ fn from_the_title_it_goes_to_the_first_line() {
     let m = f.heard(1, "the river sings a song", false, (0, 0), 2_000).unwrap();
     assert_eq!((m.slide, m.kind), (1, Kind::Next));
 }
+
+#[test]
+fn a_last_line_with_its_end_misheard_still_brings_the_next_slide() {
+    let mut s = Singers::at(0);
+    // "and every stone replies"
+    s.sing("the river sings a song of grace").sing("and every stone or flies");
+    assert_eq!(s.f.shown(), 1);
+}
+
+/// Follows a real recording's transcript: `RHEMA_FOLLOW` is a folder with `slides.txt` (slides
+/// apart by an empty line, `*` before one that begins a part) and `heard.txt` (`start|end|words`,
+/// in ms). Neither belongs in the repository.
+#[test]
+#[ignore = "needs a transcript"]
+fn a_real_transcript() {
+    let Ok(dir) = std::env::var("RHEMA_FOLLOW") else { return };
+    let read = |f: &str| std::fs::read_to_string(format!("{dir}/{f}")).unwrap();
+    let (slides, heard) = (read("slides.txt"), read("heard.txt"));
+    let slides: Vec<Slide> = slides.trim_end().split("\n\n").map(|s| Slide { words: s.trim_start_matches('*'), sung: true, begins_part: s.starts_with('*') }).collect();
+    let mut f = Follower::new(&slides, 0, 0);
+    for (u, line) in heard.lines().enumerate() {
+        let mut p = line.splitn(3, '|');
+        let mut ms = || p.next().unwrap().parse::<u64>().unwrap();
+        let (start, end) = (ms(), ms());
+        let words: Vec<&str> = p.next().unwrap().split_whitespace().collect();
+        println!("{:6.1} {}", start as f32 / 1000.0, words.join(" "));
+        for n in 1..=words.len() + 1 {
+            let is_final = n > words.len();
+            let at = start + (end - start) * n.min(words.len()) as u64 / words.len() as u64;
+            let now = at + if is_final { 1_500 } else { 1_000 };
+            if let Some(m) = f.heard(u as u64 + 1, &words[..n.min(words.len())].join(" "), is_final, (start, at), now) {
+                f.moved(m.slide, now);
+                println!("       {:5.1} -> slide {} {:?} {:.2}", now as f32 / 1000.0, m.slide + 1, m.kind, m.confidence);
+            }
+        }
+        println!("              on {} {:?}", f.shown() + 1, f.state(end + 1_500));
+    }
+}

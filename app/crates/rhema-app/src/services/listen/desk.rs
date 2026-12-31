@@ -58,7 +58,12 @@ pub fn heard(s: &mut AppState, run: RunId, session: SessionRev, segment: Segment
     if apply(s, input) != Outcome::Applied {
         return;
     }
+    let before = s.core.live.rev;
     rhema_ui::songs::heard(s, &segment, is_final);
+    if s.core.live.rev != before {
+        let slide = s.core.live_song().map_or(0, |c| c.number);
+        tracing::info!(target: "listen", "the singing brought slide {slide} at {:.1} s", segment.end_ms as f64 / 1000.0);
+    }
     let stamp = Stamp { run, seen: s.core.seen(), primary: s.core.primary.clone(), replayed: segment.replayed };
     detect::send(
         detector,
@@ -113,6 +118,8 @@ pub fn notice(s: &mut AppState, run: RunId, n: &AudioNotice) {
             l.mic = Mic::Quiet;
             l.notes.insert(Note::Mic, text);
         }
+        // Sound that piled up for want of a connection says nothing about the computer.
+        AudioNotice::FallingBehind { .. } if l.bar == Bar::Connecting => {}
         AudioNotice::FallingBehind { .. } => {
             l.notes.insert(Note::Behind, text);
         }

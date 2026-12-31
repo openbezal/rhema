@@ -29,15 +29,18 @@ pub fn transcript(s: &AppState, width: f32, col_h: f32) -> El {
                 .on_press(|s: &mut AppState| s.toast("The transcript window is not built yet")),
         );
     let hint = "Rhema listens to the preacher and marks every Bible reference it hears. Press Start or S to begin.";
-    panel(s, header, hint, width).min_h(180.0_f32.min(col_h * 0.3))
+    let heard = &s.core.feeds.transcript;
+    let marks = |seg: &Segment| f.marks.get(&seg.utterance).map_or(&[][..], Vec::as_slice);
+    let finals = heard.finals.iter().map(|l| line(l, marks(l), false));
+    let lines = finals.chain(heard.partial.iter().map(|l| line(l, marks(l), true))).collect();
+    panel(s, header, hint, lines, width).min_h(180.0_f32.min(col_h * 0.3))
 }
 
 /// The words heard, what is wrong, and the listening bar. `hint` stands there before anything is heard.
-pub fn panel(s: &AppState, header: El, hint: &str, width: f32) -> El {
+pub fn panel(s: &AppState, header: El, hint: &str, lines: Vec<El>, width: f32) -> El {
     let t = &*NAVE;
     let f = &s.listening;
-    let heard = &s.core.feeds.transcript;
-    let empty = heard.finals.is_empty() && heard.partial.is_none();
+    let empty = lines.is_empty();
     let body = if empty {
         let msg = match (&f.bar, &s.core.listen_blocked) {
             (Bar::Error(why), _) => why.clone(),
@@ -51,10 +54,6 @@ pub fn panel(s: &AppState, header: El, hint: &str, width: f32) -> El {
             .justify_center()
             .child(text(msg).font(ty::BASE).color(t.mute).wrap())
     } else {
-        let marks = |seg: &Segment| f.marks.get(&seg.utterance).map_or(&[][..], Vec::as_slice);
-        let finals = heard.finals.iter().map(|l| line(l, marks(l), false));
-        let partial = heard.partial.iter().map(|l| line(l, marks(l), true));
-        let lines: Vec<El> = finals.chain(partial).collect();
         col()
             .grow(1.0)
             .min_h(0.0)
@@ -88,7 +87,7 @@ pub fn panel(s: &AppState, header: El, hint: &str, width: f32) -> El {
 }
 
 /// One transcript line; detected phrases carry the `mark` tint (UI-35).
-fn line(l: &Segment, marks: &[Mark], partial: bool) -> El {
+pub fn line(l: &Segment, marks: &[Mark], partial: bool) -> El {
     let t = &*NAVE;
     let spans: Vec<Span> = marks
         .iter()

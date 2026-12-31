@@ -61,7 +61,14 @@ pub fn desk(s: &AppState, w: f32, body_h: f32) -> El {
 /// What is being sung, as Rhema hears it, and whether the slides move along (SONG-147).
 fn transcript(s: &AppState, width: f32) -> El {
     let header = zone_header("Live transcript", None).child(grow()).child(following(s));
-    hearing::panel(s, header, "The words being sung show here. Press Start or S to listen, and turn on Follow to move the slides along.", width)
+    let (finals, partial) = songs::words_heard(s);
+    let lines = finals.map(|l| hearing::line(l, &[], false)).chain(partial.map(|l| hearing::line(l, &[], true))).collect();
+    let hint = if s.listening.bar.is_running() {
+        "Nothing heard yet."
+    } else {
+        "The words being sung show here. Press Start or S to listen, and turn on Follow to move the slides along."
+    };
+    hearing::panel(s, header, hint, lines, width)
 }
 
 fn following(s: &AppState) -> El {

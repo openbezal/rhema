@@ -74,6 +74,8 @@ pub fn spawn<B: Backend>(deps: Deps<B>, desk: Desk, detect: flume::Sender<detect
             match rt {
                 Ok(rt) => rt.block_on(async {
                     tokio::spawn(engine.clone().serve_settings(asked));
+                    let provider = engine.provider.clone();
+                    tokio::spawn(async move { provider.prepare().await });
                     engine.serve(&rx).await;
                 }),
                 Err(e) => tracing::error!(target: "listen", "could not start: {e}"),

@@ -122,6 +122,9 @@ const USUAL_PACE: f32 = 2.0;
 /// A long unfinished text is scored over its last words only.
 const LONGEST: usize = 48;
 
+/// Scores this close are as good as the same.
+const NEAR_TIE: f32 = 0.5;
+
 /// No words for this long: only music.
 const QUIET_MS: u64 = 6_000;
 const UNSURE: (u32, u64) = (5, 4_000);
@@ -429,7 +432,7 @@ impl Follower {
     }
 
     fn decide(&mut self, places: &Places, new: u32, is_final: bool, same: bool, now: u64) -> Option<Move> {
-        let best = places.best();
+        let best = if is_final { self.furthest(places) } else { places.best() };
         let trail = places.trail[best];
         let fits = trail.fit >= FITS && trail.weight >= 1.0;
         if fits {
@@ -478,6 +481,16 @@ impl Follower {
         let twice = self.likely == Some(to) && !same;
         self.likely = Some(to);
         (is_final || twice).then_some(jump)
+    }
+
+    /// The best place once a phrase is finished. When its last words were misheard, "stopped short of
+    /// the end of the slide" and "came to the end" are about as likely; singers finish their lines.
+    fn furthest(&self, places: &Places) -> usize {
+        let best = places.best();
+        let Some(word) = best.checked_sub(1).and_then(|i| self.song.words.get(i)) else { return best };
+        let end = best + word.left;
+        let close = places.score[end] >= places.score[best] - NEAR_TIE && places.trail[end].fit >= FITS;
+        if word.last_line.is_some() && close { end } else { best }
     }
 
     /// How much better the best place is than the best one that would show other words.

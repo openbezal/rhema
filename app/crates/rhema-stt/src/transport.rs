@@ -59,6 +59,11 @@ pub struct Connection {
 /// Opens WebSockets. The caller applies the connect timeout.
 pub trait Transport: Send + Sync + 'static {
     fn connect(&self, req: ConnectRequest) -> BoxFuture<'_, Result<Connection, SttFailure>>;
+
+    /// Finds out where `url` is, ahead of the first connection. Nothing is sent there.
+    fn prepare(&self, _url: &str) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
 }
 
 /// Connect timeout per attempt (STT-27).

@@ -100,6 +100,11 @@ pub trait SttProvider: Send + Sync {
         token: RunToken,
     ) -> BoxFuture<'_, Result<RunHandle, SttStartError>>;
 
+    /// Whatever makes the first start quicker, done when the app opens. Sends nothing to the service.
+    fn prepare(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+
     /// Asks the service whether it accepts `key`, sending no audio (STT-34). Providers that need no
     /// key accept any.
     fn check_key(&self, _key: ApiKey) -> BoxFuture<'_, Result<(), SttFailure>> {

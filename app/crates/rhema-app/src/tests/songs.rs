@@ -673,9 +673,23 @@ fn the_words_being_sung_show_on_the_songs_page() {
     add_song(&mut rt, "River Song", WORDS);
     assert!(rt.find("live-display").is_none());
     assert!(rt.find("listen-toggle").or(rt.find("listen-settings")).is_some(), "listening starts from here");
+    let lines = |rt: &Runtime<AppState>| songs::words_heard(&rt.state).0.map(|l| l.text.to_string()).collect::<Vec<_>>();
+    // What was preached stays on the Bible page.
     rt.update(|s, _| s.listening.run = Some(rhema_core::RunId(1)));
+    click(&mut rt, "product-bible");
+    sing(&mut rt, "open your bibles to the book of revelation");
+    assert!(rt.find("transcript-scroll").is_some());
+    click(&mut rt, "product-songs");
+    assert!(rt.find("transcript-scroll").is_none() && lines(&rt).is_empty());
     sing(&mut rt, "the river sings a song of grace");
     assert!(rt.find("transcript-scroll").is_some());
+    assert_eq!(lines(&rt), ["the river sings a song of grace"]);
+    rt.update(|s, _| {
+        rhema_ui::apply(s, rhema_core::Input::RunEnded(rhema_core::RunId(1)));
+        dispatch(s, Action::SessionNew, OperatorVia::Ui);
+    });
+    settle(&mut rt);
+    assert!(lines(&rt).is_empty(), "a new session starts afresh");
 }
 
 #[test]
