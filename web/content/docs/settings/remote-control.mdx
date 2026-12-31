@@ -1,0 +1,109 @@
+---
+title: Remote control
+description: Work Rhema from a button controller, a lighting desk or other software, and keep it safe.
+icon: Wifi
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Other software can press Rhema's buttons for you. For example, a Stream Deck
+can show the next verse, or a lighting desk can make the screen black.
+
+Remote control is off until you turn it on.
+
+<Callout title="Is there a page for my phone?">
+No. Rhema does not have its own phone page or phone app. You need software that
+can send commands, such as Bitfocus Companion.
+</Callout>
+
+## Choose how to connect
+
+Rhema understands two kinds of command. Your controller's manual tells you
+which one it uses.
+
+| In Settings | Use it for |
+| --- | --- |
+| **Commands over HTTP** | Bitfocus Companion, Stream Deck and scripts |
+| **Commands over OSC** | Lighting desks and show control |
+
+Use HTTP if you can choose. It can ask for an access code, and OSC cannot.
+
+## Turn it on
+
+![Settings, Remote control, with Commands over HTTP and Commands over OSC both off and Who can connect set to This computer only](/docs/screenshots/settings-remote-off.png)
+
+*How the page looks before you turn anything on.*
+
+1. Open **Settings** and choose **Remote control**.
+2. Turn on **Commands over HTTP** or **Commands over OSC**.
+3. Copy the **Address** that appears into your controller software.
+4. Set up its buttons. The commands are listed in
+   [Remote control for developers](/docs/settings/remote-control-api).
+
+If the controller software runs on the same Mac as Rhema, you are done.
+
+If Rhema says **Remote control is not running**, other software may be using
+the same **Port**. Type another number, from 1024 to 65535, and use the new
+address in your controller.
+
+## Let another device connect
+
+You need this when the controller runs on a different computer. Both must be on
+the same network.
+
+1. Next to **Who can connect**, choose **Other devices too**.
+2. Read the question **Let other devices control the screen?**
+3. Click **Allow other devices** only if you trust everyone on this network.
+
+![The question Let other devices control the screen? with the buttons Cancel and Allow other devices](/docs/screenshots/settings-remote-ask.png)
+
+*Rhema asks first, because this lets others change your screen.*
+
+### With HTTP: copy the access code
+
+An **Access code** appears once other devices are allowed. The controller must
+send it with every command.
+
+1. Next to **Access code**, click **Copy**.
+2. Paste it into your controller software within 90 seconds. After that, Rhema
+   takes it off the clipboard.
+
+**Show** lets you see the code, and **Hide** covers it again.
+
+### With OSC: list the devices
+
+OSC has no access code. Instead, you tell Rhema which devices it may listen to.
+
+1. Find the network address of the controller. It looks like `192.168.1.20`.
+2. Type it in **Other devices allowed over OSC**. Put a comma between two
+   addresses.
+
+Until you list a device, OSC works only on this Mac. Once you list one, Rhema
+listens only to the addresses in the list. If software on this Mac also uses
+OSC, add `127.0.0.1` to the list.
+
+## Stay safe
+
+- Leave **This computer only** on if you do not need other devices.
+- Never allow other devices on Wi-Fi that visitors use.
+- Treat the access code like a password. Do not show it on a stream or send it
+  to a group chat.
+- If someone should no longer have the code, click **Replace** next to it.
+  Every device with the old code stops working until you give it the new one.
+- Commands are not encrypted on the way. That is another reason to use only a
+  network you trust.
+
+## See what was received
+
+**Recent commands** lists the last 50 commands, with the time, the device that
+sent each one, and **Done** or the reason it was not done. Look here first when
+a button does nothing.
+
+![Settings, Remote control: HTTP and OSC are on, Other devices too is chosen, and Recent commands lists clear, prev, next, show and on_air, each marked Done](/docs/screenshots/settings-remote.png)
+
+*The newest command is at the top.*
+
+## Turn it off
+
+Turn off **Commands over HTTP** and **Commands over OSC**. To keep it on for
+this Mac alone, choose **This computer only**.

@@ -1,0 +1,13 @@
+{
+  "title": "Settings and help",
+  "icon": "Settings",
+  "pages": [
+    "settings",
+    "updates",
+    "remote-control",
+    "remote-control-api",
+    "shortcuts",
+    "your-data",
+    "troubleshooting"
+  ]
+}

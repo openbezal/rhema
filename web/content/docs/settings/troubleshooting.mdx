@@ -1,0 +1,169 @@
+---
+title: Troubleshooting
+description: What to do when Rhema hears nothing, the screen stays empty, or something else goes wrong.
+icon: LifeBuoy
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Rhema tells you what is wrong in the place where it happens. Problems with
+listening are written in yellow under the transcript.
+
+![The Bible page with two yellow messages under the transcript, No connection to Deepgram and Rhema is getting silence from Pulpit mic, and the bar No sound from mic](/docs/screenshots/trouble.png)
+
+*Two problems at once. The verse on the screen is not affected.*
+
+## In the middle of a service
+
+You can always work by hand. Type a reference such as `John 3 16` in the search
+field and show it. This works without a microphone, a key or the internet. Fix
+the rest after the service.
+
+## Rhema hears nothing
+
+Look at the bar under the transcript.
+
+### No sound from mic
+
+1. Check that the microphone is on and not muted, also on the mixer.
+2. Open your Mac's **System Settings**, then **Privacy & Security**, then
+   **Microphone**. Check that Rhema is turned on.
+3. In Rhema, click **Stop**. Open **Settings**, choose **Listening** and check
+   that the right microphone has a tick.
+4. Click **Test** and speak. The bar should reach **Good**.
+5. If the pulpit comes in on one side of a mixer, try **Left** and **Right**
+   under **Channel**.
+
+### Mic is very quiet
+
+Turn the microphone up on the mixer first. If that is not enough, raise
+**Volume** in **Settings**, under **Listening**.
+
+### No microphone found, or Mic stopped
+
+1. Unplug the microphone and plug it in again.
+2. In **Settings**, under **Listening**, click **Look again**.
+3. Choose the microphone.
+
+If Rhema says another app is using the microphone, close that app.
+
+### Rhema hears, but finds no verses
+
+- Rhema finds only verses that are said in English.
+- Check **Language spoken** in **Settings**, under **Listening**.
+- If verses appear in the lists but not on the screen, that is normal while
+  **Auto** is off. Read [Suggestions](/docs/bible/suggestions).
+
+## There is no key
+
+**Add a Deepgram key to start listening.** means that Rhema has no key yet. Click
+**Open Settings** below the message.
+
+![Settings, Listening, with the message No key yet. Rhema cannot listen without one, a field Paste your key and the button Save key](/docs/screenshots/settings-no-key.png)
+
+*Paste your key at the bottom right.*
+
+1. Paste your key and click **Save key**.
+2. Click **Check key**.
+
+| Rhema says | What to do |
+| --- | --- |
+| **Deepgram accepts this key.** | Nothing. You can start listening. |
+| **Deepgram does not accept this key.** | Copy the whole key again from your Deepgram account, then click **Replace…**. |
+| **The key is right, but the Deepgram account has no credit left.** | Add credit to your account at deepgram.com. |
+| **Deepgram could not be reached. Check the internet connection.** | Check the internet, then try again. |
+| **Deepgram is having problems. Try again in a moment.** | Wait a little. The problem is not on your side. |
+
+[Set up listening](/docs/getting-started/listening-setup) explains how to get a
+key.
+
+## There is no internet
+
+Listening, finding songs online and downloads need the internet. The rest works
+without it: your Bibles, songs, themes and screens.
+
+- If listening loses its connection, Rhema keeps trying by itself.
+- If the bar says **Not transcribing**, check the network and click **Retry**.
+
+If there is no internet the first time you open Rhema, you can still start.
+
+![Setting up Rhema with the message No internet. Rhema carries on by itself when it is back, and the button Start using Rhema](/docs/screenshots/setup-offline.png)
+
+*Click Start using Rhema to begin with the King James Version.*
+
+## The screen shows nothing
+
+Check these in order:
+
+1. **LIVE** at the top is red. If not, click it.
+2. **Black** is off. Click it if it is on.
+3. A verse or song is on the screen. After **Clear**, you have to show one
+   again.
+4. Click **Outputs** and look at the card of your screen.
+
+![The Outputs page with three outputs. Each has a switch and a status, such as Showing on Epson projector or Sending, 1 receiver](/docs/screenshots/outputs.png)
+
+*The line with the dot tells you how each output is doing.*
+
+| The card says | What to do |
+| --- | --- |
+| **Off** | Turn its switch on. |
+| **Choose a display** | Click the card and choose your projector or TV. |
+| **Waiting for …** | The projector or TV is not connected. Check the cable and that it is on. |
+| **Showing on …** | Rhema is sending the picture. Check the input on the projector or TV. |
+| An error with **Try again** | Read the message, fix it, then click **Try again**. |
+
+If verses show but songs do not, or the other way round, click the card. Check
+**Show Bible verses here** and **Show songs here** under **Bible and songs**.
+
+If Rhema asks **Go live anyway?**, no output is ready. Click **Cancel** and
+[set one up](/docs/screens/outputs).
+
+### The verse covers the Rhema window
+
+Press **⇧Esc**. This turns off the output that covers it. Then choose another
+display for that output.
+
+## The NDI feed is not visible
+
+1. Click **Outputs** and check that the feed is on.
+2. Read what its card says:
+   - **NDI is not installed on this computer.** Install NDI Tools from
+     ndi.video, then click **Try again**.
+   - **NDI could not start this feed.** Check the network and the firewall, then
+     click **Try again**.
+   - **Another output is still using this name.** Give the feed another name.
+   - **Sending · nobody is receiving**. Rhema works. Go on to the next step.
+3. Check that the other computer is on the same network as this Mac.
+4. In the other software, look for the feed by the name on the card.
+
+Read [NDI and OMT](/docs/screens/ndi-and-omt) for the full setup.
+
+## Report a problem
+
+A problem report helps others to see what happened. Save it soon after the
+problem, because it covers the last two hours.
+
+1. Open **Settings** and choose **Saved data**.
+2. Next to **Problem report**, click **Save…**.
+3. Choose where to keep the file. It is called **Rhema diagnostics.txt**.
+4. Open it and read it before you share it.
+5. Write down what you did, what you expected and what happened. Send that with
+   the file to the person who helps you with Rhema.
+
+Rhema does not send the file anywhere by itself.
+
+### What is in the file
+
+- the version of Rhema and of macOS, and the kind of chip
+- what Rhema was doing when you saved the file, such as what was on the screen
+  and how the outputs were
+- your settings
+- a log of the last two hours
+
+Your Deepgram key, the access code and other passwords are left out.
+
+<Callout title="Read it before you share it" type="warn">
+The file can hold short pieces of what was said near the microphone, and the
+names of your devices. Do not put it in a public place if that is private.
+</Callout>

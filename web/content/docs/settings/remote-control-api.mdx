@@ -1,0 +1,211 @@
+---
+title: Remote control for developers
+description: The HTTP endpoints and OSC addresses, how to sign in, and every command and reply.
+icon: Code
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+This page is for people who write scripts or set up controllers. To turn remote
+control on, read [Remote control](/docs/settings/remote-control).
+
+Rhema takes commands over HTTP and OSC. There is no WebSocket and no event
+stream. To follow what is on screen, ask for `/api/v1/status` when you need it.
+
+## HTTP
+
+| | |
+| --- | --- |
+| Base address | `http://<host>:8080/api/v1` |
+| Listens on | `127.0.0.1` with **This computer only**, `0.0.0.0` with **Other devices too** |
+| Format | JSON over HTTP/1.1, one request per connection |
+
+You can change the port in Settings, from 1024 to 65535.
+
+| Request | What it does |
+| --- | --- |
+| `GET /api/v1/health` | Says that Rhema is running. Never needs the access code. |
+| `GET /api/v1/status` | What is on screen, the queue, the outputs and more. |
+| `GET /api/v1/actions` | The list of commands. |
+| `POST /api/v1/command` | Runs a command. |
+| `POST /api/v1/control` | The same as `/command`. |
+
+### Access code
+
+With **This computer only**, no code is needed. With **Other devices too**,
+every request except `/health` needs it, also from the same Mac. Send it in one
+of these ways:
+
+- `Authorization: Bearer <code>`
+- `X-Rhema-Token: <code>`
+- `?token=<code>` in the address
+
+Prefer a header. Addresses are often kept in logs and histories.
+
+### Send a command
+
+```bash
+curl -X POST http://127.0.0.1:8080/api/v1/command \
+  -H "Content-Type: application/json" \
+  -d '{"command":"on_air","value":true}'
+```
+
+With an access code:
+
+```bash
+curl -X POST "http://$RHEMA_HOST:8080/api/v1/command" \
+  -H "Authorization: Bearer $RHEMA_CODE" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"next"}'
+```
+
+The body is an object with `command`, and `value` for the commands that take
+one.
+
+### Replies
+
+| Code | Body | Meaning |
+| --- | --- | --- |
+| 200 | `"success": true, "outcome": "applied"` | Done. |
+| 200 | `"success": true, "outcome": "noop"` | Nothing to do. `reason` says why, for example `already set` or `end of queue`. |
+| 409 | `"success": false, "outcome": "rejected"` | Not possible now. `reason` says why. |
+| 409 | `"success": false, "outcome": "needs_confirm"` | Rhema asks the person at the Mac first. |
+
+```json
+{ "success": true, "outcome": "applied", "live_revision": 42 }
+```
+
+`live_revision` identifies the state of the screen after the command.
+
+You get `needs_confirm` from `show`, or from `on_air` with `true`, when no
+output is ready. The question **Go live anyway?** then appears in Rhema.
+
+Other errors have the form `{"success": false, "reason": "…"}`:
+
+| Code | Reason |
+| --- | --- |
+| 400 | The request or its JSON is malformed, `command` is missing, or the command is unknown |
+| 401 | The access code is missing or wrong |
+| 403 | The `Host` is not this computer, or the request has an `Origin` |
+| 404 | No such address |
+| 405 | Wrong method |
+| 408 | The request took longer than 5 seconds to arrive |
+| 411 | No `Content-Length` |
+| 413 | The body is larger than 4096 bytes |
+| 415 | `Content-Type` is not `application/json` |
+| 422 | The value is missing, wrong, or not expected |
+| 431 | The headers are larger than 8192 bytes |
+| 503 | Rhema is busy, or did not run the command within 2 seconds |
+
+A command that gets `not applied in time` is dropped. It does not run later.
+
+Rhema accepts 64 connections at once, and 16 from one address.
+
+<Callout title="Web pages cannot send commands">
+A `POST` with an `Origin` header is refused, and Rhema sends no CORS headers.
+Send commands from a program or a server, not from JavaScript in a web page.
+</Callout>
+
+## Commands
+
+The names are the same for HTTP and OSC.
+
+### On screen
+
+| Command | Value | What it does |
+| --- | --- | --- |
+| `on_air` | true or false | Turns **LIVE** on or off |
+| `show` | none | Turns **LIVE** on |
+| `hide` | none | Turns **LIVE** off |
+| `black` | none | Turns **Black** on, or off again |
+| `clear` | none | Clears the verse and the song |
+| `send_to_live` | none | Shows **Preview** on screen. On the Songs page, this is the song in Preview. |
+| `theme` | text | Changes the theme of the main output to the one with this name. Capitals do not matter. |
+| `opacity` | 0 to 1 | Sets how strongly the picture on screen shows, from 0 (not at all) to 1 (fully) |
+
+### Bible and Queue
+
+| Command | Value | What it does |
+| --- | --- | --- |
+| `next` | none | Next verse in the Queue |
+| `prev` | none | Previous verse in the Queue |
+| `bible_next` | none | Next verse, or the next part of a long verse |
+| `bible_prev` | none | Previous verse, or the previous part of a long verse |
+| `add_to_queue` | none | Adds the verse in Preview to the Queue |
+| `translation` | text | Uses the translation with this code, such as `KJV` |
+
+### Listening
+
+| Command | Value | What it does |
+| --- | --- | --- |
+| `present_detection` | 1 to 9 | Shows this row of **Direct references** |
+| `auto_broadcast` | none | Turns **Auto** on, or off again |
+| `set_auto_broadcast` | true or false | Sets **Auto** |
+| `follow` | none | Turns **Follow** on, or off again |
+| `set_follow` | true or false | Sets **Follow** |
+| `confidence` | 0 to 1 | Sets **How sure Rhema must be**. Below 0.5 counts as 0.5. |
+
+There are no commands for the slides of a song.
+
+### Values
+
+- **True or false** can also be `1` or `0`, or the text `on` or `off`.
+- **0 to 1**: a whole number above 1 is read as a percentage, so `75` is
+  `0.75`. Text is not accepted.
+- **1 to 9** can be a number or a number as text.
+- A command without a value refuses one over HTTP with code 422. Over OSC, extra
+  values are ignored.
+
+## Status
+
+`GET /api/v1/status` returns one object:
+
+| Field | Meaning |
+| --- | --- |
+| `on_air` | **LIVE** is on |
+| `black` | **Black** is on |
+| `cleared` | The screen was cleared |
+| `clear_mode` | `transparent`, `background` or `black` |
+| `auto_broadcast` | **Auto** is on |
+| `follow` | **Follow** is on |
+| `live_verse` | For example `John 3:16 (KJV)`, or `null` |
+| `live` | `revision`, `reference`, `translation`, `secondary` and `verses`. When a song is on screen, also `song` with `title`, `part`, `slide` and `slides`. |
+| `preview` | `reference` and `translation`, or `null` |
+| `queue_length` | How many verses are in the Queue |
+| `queue_active` | The current row, counted from 1, or `null` |
+| `active_theme` | The name of the theme, or `null` |
+| `confidence_threshold` | **How sure Rhema must be** |
+| `transcription` | `running` and `connected` |
+| `outputs` | For each output: `id` (its name), `kind` (`display`, `ndi` or `omt`), `state` (`off`, `starting`, `on`, `waiting` or `error`) and `fps` (`null` for a display) |
+| `session_revision` | Changes with the session |
+| `version` | The version of Rhema |
+
+`GET /api/v1/health` returns:
+
+```json
+{ "status": "ok", "service": "rhema", "version": "0.4.0" }
+```
+
+## OSC
+
+Rhema listens for OSC over UDP on port 8000. You can change the port in
+Settings. Send a command to `/rhema/<command>`, with the value as the first
+argument:
+
+```text
+/rhema/next
+/rhema/on_air 1
+/rhema/present_detection 2
+/rhema/theme "Classic Dark"
+```
+
+Arguments can be true or false, integers, floats, doubles or strings. Bundles
+work too.
+
+OSC sends no replies and has no access code. See **Recent commands** in Settings
+for what happened to a command.
+
+Rhema accepts OSC only from this Mac until you choose **Other devices too** and
+list addresses in **Other devices allowed over OSC**. From then on it accepts
+only the listed addresses. Add `127.0.0.1` if software on this Mac must keep
+working.

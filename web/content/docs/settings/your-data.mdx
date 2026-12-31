@@ -1,0 +1,162 @@
+---
+title: Your data
+description: Where Rhema keeps your things, how to save copies, and how to get them back.
+icon: HardDrive
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Rhema keeps your settings, themes, songs and sessions on your Mac. It saves them
+as you work.
+
+![Settings, Saved data, with Save and Import buttons under Files, and Open and Reset under On this computer](/docs/screenshots/settings-data.png)
+
+*Most of this page happens in Settings, under Saved data. The folder shown here
+is an example.*
+
+## Find the folder
+
+1. Open **Settings** and choose **Saved data**.
+2. Next to **Rhema's data**, click **Open**.
+
+Do not change, move or delete files in this folder while Rhema is open.
+
+Your Deepgram key and the access code for remote control are not in this folder.
+They are in your Mac's password store.
+
+## Save copies
+
+### Save a session
+
+A session is one service: the transcript, the Queue and the verses Rhema found.
+
+1. In **Saved data**, next to **This session**, click **Save…**.
+2. Choose where to keep the file.
+
+You can also save it when you click **New session**. There you choose between
+**Save transcript…**, which is plain text you can read anywhere, and **Save full
+session…**, which holds everything.
+
+<Callout title="Rhema cannot open these files again" type="warn">
+A saved session is for your records. This version of Rhema has no way to load it
+back in.
+</Callout>
+
+### Save your settings and themes
+
+1. Next to **Settings and themes**, click **Save…**.
+2. Choose where to keep the file.
+
+Use this file to set up a second Mac, or to keep a safe copy. These are not in
+it:
+
+- your Deepgram key and the access code
+- which microphone you chose
+- your outputs
+- the pictures and videos in your themes. To keep those too, export each theme
+  on its own. Read [Themes](/docs/screens/themes).
+
+### Bring the file in
+
+1. Click **Stop** if Rhema is listening, and turn **LIVE** off.
+2. In **Saved data**, next to **Settings or themes from a file**, click
+   **Import…**.
+3. Choose the file.
+
+If a translation in the file is not on this Mac, Rhema asks you to choose
+another.
+
+### Copies of your songs
+
+Rhema makes a copy of your songs by itself on each day that you open it. It
+keeps the last 14 in the folder **song-backups**, inside Rhema's data folder.
+
+These copies are on the same Mac, so they do not help if the Mac is lost or
+breaks. To protect everything, close Rhema and copy its whole data folder to
+another disk now and then.
+
+## Bring settings from the previous Rhema
+
+If the previous Rhema was on this Mac, the new one asks about it on the first
+start.
+
+![The question Bring your settings from the previous Rhema? with the box Move my Deepgram key ticked, and the buttons Start fresh and Import settings](/docs/screenshots/import.png)
+
+*The old settings are only read, never changed.*
+
+1. Tick **Move my Deepgram key** if you want to keep using the same key.
+2. Click **Import settings**. To begin without them, click **Start fresh**.
+3. Read the summary, then click **Done**.
+
+![The summary Settings imported, with the groups Check these, Changed, Brought over and Not brought over](/docs/screenshots/import-summary.png)
+
+*Look at Check these first.*
+
+Rhema can bring over your microphone, sound level, **Auto** settings,
+translation and own themes. You have to
+[set up your outputs](/docs/screens/outputs) again.
+
+To do it later:
+
+1. Stop listening and turn **LIVE** off.
+2. Open **Settings** and choose **Saved data**.
+3. Next to **Settings from the previous Rhema**, click **Import…**.
+
+This replaces your settings for listening, verses and translation. The old themes
+are added to the ones you have.
+
+## Continue after a crash
+
+Rhema saves the session as it happens. If your Mac or Rhema stopped, open Rhema
+again. You see this question also when you closed Rhema without starting a new
+session.
+
+![The question Continue the last session? with the number of transcript lines, queued verses, direct references and paraphrases, and the buttons Review and start new and Continue session](/docs/screenshots/recovery.png)
+
+*If something could not be read, Rhema tells you how many entries it leaves out.*
+
+1. Click **Continue session**.
+2. Turn **LIVE** on and show your verse again. Nothing goes on the screen until
+   you do.
+3. Start listening again if you need it.
+
+Click **Review and start new** if you do not need the old session.
+
+## Reset your settings
+
+1. Stop listening and turn **LIVE** off.
+2. Open **Settings** and choose **Saved data**.
+3. Next to **Reset settings**, click **Reset…**.
+4. Click **Reset settings** to confirm.
+
+![The question Reset your settings? with the buttons Cancel and Reset settings](/docs/screenshots/reset-settings.png)
+
+*Rhema asks before it resets anything.*
+
+The settings for listening, detection, display and remote control go back to how
+they started. Your translations, themes, outputs, sessions and Deepgram key
+stay.
+
+## If Rhema cannot read or save
+
+A yellow dot and a message under the top bar tell you when something is wrong.
+
+![Two messages under the top bar: Your settings could not be read. Changes are not being saved, and Transcript is not being saved: database or disk is full](/docs/screenshots/banners.png)
+
+*The buttons on the right help you to keep what you have.*
+
+**Your settings could not be read. Changes are not being saved.**
+
+1. Click **Export what I can** to save what Rhema can still read.
+2. Click **Reset settings…** to start again with a new file. Rhema keeps the old
+   one under another name in the same folder.
+
+**Transcript is not being saved**
+
+1. Click **Export now** to save the session to a file.
+2. If the message says the disk is full, make room on your Mac. Rhema keeps
+   trying by itself.
+
+**Rhema is already open, so this window does not save anything.**
+
+Close this window and use the one that was open first.

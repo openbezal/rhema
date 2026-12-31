@@ -1,173 +1,58 @@
 ---
-title: Installation
-description: Clone, install dependencies, and run the seven-phase data setup so Rhema is ready for development.
+title: Install Rhema
+description: What you need, how to install Rhema on a Mac, and what to do if macOS warns you.
 icon: Download
 ---
 
-import { Step, Steps } from "fumadocs-ui/components/steps";
 import { Callout } from "fumadocs-ui/components/callout";
-import { Tab, Tabs } from "fumadocs-ui/components/tabs";
 
-## Prebuilt installer (Windows)
-
-If you just want to run Rhema and don't need to change it,
-[**download the latest Windows installer**](https://github.com/openbezal/rhema/releases/download/nightly/Rhema-windows-x64-setup.exe).
-It's rebuilt from `main` on every merge, and it needs no toolchain — no Bun, no
-Rust, no Python.
-
-<Callout title="What the installer leaves out" type="warn">
-The Bible database, embedding model, and Whisper model are **not bundled** —
-together they run to well over a gigabyte. Without them the app starts, but
-verse detection and local speech-to-text stay inactive. Build from source below
-to get the full pipeline.
-
-The installer is also unsigned, so Windows SmartScreen warns the first time you
-run it (*More info → Run anyway*).
+<Callout title="Not released yet" type="warn">
+The new Rhema has not been released yet. When it is, it will be on the
+[releases page](https://github.com/openbezal/rhema/releases). Read the notes
+of a release before you download it: older files there are the previous
+Rhema, which these pages do not describe.
 </Callout>
 
-There's no prebuilt macOS or Linux binary yet — build from source on those
-platforms.
+## What you need
 
-## Build from source
+- A Mac with an **Apple chip** (M1 or later).
+- **macOS 13** or later.
+- An internet connection the first time you open Rhema. After that, only some
+  things need it, such as listening to the preacher.
 
-Once your toolchain is in place — see [Prerequisites](/docs/getting-started/prerequisites) —
-you can clone the repo and run a single setup command.
+To check your Mac, open the Apple menu and choose **About This Mac**. Look at
+**Chip** and at the macOS version.
 
-<Callout title="Windows users" type="warn">
-Run `bun run setup:windows` *before* `setup:all` and restart your terminal.
-The Windows bootstrap installs LLVM and CMake via `winget` and persists
-`LIBCLANG_PATH` for `bindgen`. See [Platform setup](/docs/getting-started/platform-setup#windows).
-</Callout>
+There is no installer for Macs with an Intel processor, for Windows or for
+Linux.
 
-## Quick setup
+## Install it
 
-<Steps>
-  <Step>
-### Clone the repository
+1. Download the Mac installer. Its name ends in `.dmg`.
+2. Open the downloaded file.
+3. Drag **Rhema** to your **Applications** folder.
+4. Open **Rhema** from **Applications**.
 
-```bash
-git clone https://github.com/openbezal/rhema.git
-cd rhema
-```
+## If macOS warns you
 
-  </Step>
-  <Step>
-### Install JavaScript dependencies
+Rhema is not yet signed with an Apple certificate, so macOS may refuse to
+open it the first time. If you downloaded it from the releases page above, you
+can allow it:
 
-```bash
-bun install
-```
+1. Close the warning.
+2. Open **System Settings** and choose **Privacy & Security**.
+3. Scroll down to the message about Rhema and click **Open Anyway**.
+4. Confirm that you want to open it.
 
-This pulls in the React frontend, the build orchestrator, and the data-prep
-scripts.
+The words can differ a little between macOS versions.
 
-  </Step>
-  <Step>
-### Run the unified setup pipeline
+## What comes with it
 
-```bash
-bun run setup:all
-```
+The King James Version (KJV) is in the installer, so you can show verses right
+away. Rhema downloads the rest by itself on the first start.
 
-`setup:all` is **idempotent** — re-running it skips phases whose
-output artifacts already exist, so it's safe to invoke after
-`git pull` or when something changed in `data/`. Pass `--force` to
-re-run every phase. The orchestrator (`data/prepare-embeddings.ts`)
-runs seven phases in this exact order:
+![The first start of Rhema: a card called Setting up Rhema lists Bibles, Hymnals and Verse suggestions, with a progress bar and the button Start using Rhema](/docs/screenshots/setup.png)
 
-1. **Python environment** — creates `.venv` and installs the pip
-   dependencies (`optimum-onnx[onnxruntime]`,
-   `sentence-transformers`, `accelerate`, `tokenizers`, `numpy`,
-   `torch`, `meaningless`).
-2. **Bible source data** — downloads a single bundled archive that
-   contains all ten translations (KJV, NIV, ESV, NASB, NKJV, NLT,
-   AMP, SpaRV, FreJND, PorBLivre) plus the cross-reference dataset
-   from openbible.info.
-3. **SQLite database** — assembles `data/rhema.db` with FTS5
-   virtual tables and cross-reference tables.
-4. **ONNX model** — downloads `Qwen3/Qwen3-Embedding-0.6B`, exports
-   it via `optimum-cli export onnx`, and quantizes to INT8 for
-   ARM64 with `optimum-cli onnxruntime quantize`.
-5. **Verse export** — emits the KJV verses to JSON for the
-   embedding step.
-6. **Embedding precomputation** — runs the embeddings (auto-selects
-   GPU via PyTorch if available; falls back to ONNX Runtime on
-   CPU).
-7. **Whisper model** — downloads `ggml-large-v3-turbo-q8_0.bin`
-   into `models/whisper/` so the local STT engine works without an
-   internet round-trip.
+*The first start. You do not have to wait for the download to finish.*
 
-  </Step>
-  <Step>
-### Run in development
-
-```bash
-bun run tauri dev
-```
-
-The Tauri shell opens with hot-reload for the React frontend at port 3000
-and live-reloads the Rust backend on file changes.
-
-![Terminal showing setup:all running through its seven phases](/docs/screenshots/terminal-setup-all.png)
-
-*Terminal output during `bun run setup:all` — each of the seven phases prints its own progress block, and `⏭ Skip` lines appear when an artifact is already present from a previous run. **Click to expand.***
-
-  </Step>
-</Steps>
-
-## Build for production
-
-When you're ready to ship a native installer:
-
-```bash
-bun run tauri build
-```
-
-The output lands in `src-tauri/target/release/bundle/` — `.dmg` on macOS,
-`.msi` and `.exe` on Windows, `.AppImage` and `.deb` on Linux.
-
-## NDI SDK (optional)
-
-The NDI SDK isn't bundled because of NDI's redistribution policy. If you
-want broadcast output, fetch it once:
-
-```bash
-bun run download:ndi-sdk
-```
-
-This drops the platform-specific NDI 6 headers and shared libraries under
-`sdk/ndi/`, where the `rhema-broadcast` crate finds them via dynamic
-loading.
-
-## Running individual phases
-
-Sometimes you want to re-run a single phase without nuking the whole
-pipeline. Each phase has its own script:
-
-<Tabs items={["Bun scripts", "Direct Python"]}>
-  <Tab value="Bun scripts">
-
-```bash
-bun run download:bible-data        # Bundled translations + cross-refs
-bun run build:bible                # Build SQLite database
-bun run download:model             # Download & export ONNX model
-bun run export:verses              # Export verses to JSON
-bun run precompute:embeddings      # Rust ONNX binary (recommended)
-bun run precompute:embeddings-onnx # Python ONNX Runtime path
-bun run precompute:embeddings-py   # Python sentence-transformers (GPU)
-bun run download:whisper           # Whisper model (ggml turbo q8_0)
-```
-
-  </Tab>
-  <Tab value="Direct Python">
-
-```bash
-python3 data/precompute-embeddings.py      # GPU sentence-transformers
-python3 data/precompute-embeddings-onnx.py # CPU ONNX Runtime fallback
-```
-
-  </Tab>
-</Tabs>
-
-See the [scripts reference](/docs/reference/scripts) for the full list and
-when to reach for each one.
+Next: [open Rhema for the first time](/docs/getting-started/first-start).
