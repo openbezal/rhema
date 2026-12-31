@@ -1,4 +1,4 @@
-//! The LRCLIB request: HTTP/1.1 over TLS checked by the system's certificate store.
+//! The request to one of the sites: HTTP/1.1 over TLS checked by the system's certificate store.
 //!
 //! The connection lives inside the request's future. Dropping the future closes it, so a
 //! cancelled search really stops.
@@ -9,16 +9,15 @@ use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, ready};
 
 use hyper::body::Body;
-use hyper::header::{ACCEPT, CONNECTION, HOST, HeaderValue, RETRY_AFTER, USER_AGENT};
+use hyper::header::{ACCEPT, CONNECTION, HOST, HeaderValue, LOCATION, RETRY_AFTER, USER_AGENT};
 use hyper::{Request, rt};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 
-use super::{BoxFuture, Fetch, FetchError, MAX_ANSWER, Reply};
+use super::{Ask, BoxFuture, Fetch, FetchError, MAX_ANSWER, Reply, Site};
 
-const SITE: &str = "lrclib.net";
-
-/// lrclib.net. No key, no account, and only the typed words are sent (SONG-122, SONG-123).
+/// lrclib.net and the two gospel sites. No key, no account, and only the typed words or the
+/// address of the picked song are sent (SONG-122, SONG-123).
 #[derive(Clone, Debug)]
 pub struct LrcLib {
     agent: HeaderValue,
@@ -47,8 +46,14 @@ impl LrcLib {
         Ok(Arc::clone(self.tls.get_or_init(|| c)))
     }
 
-    async fn request(&self, query: &str) -> Result<Reply, FetchError> {
-        let addresses: Vec<_> = tokio::net::lookup_host((SITE, 443))
+    async fn request(&self, ask: Ask<'_>) -> Result<Reply, FetchError> {
+        let host = ask.site().host();
+        let target = ask.target().ok_or(FetchError::BadReply)?;
+        let accept = match ask.site() {
+            Site::LrcLib => "application/json",
+            _ => "text/html",
+        };
+        let addresses: Vec<_> = tokio::net::lookup_host((host, 443))
             .await
             .map_err(|_| FetchError::NoConnection)?
             .collect();
@@ -56,15 +61,15 @@ impl LrcLib {
             .await
             .map_err(|_| FetchError::NoConnection)?;
         let name =
-            rustls::pki_types::ServerName::try_from(SITE).map_err(|_| FetchError::NotSecure)?;
+            rustls::pki_types::ServerName::try_from(host).map_err(|_| FetchError::NotSecure)?;
         let tls = tokio_rustls::TlsConnector::from(self.tls()?)
             .connect(name, tcp)
             .await
             .map_err(|_| FetchError::NotSecure)?;
-        let request = Request::get(format!("/api/search?q={}", encode(query)))
-            .header(HOST, SITE)
+        let request = Request::get(target)
+            .header(HOST, host)
             .header(USER_AGENT, self.agent.clone())
-            .header(ACCEPT, "application/json")
+            .header(ACCEPT, accept)
             .header(CONNECTION, "close")
             .body(String::new())
             .map_err(|_| FetchError::BadReply)?;
@@ -73,8 +78,8 @@ impl LrcLib {
 }
 
 impl Fetch for LrcLib {
-    fn get<'a>(&'a self, query: &'a str) -> BoxFuture<'a, Result<Reply, FetchError>> {
-        Box::pin(self.request(query))
+    fn get<'a>(&'a self, ask: Ask<'a>) -> BoxFuture<'a, Result<Reply, FetchError>> {
+        Box::pin(self.request(ask))
     }
 }
 
@@ -90,19 +95,6 @@ fn tls_config() -> Option<Arc<rustls::ClientConfig>> {
         .ok()?
         .with_no_client_auth();
     Some(Arc::new(c))
-}
-
-/// Percent-encodes everything but unreserved characters.
-fn encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-            out.push(char::from(b));
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
 }
 
 /// One request and its whole answer on one connection.
@@ -122,13 +114,14 @@ where
                 FetchError::NoConnection
             }
         })?;
+        let header = |name| {
+            let value = response.headers().get(name)?;
+            value.to_str().ok().map(str::to_owned)
+        };
         let mut reply = Reply {
             status: response.status().as_u16(),
-            retry_after: response
-                .headers()
-                .get(RETRY_AFTER)
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_owned),
+            retry_after: header(RETRY_AFTER),
+            location: header(LOCATION),
             body: Vec::new(),
         };
         let mut body = pin!(response.into_body());
@@ -200,8 +193,8 @@ mod tests {
     /// Plays the server's side over an in-memory pipe.
     async fn talk(answer: Vec<u8>) -> (Result<Reply, FetchError>, String) {
         let (client, mut server) = tokio::io::duplex(64 * 1024);
-        let request = Request::get(format!("/api/search?q={}", encode("ọlọ́run & me")))
-            .header(HOST, SITE)
+        let request = Request::get(Ask::Words("ọlọ́run & me").target().unwrap())
+            .header(HOST, Site::LrcLib.host())
             .body(String::new())
             .unwrap();
         let serve = async move {
@@ -235,6 +228,9 @@ mod tests {
         let busy = b"HTTP/1.1 429 Too Many Requests\r\nretry-after: 7\r\ncontent-length: 0\r\n\r\n";
         let r = talk(busy.to_vec()).await.0.unwrap();
         assert_eq!((r.status, r.retry_after.as_deref()), (429, Some("7")));
+        let moved = b"HTTP/1.1 301 Moved\r\nlocation: /dawn-song/\r\ncontent-length: 0\r\n\r\n";
+        let r = talk(moved.to_vec()).await.0.unwrap();
+        assert_eq!(r.location.as_deref(), Some("/dawn-song/"));
     }
 
     #[tokio::test]
