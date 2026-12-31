@@ -19,7 +19,7 @@ use rhema_core::{Action, CueKey, Desk, Input, LiveContent, OperatorVia, Outcome}
 use rhema_songs::exchange::Book;
 use rhema_songs::hymnals::Have;
 use rhema_songs::model::{ArrangementId, EntryId, LibraryId, Playlist, PlaylistId, PlaylistInfo, QuickText, Song, SongId, Template, TemplateId};
-use rhema_songs::online::{FindError, Found};
+use rhema_songs::online::{FindError, Found, Wanted};
 use rhema_songs::run::RunSlide;
 use rhema_songs::search::{PAGE, Page, Query, SearchIndex, Shelf};
 use rhema_songs::store::{Choice, StoredSong};
@@ -29,7 +29,7 @@ use crate::themes::Then;
 use crate::{AppState, Product, apply, dispatch};
 
 pub use edit::{Editor, TITLE_KEY, WORDS_KEY, add_part, cancel_edit, edit_open, paste_words, remove_part, save_edit, set_lines, show_unsaved};
-pub use find::{FIND_KEY, Find, FindState, Hit, add_found, close_find, edit_found, open_find, search_online};
+pub use find::{FIND_KEY, Find, FindState, Hit, SINGER_KEY, Singers, add_found, back_to_singer, close_find, edit_found, find_by, more_titles, open_find, paste_for_singer, pick_singer, pick_title, search_online};
 pub use hymnals::{Pulled, open_book, pull, show_shelf, shows_books};
 pub use import::{Ask, BOOK_KEY, answer, choose_files, open_import, name_book};
 pub use leaving::{close_without_saving, dismiss, save_and_close};
@@ -66,6 +66,8 @@ pub enum SongRequest {
     /// The latest version of every hymnal Rhema provides.
     PullHymnals,
     Find(String),
+    /// One song picked from a singer's list.
+    FindSong(Wanted),
     StopFinding,
 }
 

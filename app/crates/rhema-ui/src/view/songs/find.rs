@@ -1,18 +1,34 @@
-//! Find a song online: results on the left, the chosen song's words on the right.
+//! Find a song online, by its name or from a singer's list: results on the left, the chosen song's
+//! words on the right.
 
 use rhema_songs::online::FindError;
 use rune::{El, ScrollSpec, col, icon, row, text, text_input};
 
-use super::super::widgets::{Size, Variant, button, disabled, grow, zone, zone_header};
+use super::super::widgets::{Size, Variant, button, disabled, grow, segments, zone, zone_header};
 use super::{note, part_colour, show, small};
-use crate::songs::{self, FIND_KEY, Find, FindState, Hit, Mode};
+use crate::songs::{self, FIND_KEY, Find, FindState, Hit, Mode, SINGER_KEY, Singers};
 use crate::theme::{NAVE, h, r, sp, ty};
 use crate::{AppState, icons};
 
 pub fn panel(s: &AppState, f: &Find, width: f32) -> El {
+    let way = segments("find-by", "How to look", &["By name", "By singer"], Some(f.singers.is_some() as usize), songs::find_by).w(180.0);
+    let header = zone_header("Find a song online", None).child(way).child(grow()).child(show::quiet("cancel-find", "Cancel").on_press(songs::close_find));
+    let z = zone("find-song").grow(1.0).child(header);
+    match &f.singers {
+        Some(b) if b.wanted.is_none() => z.child(filter(b)).child(singers(s, b, width)),
+        Some(b) => z.child(back(b)).child(answer(s, f, width)).child(foot(f)),
+        None => z.child(search(f)).child(answer(s, f, width)).child(foot(f)),
+    }
+}
+
+fn field(input: El) -> El {
     let t = &*NAVE;
-    let header = zone_header("Find a song online", None).child(grow()).child(show::quiet("cancel-find", "Cancel").on_press(songs::close_find));
-    let search = row().h(h::BUTTON).mx(sp::S4).mb(sp::S3).px(sp::S3).gap(sp::S2).radius(r::MD).fill(t.well).items_center().child(icon(&icons::SEARCH, sp::ICON).color(t.mute)).child(
+    row().h(h::BUTTON).mx(sp::S4).mb(sp::S3).px(sp::S3).gap(sp::S2).radius(r::MD).fill(t.well).items_center().child(icon(&icons::SEARCH, sp::ICON).color(t.mute)).child(input)
+}
+
+fn search(f: &Find) -> El {
+    let t = &*NAVE;
+    field(
         text_input(&f.search, ty::BASE_MEDIUM)
             .key(FIND_KEY)
             .label("Song or artist")
@@ -26,17 +42,126 @@ pub fn panel(s: &AppState, f: &Find, width: f32) -> El {
                 _ => &mut s.songs.spare,
             })
             .on_submit(|s: &mut AppState, _: &mut rune::Tx| songs::search_online(s)),
-    );
-    let say = |words: &str| col().grow(1.0).px(sp::S4).child(note(words));
-    let body = match &f.state {
+    )
+}
+
+fn filter(b: &Singers) -> El {
+    let t = &*NAVE;
+    field(
+        text_input(&b.filter, ty::BASE_MEDIUM)
+            .key(SINGER_KEY)
+            .label("Singer or song")
+            .single_line()
+            .placeholder("Singer or song", t.mute)
+            .color(t.ink)
+            .grow(1.0)
+            .shrink()
+            .on_edit(|s: &mut AppState| match &mut s.songs.mode {
+                Mode::Find(f) => f.singers.as_mut().map_or(&mut s.songs.spare, |b| &mut b.filter),
+                _ => &mut s.songs.spare,
+            }),
+    )
+}
+
+/// The song being looked for; a click goes back to the singer's songs.
+fn back(b: &Singers) -> El {
+    let t = &*NAVE;
+    let name = b.singer().map(|s| s.name.clone()).unwrap_or_default();
+    row()
+        .key("back-to-singer")
+        .role("button")
+        .label(format!("Back to {name}"))
+        .focusable(true)
+        .mx(sp::S2)
+        .mb(sp::S3)
+        .px(sp::S2)
+        .h(h::BUTTON)
+        .gap(sp::S1)
+        .radius(r::SM)
+        .items_center()
+        .hover_fill(t.zone2)
+        .child(icon(&icons::LEFT, sp::ICON).color(t.mute))
+        .child(text(name).font(ty::BASE_STRONG).color(t.soft).shrink().truncate())
+        .on_press(songs::back_to_singer)
+}
+
+fn say(words: &str) -> El {
+    col().grow(1.0).px(sp::S4).gap(sp::S3).items_start().child(note(words))
+}
+
+fn answer(s: &AppState, f: &Find, width: f32) -> El {
+    match &f.state {
         FindState::Empty => say("Type a song name. The words come from a free lyrics site, so check them before you use them."),
         FindState::Searching => say("Searching…"),
-        FindState::Done(hits) if hits.is_empty() => say("Nothing found. Try fewer words, or use Paste words."),
+        FindState::Done(hits) if hits.is_empty() => match f.singers.as_ref().and_then(|b| b.wanted.as_ref()) {
+            Some(w) => say(&format!("No words found for \u{201c}{}\u{201d}. If you have them, paste them in.", w.title))
+                .child(small("find-paste", "Paste words").on_press(|s: &mut AppState, tx: &mut rune::Tx| songs::paste_for_singer(s, tx))),
+            None => say("Nothing found. Try fewer words, or use Paste words."),
+        },
         FindState::Failed(FindError::EmptySearch) => say("Type a song name first."),
-        FindState::Failed(e) => say(&e.to_string()).gap(sp::S3).items_start().child(small("find-again", "Try again").on_press(songs::search_online)),
+        FindState::Failed(e) => say(&e.to_string()).child(small("find-again", "Try again").on_press(songs::search_online)),
         FindState::Done(hits) => results(s, f, hits, width),
+    }
+}
+
+/// Singers on the left, the songs of the one picked on the right.
+fn singers(s: &AppState, b: &Singers, width: f32) -> El {
+    let t = &*NAVE;
+    let Some(singer) = b.singer() else {
+        return say("No singer or song here has that name. Try By name, which searches every song on the lyrics site.");
     };
-    zone("find-song").grow(1.0).child(header).child(search).child(body).child(foot(f))
+    let mut kind = "";
+    let mut left = col().key("singer-list").w((width * 0.4).floor() - sp::S2).min_h(0.0).pl(sp::S2).pb(sp::S4).scroll(ScrollSpec::default());
+    let typed = !b.filter.text.trim().is_empty();
+    for (i, one) in b.shown() {
+        // The headings follow the list's own order, which a search does not keep.
+        if !typed && one.kind != kind {
+            kind = &one.kind;
+            left = left.child(text(kind).font(ty::META_STRONG).color(t.mute).px(sp::S2).pt(sp::S2).pb(sp::S1));
+        }
+        let line = row()
+            .key(format!("singer-{i}"))
+            .role("listitem")
+            .label(one.name.clone())
+            .focusable(true)
+            .gap(sp::S2)
+            .px(sp::S2)
+            .h(h::BUTTON)
+            .radius(r::MD)
+            .items_center()
+            .child(text(one.name.clone()).font(ty::BASE_STRONG).color(t.ink).grow(1.0).shrink().min_w(0.0).truncate())
+            .child(text(one.songs.len().to_string()).font(ty::META).color(t.mute))
+            .on_press(move |s: &mut AppState| songs::pick_singer(s, i));
+        left = left.child(if i == b.singer { line.fill(t.sel) } else { line.hover_fill(t.zone2) });
+    }
+    let all = b.songs();
+    let mut list = col().key(format!("titles-{}", b.singer)).grow(1.0).shrink().flex_basis(0.0).min_w(0.0).min_h(0.0).pr(sp::S2).pb(sp::S4).scroll(ScrollSpec::default());
+    for (n, &song) in all.iter().take(b.listed).enumerate() {
+        let have = !s.songs.library.index.with_title(&song.title).is_empty();
+        let side = if have { Some("In your songs") } else { song.by.as_deref() };
+        let mut line = row()
+            .key(format!("title-{n}"))
+            .role("listitem")
+            .label(song.title.clone())
+            .focusable(true)
+            .gap(sp::S2)
+            .px(sp::S2)
+            .h(h::BUTTON)
+            .radius(r::MD)
+            .items_center()
+            .hover_fill(t.zone2)
+            .child(text(song.title.clone()).font(ty::BASE).color(t.ink).grow(1.0).shrink().min_w(0.0).truncate())
+            .on_press(move |s: &mut AppState| songs::pick_title(s, song));
+        if let Some(side) = side {
+            line = line.child(text(side.to_owned()).font(ty::META).color(t.mute));
+        }
+        list = list.child(line);
+    }
+    if all.len() > b.listed {
+        list = list.child(row().px(sp::S2).py(sp::S2).child(small("more-titles", "Show more").on_press(songs::more_titles)));
+    }
+    let _ = singer;
+    row().grow(1.0).min_h(0.0).gap(sp::S4).child(left).child(list)
 }
 
 fn foot(f: &Find) -> El {

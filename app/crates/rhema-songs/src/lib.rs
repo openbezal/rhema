@@ -10,4 +10,5 @@ pub mod online;
 pub mod parse;
 pub mod run;
 pub mod search;
+pub mod singers;
 pub mod store;

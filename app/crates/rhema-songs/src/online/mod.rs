@@ -62,6 +62,37 @@ pub trait Fetch: Send + Sync {
     fn get<'a>(&'a self, query: &'a str) -> BoxFuture<'a, Result<Reply, FetchError>>;
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Site {
+    #[default]
+    LrcLib,
+    CeeNaija,
+    AfricanGospelLyrics,
+}
+
+impl Site {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::LrcLib => "LRCLIB",
+            Self::CeeNaija => "CeeNaija",
+            Self::AfricanGospelLyrics => "AfricanGospelLyrics",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Page {
+    pub site: Site,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wanted {
+    pub title: String,
+    pub singer: String,
+    pub pages: Vec<Page>,
+}
+
 /// What the screen turns into one plain line and "Try again".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum FindError {
@@ -156,6 +187,10 @@ impl Finder {
             _ = newest.wait_for(|n| *n != me) => Err(FindError::Cancelled),
             r = self.ask(&query) => r,
         }
+    }
+
+    pub async fn song(&self, w: &Wanted) -> Result<Vec<Found>, FindError> {
+        self.search(&format!("{} {}", w.title, w.singer)).await
     }
 
     async fn ask(&self, query: &str) -> Result<Vec<Found>, FindError> {

@@ -2,14 +2,19 @@
 
 use rhema_core::Millis;
 use rhema_songs::model::Song;
-use rhema_songs::online::{FindError, Found, TYPING_PAUSE};
-use rhema_songs::parse::DEFAULT_LINES_PER_SLIDE;
+use rhema_songs::fold::fold;
+use rhema_songs::online::{FindError, Found, TYPING_PAUSE, Wanted};
+use rhema_songs::parse::{DEFAULT_LINES_PER_SLIDE, Parsed};
+use rhema_songs::singers::{self, Singer, Title};
 use rune::{TextEdit, Tx};
 
 use super::{Mode, SongRequest, ask, edit, may_leave};
 use crate::AppState;
 
 pub const FIND_KEY: &str = "find-online";
+pub const SINGER_KEY: &str = "find-singer";
+/// Titles listed at first, and how many more each "Show more" brings.
+const LISTED: usize = 200;
 
 #[derive(Default)]
 pub enum FindState {
@@ -26,8 +31,45 @@ pub struct Hit {
     pub song: Song,
 }
 
+/// "By singer" (SONG-139): pick a singer, then a song, and its words are looked for.
+pub struct Singers {
+    pub filter: TextEdit,
+    /// Position in `singers::all()`.
+    pub singer: usize,
+    pub listed: usize,
+    /// The song whose words are being shown.
+    pub wanted: Option<Wanted>,
+    /// What the filter was when `shown` was made.
+    filtered: String,
+    shown: Vec<usize>,
+}
+
+impl Default for Singers {
+    fn default() -> Self {
+        Self { filter: TextEdit::default(), singer: 0, listed: LISTED, wanted: None, filtered: String::new(), shown: (0..singers::all().len()).collect() }
+    }
+}
+
+impl Singers {
+    pub fn shown(&self) -> impl Iterator<Item = (usize, &'static Singer)> {
+        self.shown.iter().filter_map(|&i| Some((i, singers::all().get(i)?)))
+    }
+
+    /// The singer picked, unless the filter leaves them out.
+    pub fn singer(&self) -> Option<&'static Singer> {
+        self.shown().find(|(i, _)| *i == self.singer).map(|(_, s)| s)
+    }
+
+    pub fn songs(&self) -> Vec<&'static Title> {
+        let want = fold(&self.filtered);
+        self.singer().map(|s| s.songs.iter().filter(|t| s.is_named(&want) || t.has(&want)).collect()).unwrap_or_default()
+    }
+}
+
 #[derive(Default)]
 pub struct Find {
+    /// `Some` while looking by singer.
+    pub singers: Option<Singers>,
     pub search: TextEdit,
     pub state: FindState,
     pub chosen: usize,
@@ -61,9 +103,77 @@ pub fn close_find(s: &mut AppState) {
     s.songs.mode = Mode::Show;
 }
 
+/// 0 is by name, 1 is by singer. Nothing found the other way stays on screen.
+pub fn find_by(s: &mut AppState, way: usize) {
+    let Mode::Find(f) = &mut s.songs.mode else { return };
+    if f.singers.is_some() == (way == 1) {
+        return;
+    }
+    f.singers = (way == 1).then(Singers::default);
+    f.state = FindState::Empty;
+    f.asked.clone_from(&f.search.text.trim().to_owned());
+    ask(s, SongRequest::StopFinding);
+}
+
+pub fn pick_singer(s: &mut AppState, at: usize) {
+    if let Some(b) = by_singer(s) {
+        (b.singer, b.listed) = (at, LISTED);
+    }
+}
+
+pub fn more_titles(s: &mut AppState) {
+    if let Some(b) = by_singer(s) {
+        b.listed += 2 * LISTED;
+    }
+}
+
+/// Looks for the words of one song.
+pub fn pick_title(s: &mut AppState, title: &'static Title) {
+    let Some(b) = by_singer(s) else { return };
+    let Some(singer) = b.singer() else { return };
+    b.wanted = Some(singer.wanted(title));
+    look_up(s);
+}
+
+fn look_up(s: &mut AppState) {
+    let Mode::Find(f) = &mut s.songs.mode else { return };
+    let Some(w) = f.singers.as_ref().and_then(|b| b.wanted.clone()) else { return };
+    f.state = FindState::Searching;
+    ask(s, SongRequest::FindSong(w));
+}
+
+/// Back to the singer's songs.
+pub fn back_to_singer(s: &mut AppState) {
+    let Mode::Find(f) = &mut s.songs.mode else { return };
+    f.state = FindState::Empty;
+    if let Some(b) = &mut f.singers {
+        b.wanted = None;
+    }
+    ask(s, SongRequest::StopFinding);
+}
+
+/// Nobody had the words: a new song with its title and singer filled in, ready for them.
+pub fn paste_for_singer(s: &mut AppState, tx: &mut Tx) {
+    let Some(w) = by_singer(s).and_then(|b| b.wanted.clone()) else { return };
+    let mut song = Song::new(&w.title, &Parsed::default());
+    song.credits.singer = Some(w.singer);
+    edit::begin(s, song);
+    tx.focus(super::WORDS_KEY, true);
+}
+
+fn by_singer(s: &mut AppState) -> Option<&mut Singers> {
+    match &mut s.songs.mode {
+        Mode::Find(f) => f.singers.as_mut(),
+        _ => None,
+    }
+}
+
 /// Enter, "Try again", or a pause in typing.
 pub fn search_online(s: &mut AppState) {
     let Mode::Find(f) = &mut s.songs.mode else { return };
+    if f.singers.is_some() {
+        return look_up(s);
+    }
     let words = f.search.text.trim().to_owned();
     f.asked.clone_from(&words);
     if words.is_empty() {
@@ -78,6 +188,19 @@ pub fn search_online(s: &mut AppState) {
 pub(super) fn poll(s: &mut AppState, tx: &mut Tx) -> bool {
     let now = s.now;
     let Mode::Find(f) = &mut s.songs.mode else { return false };
+    if let Some(b) = &mut f.singers {
+        let text = b.filter.text.trim();
+        if text == b.filtered {
+            return false;
+        }
+        b.filtered = text.to_owned();
+        b.shown = singers::search(text);
+        b.listed = LISTED;
+        if b.singer().is_none() {
+            b.singer = b.shown.first().copied().unwrap_or(0);
+        }
+        return true;
+    }
     let text = f.search.text.trim();
     if text == f.asked || (f.asked.is_empty() && matches!(f.state, FindState::Searching)) {
         return false;

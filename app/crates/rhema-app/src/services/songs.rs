@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 use rhema_songs::exchange::{self, ReadError, ReadOptions, SkipReason, Skipped};
 use rhema_songs::hymnals::{self, HymnalError};
 use rhema_songs::model::{EntryItem, PlaylistId, SongId};
-use rhema_songs::online::{Finder, LrcLib};
+use rhema_songs::online::{Finder, LrcLib, Wanted};
 use rhema_songs::store::{Choices, RemovedEntry, SONGS_FILE, SongStore, Standing, StoreError};
 use rhema_ui::songs::{Library, Pulled, SongEvent, SongRequest};
 
@@ -24,6 +24,13 @@ const LISTED: usize = 200;
 /// Where the hymnals come from until they have a home on the internet: a folder in the app's data.
 pub const HYMNALS_FOLDER: &str = "hymnal-library";
 
+/// What to look for online.
+enum Look {
+    Words(String),
+    Song(Wanted),
+    Stop,
+}
+
 enum Msg {
     Do(SongRequest),
     Quit(SyncSender<()>),
@@ -32,7 +39,7 @@ enum Msg {
 /// The UI thread's end.
 pub struct Songs {
     tx: Sender<Msg>,
-    online: tokio::sync::mpsc::UnboundedSender<Option<String>>,
+    online: tokio::sync::mpsc::UnboundedSender<Look>,
 }
 
 impl Songs {
@@ -48,8 +55,9 @@ impl Songs {
     pub fn ask(&self, req: SongRequest) {
         // Either thread only ends at quit or on a panic, which is in the log.
         match req {
-            SongRequest::Find(words) => drop(self.online.send(Some(words))),
-            SongRequest::StopFinding => drop(self.online.send(None)),
+            SongRequest::Find(words) => drop(self.online.send(Look::Words(words))),
+            SongRequest::FindSong(w) => drop(self.online.send(Look::Song(w))),
+            SongRequest::StopFinding => drop(self.online.send(Look::Stop)),
             req => drop(self.tx.send(Msg::Do(req))),
         }
     }
@@ -63,21 +71,21 @@ impl Songs {
     }
 }
 
-/// `None` abandons the search in progress.
-fn find(mut asked: tokio::sync::mpsc::UnboundedReceiver<Option<String>>, emit: &Emit) {
+/// A new look abandons the one in progress.
+fn find(mut asked: tokio::sync::mpsc::UnboundedReceiver<Look>, emit: &Emit) {
     let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(rt) => rt,
         Err(e) => return tracing::error!(target: "rhema::songs", "Find online is off: {e}"),
     };
     let finder = Arc::new(Finder::new(Arc::new(LrcLib::new(env!("CARGO_PKG_VERSION")))));
     rt.block_on(async {
-        while let Some(words) = asked.recv().await {
-            let Some(words) = words else {
-                finder.cancel();
-                continue;
-            };
+        while let Some(look) = asked.recv().await {
             let (finder, emit) = (finder.clone(), emit.clone());
-            tokio::spawn(async move { emit(SongEvent::Found(finder.search(&words).await)) });
+            match look {
+                Look::Stop => finder.cancel(),
+                Look::Words(w) => drop(tokio::spawn(async move { emit(SongEvent::Found(finder.search(&w).await)) })),
+                Look::Song(w) => drop(tokio::spawn(async move { emit(SongEvent::Found(finder.song(&w).await)) })),
+            }
         }
     });
 }
@@ -301,7 +309,7 @@ impl Desk {
                 emit(SongEvent::Hymnals(r));
                 return Ok(());
             }
-            SongRequest::Find(_) | SongRequest::StopFinding => return Ok(()),
+            SongRequest::Find(_) | SongRequest::FindSong(_) | SongRequest::StopFinding => return Ok(()),
         }
         self.tell(emit);
         Ok(())
