@@ -11,6 +11,9 @@ impl Core {
         if self.resolve(passage, bible).is_none() {
             return Outcome::NoOp("no verified text");
         }
+        if self.is_singing() {
+            return Outcome::NoOp("following the singing");
+        }
         let mut did = false;
         // Never move a Preview the operator chose after this detection was produced.
         if self.follow && self.preview_rev <= seen.preview {

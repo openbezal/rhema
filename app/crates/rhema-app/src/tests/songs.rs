@@ -7,7 +7,7 @@ use rhema_ui::songs::{self, Ask, Mode, SongEvent};
 use rune::{Key, QuitReason, QuitResponse, Runtime, TextEdit};
 
 use super::home::{Home, until};
-use super::{click, double_click, press, settle, text_key, v};
+use super::{click, double_click, press, settle, text_key, v, wait};
 
 const WORDS: &str = "[Verse 1]\nThe river sings a song of grace\nAnd every stone replies\n\n[Chorus]\nSing on, sing on, you hills of light\nThe King is passing by\n\n[Verse 2]\nThe valley wakes to hear Your voice\nAnd lifts its weary eyes\n\n[Chorus]";
 
@@ -544,6 +544,83 @@ fn a_song_is_picked_from_a_singers_list() {
     let e = rt.state.songs.editing().expect("a new song to paste words into");
     assert_eq!((e.title.text.as_str(), e.singer.text.as_str()), (title.as_str(), "Sinach"));
     assert_eq!(shown(&rt.state), None);
+}
+
+/// Words from the microphone, one more each time, then final.
+fn sing(rt: &mut Runtime<AppState>, text: &str) {
+    let words: Vec<&str> = text.split(' ').collect();
+    let run = rhema_core::RunId(1);
+    let utterance = rt.state.core.feeds.transcript.finals.len() as u64 + 1;
+    for n in 1..=words.len() + 1 {
+        wait(rt, 0.4);
+        let (detector, _keep) = flume::unbounded();
+        let end_ms = rt.state.now.0;
+        let segment = rhema_core::Segment { utterance, text: words[..n.min(words.len())].join(" ").into(), start_ms: end_ms.saturating_sub(400 * n as u64), end_ms, replayed: false };
+        rt.update(|s, _| {
+            let session = s.core.session;
+            crate::services::listen::hear(s, run, session, segment, n > words.len(), &detector);
+        });
+    }
+    settle(rt);
+}
+
+#[test]
+fn the_song_on_screen_follows_the_singing() {
+    use rhema_songs::following::State;
+    use rhema_ui::songs::Follow;
+    let home = Home::new();
+    let mut rt = desk(&home);
+    service(&mut rt);
+    press(&mut rt, Key::Enter, false);
+    let slide = |rt: &Runtime<AppState>| shown(&rt.state).map(|c| (c.item, c.number));
+    let start = |rt: &mut Runtime<AppState>| {
+        rt.update(|s, _| {
+            s.listening.run = Some(rhema_core::RunId(1));
+            s.core.on_air = true;
+        });
+    };
+    start(&mut rt);
+    sing(&mut rt, "the river sings a song of grace and every stone replies");
+    assert_eq!((slide(&rt), songs::following(&rt.state)), (Some((0, 1)), Follow::Off), "off until it is asked for");
+
+    text_key(&mut rt, "f");
+    assert!(rt.state.core.songs.follow && !rt.state.core.follow, "the Bible's Follow is another one");
+    assert_eq!(songs::following(&rt.state), Follow::On(State::Waiting));
+    sing(&mut rt, "the river sings a song of grace and every stone replies");
+    assert_eq!((slide(&rt), songs::following(&rt.state)), (Some((0, 2)), Follow::On(State::Following)));
+    assert!(rt.find("song-following").is_some());
+
+    // The operator goes back; the singers are taken to be there.
+    press(&mut rt, Key::Left, false);
+    sing(&mut rt, "sing on sing on you hills of light");
+    assert_eq!(slide(&rt), Some((0, 1)));
+    press(&mut rt, Key::Right, false);
+    sing(&mut rt, "sing on sing on you hills of light the king is passing by");
+    assert_eq!(slide(&rt), Some((0, 3)));
+
+    // One click on a card is the operator's move too: the end of the old line does not undo it.
+    let card = songs::card_key(&rt.state.core.songs.run[1].key);
+    click(&mut rt, &card);
+    sing(&mut rt, "the valley wakes to hear your voice");
+    assert_eq!(slide(&rt), Some((0, 2)));
+    let card = songs::card_key(&rt.state.core.songs.run[2].key);
+    click(&mut rt, &card);
+    assert!(rt.find("monitor-preview").is_none(), "Preview still steps aside");
+
+    // Black: heard, but nothing moves. After it the words are found again.
+    text_key(&mut rt, "b");
+    assert_eq!(songs::following(&rt.state), Follow::Stopped);
+    sing(&mut rt, "the valley wakes to hear your voice and lifts its weary eyes");
+    assert_eq!(slide(&rt), Some((0, 3)));
+    text_key(&mut rt, "b");
+    sing(&mut rt, "sing on sing on you hills of light the king is passing by");
+    assert_eq!(slide(&rt), Some((0, 4)), "the last words, and not on to Blank or the next song");
+
+    text_key(&mut rt, "c");
+    sing(&mut rt, "the river sings a song of grace and every stone replies");
+    assert_eq!((slide(&rt), songs::following(&rt.state)), (None, Follow::NoSong));
+    click(&mut rt, "song-follow");
+    assert_eq!(songs::following(&rt.state), Follow::Off);
 }
 
 #[test]

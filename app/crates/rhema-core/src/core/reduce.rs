@@ -17,6 +17,9 @@ impl Core {
             if presents && self.live.by_operator && self.explicit_clear {
                 return Outcome::NoOp("operator cleared the screen");
             }
+            if (presents || browses) && self.is_singing() {
+                return Outcome::NoOp("following the singing");
+            }
             if presents && self.live_song().is_some() {
                 return Outcome::NoOp("a song is on screen");
             }
@@ -39,6 +42,7 @@ impl Core {
                     self.before_clear_page = self.page_asked();
                 } else if let Some(cue) = self.live_song() {
                     self.before_clear = Some(BeforeClear::Song(cue.clone()));
+                    self.songs.cleared_at = self.now;
                 }
                 self.commit(LiveContent::Cleared(self.clear_mode), op);
                 self.explicit_clear = true;
@@ -293,6 +297,11 @@ impl Core {
             SongPresent(key) => self.present_song(&key),
             SongNext | SongPrev => self.step_song(action == SongNext),
             SongJump(n) => self.jump_song(n),
+            SongFollowSet(v) if v == self.songs.follow => Outcome::NoOp("already set"),
+            SongFollowSet(_) | SongFollowToggle => {
+                self.songs.follow = !self.songs.follow;
+                Outcome::Applied
+            }
             SongNextItem | SongPrevItem => self.step_song_item(action == SongNextItem),
             SessionNew => {
                 if self.listening || self.run.is_some() {

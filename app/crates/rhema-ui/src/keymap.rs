@@ -41,6 +41,7 @@ pub const GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("Q", "Add the open song to the playlist"),
             ("/  ⌘K", "Search songs"),
             ("⌘E", "Edit the song"),
+            ("F", "Follow the singing"),
         ],
     ),
     (
@@ -284,8 +285,9 @@ fn on_song_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx, on_control: bool) -
                 tx.focus(songs::SEARCH_KEY, true);
                 return Some(true);
             }
+            ("f" | "F", false) => Action::SongFollowToggle,
             // Verses are not on this desk, so their keys must not put one on screen.
-            ("{" | "}", _) | ("f" | "F", false) | ("a" | "A", true) => return Some(true),
+            ("{" | "}", _) | ("a" | "A", true) => return Some(true),
             (d, shift) => match digit(d, shift) {
                 Some((n, false)) => Action::SongJump(u16::from(n)),
                 Some((_, true)) => return Some(true),

@@ -4,6 +4,7 @@
 
 pub mod exchange;
 pub mod fold;
+pub mod following;
 pub mod hymnals;
 pub mod model;
 pub mod online;

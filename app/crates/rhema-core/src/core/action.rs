@@ -73,6 +73,9 @@ pub enum Action {
     SongJump(u16),
     SongNextItem,
     SongPrevItem,
+    /// Whether the song on screen moves along with the singing (SONG-142).
+    SongFollowSet(bool),
+    SongFollowToggle,
 }
 
 impl Action {
@@ -102,6 +105,7 @@ impl Action {
             SongPreview(_) => "song.preview_slide", SongPresent(_) => "song.present_slide",
             SongNext => "song.next", SongPrev => "song.prev", SongJump(_) => "song.jump",
             SongNextItem => "song.next_item", SongPrevItem => "song.prev_item",
+            SongFollowSet(_) => "song.follow_set", SongFollowToggle => "song.follow_toggle",
         }
     }
 }
@@ -142,6 +146,9 @@ pub enum Input {
     /// The slides Next walks through, after a song or playlist was opened or edited. Never touches
     /// Live. `preview` is where Preview goes; without it Preview stays if its slide is still there.
     SongRun { run: Arc<[SongCue]>, preview: Option<CueKey> },
+    /// The singers are at another slide of the song on screen, heard while Live was at `seen`. The
+    /// only way a song moves without the operator (SONG-143).
+    SongHeard { slide: CueKey, seen: PresentRev },
     /// The operator switched between Bible and Songs.
     DeskShown(Desk),
     /// Time passed: expires old cards and undo windows when nothing else is happening.

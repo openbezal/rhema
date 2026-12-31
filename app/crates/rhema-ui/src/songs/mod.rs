@@ -5,6 +5,7 @@
 
 mod edit;
 mod find;
+mod following;
 mod hymnals;
 mod import;
 mod leaving;
@@ -30,6 +31,7 @@ use crate::{AppState, Product, apply, dispatch};
 
 pub use edit::{Editor, TITLE_KEY, WORDS_KEY, add_part, cancel_edit, edit_open, paste_words, remove_part, save_edit, set_lines, show_unsaved};
 pub use find::{FIND_KEY, Find, FindState, Hit, SINGER_KEY, Singers, add_found, back_to_singer, close_find, edit_found, find_by, more_titles, open_find, paste_for_singer, pick_genre, pick_letter, pick_singer, pick_title, search_online};
+pub use following::{Follow, heard, state as following};
 pub use hymnals::{Pulled, open_book, pull, show_shelf, shows_books};
 pub use import::{Ask, BOOK_KEY, answer, choose_files, open_import, name_book};
 pub use leaving::{close_without_saving, dismiss, save_and_close};
@@ -186,6 +188,7 @@ pub struct SongsUi {
     /// A card to scroll to.
     pub(crate) reveal: Option<String>,
     seen_live: Option<CueKey>,
+    following: Option<following::Following>,
     /// Where typing goes when its field has just gone away.
     pub(crate) spare: TextEdit,
 }
@@ -559,6 +562,7 @@ pub(crate) fn poll(s: &mut AppState, tx: &mut Tx) -> bool {
     let mut changed = search_now(s);
     changed |= edit::poll(s);
     changed |= find::poll(s, tx);
+    changed |= following::poll(s);
     leaving::poll(s, tx);
     let live = live_key(s).cloned();
     if live != s.songs.seen_live {

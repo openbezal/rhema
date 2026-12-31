@@ -4,10 +4,12 @@
 //! output sends, and Preview is the staged verse drawn the same way.
 
 use rhema_core::{Action, ClearMode, LiveContent, OperatorVia, OutputState};
+use rhema_songs::following::State;
 use rune::{El, Pixels, ScrollSpec, col, el, icon, row, text};
 
 use super::outputs::{picture, status_colour};
-use super::widgets::{Size, Variant, button, choice, disabled, dot, grow, header_sub, menu, zone, zone_header};
+use super::widgets::{Size, Variant, button, choice, disabled, dot, grow, header_sub, menu, switch, zone, zone_header};
+use crate::songs::Follow;
 use crate::theme::{NAVE, r, sp, ty};
 use crate::{AppState, Product, dispatch, icons, outputs, songs};
 
@@ -384,12 +386,37 @@ impl<'a> PartMarks<'a> {
     }
 }
 
+/// The Follow switch, and how it is going (SONG-147).
+fn following(s: &AppState) -> El {
+    let t = &*NAVE;
+    let how = songs::following(s);
+    let (words, about, colour) = match how {
+        Follow::Off => ("", "", t.mute),
+        Follow::NoSong => ("No song on screen", "Put a slide on screen and it is followed from there", t.mute),
+        Follow::Stopped => ("Paused", "Slides move again when the words are back on screen", t.mute),
+        Follow::NotListening => ("Not listening", "Start listening (S) to follow the singing", t.warn),
+        Follow::On(State::Waiting) => ("Waiting", "The slide stays until words are heard", t.mute),
+        Follow::On(State::Following) => ("Following", "Slides move along with the singing", t.accent),
+        Follow::On(State::Unsure) => ("Not sure", "What is heard does not fit the song well. The slide stays.", t.warn),
+        Follow::On(State::Lost) => ("Lost the place", "Go to the right slide, or wait until the singing fits the song again", t.warn),
+    };
+    // The switch ends where the words below it end.
+    let mut line = row().pr(sp::S1).gap(sp::S1).items_center();
+    if how != Follow::Off {
+        let state = row().key("song-following").role("status").gap(6.0).items_center().help(about).child(dot(7.0, colour)).child(text(words).font(ty::META).color(if colour == t.mute { t.mute } else { t.soft }).truncate());
+        line = line.child(state);
+    }
+    line.child(switch("song-follow", "Follow", s.core.songs.follow).help("Move the slides along with the singing (F)").on_press(|s: &mut AppState| {
+        dispatch(s, Action::SongFollowToggle, OperatorVia::Ui);
+    }))
+}
+
 pub fn live_display(s: &AppState) -> El {
     let t = &*NAVE;
     let core = &s.core;
     let header = zone_header("Live display", None)
         .child(grow())
-        .child(header_sub("What the screen shows now"));
+        .child(if s.ui.product == Product::Songs { following(s) } else { header_sub("What the screen shows now") });
     let state_line = |msg: &str| {
         col()
             .mx(sp::S2)

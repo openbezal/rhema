@@ -138,6 +138,7 @@ pub(super) fn rebuild(s: &mut AppState, start: Option<usize>) {
             caption: r.caption.as_deref().map(Into::into),
             number: small(r.number),
             total: small(r.total),
+            sung: r.kind.is_some_and(|k| !k.is_display()),
         });
     }
     u.items = items;

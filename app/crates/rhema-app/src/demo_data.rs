@@ -48,6 +48,8 @@ pub const SCENES: &[Scene] = &[
         rhema_ui::dispatch(s, Action::VerseNext, OperatorVia::Ui);
     }),
     ("songs", crate::demo_songs::show),
+    ("songs-following", crate::demo_songs::following),
+    ("songs-following-lost", crate::demo_songs::following_lost),
     ("songs-hymnals", crate::demo_songs::hymnals),
     ("songs-edit", crate::demo_songs::edit),
     ("songs-text", crate::demo_songs::quick),

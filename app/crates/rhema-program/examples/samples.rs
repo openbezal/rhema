@@ -33,6 +33,7 @@ fn song(words: &str, caption: Option<&str>) -> LiveContent {
         caption: caption.map(Into::into),
         number: 1,
         total: 1,
+        sung: true,
     }))
 }
 

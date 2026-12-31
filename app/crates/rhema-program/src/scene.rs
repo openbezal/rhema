@@ -400,6 +400,7 @@ mod tests {
             caption: caption.map(Into::into),
             number: 1,
             total: 2,
+            sung: true,
         }))
     }
 
