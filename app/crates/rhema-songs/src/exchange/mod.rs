@@ -1,0 +1,386 @@
+//! Reading songs from files (SONG-107 – SONG-110, SONG-127 – SONG-133). Nothing here touches the
+//! library: a read gives [`Incoming`] songs with everything the import dialog must show, and
+//! `SongStore::import` saves them.
+//!
+//! Every file is treated as hostile: sizes are capped before parsing, no file name from an archive
+//! is ever used as a path, XML may not declare entities, and a bad file is a reason, not a panic.
+
+mod book;
+mod book_json;
+mod book_text;
+mod bundle;
+mod openlyrics;
+#[cfg(test)]
+mod tests;
+mod text;
+
+use std::fs;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+
+pub(crate) use bundle::Bundle;
+pub use bundle::{Asset, BundleEntry, BundleLibrary, BundlePlaylist, export_bundle, write_file};
+
+use crate::model::{Rights, Song, SongError};
+use crate::parse::{DEFAULT_LINES_PER_SLIDE, Removed};
+
+/// Largest single text, XML or JSON file, and largest song archive.
+pub const MAX_TEXT: usize = 1024 * 1024;
+pub const MAX_XML: usize = 2 * 1024 * 1024;
+pub const MAX_JSON: usize = 8 * 1024 * 1024;
+pub const MAX_BUNDLE: usize = 64 * 1024 * 1024;
+/// Most files read from one folder or drop.
+pub const MAX_FILES: usize = 5_000;
+/// A hymn part longer than this is probably several verses run together.
+pub const LONG_PART_LINES: usize = 10;
+
+/// A file already read into memory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceFile {
+    /// File name only, for messages and for a hymn's number or a song's title.
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
+/// What a file turned out to be, judged by its content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Format {
+    /// A `.rhemasongs` archive.
+    Bundle,
+    OpenLyrics,
+    /// `{"hymns": {"1": {…}}, "categories": {…}}`
+    HymnMapJson,
+    /// `{"hymns": [{"number": "1", "lyrics": […]}]}`
+    HymnListJson,
+    /// `001 – Title`, then blocks headed by a verse number or "Refrain".
+    NumberedHymn,
+    /// `Title:`, `Author:`, `Hymnal:` … then `[Verse 1]` blocks.
+    LabelledHymn,
+    /// One song's words.
+    PlainText,
+}
+
+impl Format {
+    /// These need a book name and code from the operator.
+    pub fn is_hymn_book(self) -> bool {
+        matches!(
+            self,
+            Self::HymnMapJson | Self::HymnListJson | Self::NumberedHymn | Self::LabelledHymn
+        )
+    }
+}
+
+/// A hymn book: "Gospel Hymns and Songs", "GHS".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Book {
+    pub name: String,
+    pub code: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct ReadOptions {
+    pub lines_per_slide: u8,
+    /// Files that are hymns become numbers of this book.
+    pub book: Option<Book>,
+    /// Also take hymns marked "not permitted" (left out by default).
+    pub include_not_permitted: bool,
+}
+
+impl Default for ReadOptions {
+    fn default() -> Self {
+        Self {
+            lines_per_slide: DEFAULT_LINES_PER_SLIDE,
+            book: None,
+            include_not_permitted: false,
+        }
+    }
+}
+
+/// A likely loss or an oddity the operator should look at.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Note {
+    #[error("Verse numbers jump from {after} to {next}")]
+    VerseNumbersSkip { after: u32, next: u32 },
+    #[error("Two verses are numbered {number}; the second is now {renamed}")]
+    VerseNumberTwice { number: u32, renamed: u32 },
+    #[error("{0} has no words and was left out")]
+    EmptyPart(String),
+    #[error("A refrain mark inside {0} was removed")]
+    RefrainMark(String),
+    #[error("{name} is {lines} lines long")]
+    LongPart { name: String, lines: usize },
+    #[error("The order in the file does not fit its parts, so the usual order is used")]
+    OrderIgnored,
+    #[error("Unknown rights wording: {0}")]
+    UnknownRights(String),
+    #[error("Its hymn number is already used, so the copy has none")]
+    NumberDropped,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum SkipReason {
+    #[error("The file can't be read: {0}")]
+    Unreadable(String),
+    #[error("The file is too big")]
+    TooLarge,
+    #[error("Too many files at once ({MAX_FILES} is the most)")]
+    TooManyFiles,
+    #[error("Not a song file Rhema knows")]
+    UnknownFormat,
+    #[error("Not a hymn: it has no number")]
+    NoNumber,
+    #[error("It has no words")]
+    NoWords,
+    #[error(transparent)]
+    OverLimit(#[from] SongError),
+    #[error("Marked as not permitted for projection")]
+    NotPermitted,
+    #[error("Number {0} is already in this file or folder")]
+    SameNumber(String),
+    #[error("Left out by you")]
+    Chosen,
+    #[error("A song like it is already in your library")]
+    NeedsAnswer,
+    #[error("{0}")]
+    Refused(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Skipped {
+    /// The file it came from.
+    pub source: String,
+    /// Song title or hymn number, when known.
+    pub title: Option<String>,
+    pub reason: SkipReason,
+}
+
+/// One song ready to be saved, with what the dialog lists beside it (SONG-108).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IncomingSong {
+    pub song: Song,
+    pub source: String,
+    pub removed: Vec<Removed>,
+    pub notes: Vec<Note>,
+}
+
+impl IncomingSong {
+    pub fn slide_count(&self) -> usize {
+        self.song.slide_count()
+    }
+
+    pub fn rights(&self) -> Rights {
+        self.song.credits.rights
+    }
+}
+
+/// Everything found in the chosen files.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Incoming {
+    pub songs: Vec<IncomingSong>,
+    pub skipped: Vec<Skipped>,
+    pub book: Option<Book>,
+    /// Ranges of hymn numbers missing between the first and the last, inclusive.
+    pub missing_numbers: Vec<(u32, u32)>,
+    pub libraries: Vec<BundleLibrary>,
+    pub playlists: Vec<BundlePlaylist>,
+    /// Theme files from an archive. Names are plain file names, checked.
+    pub assets: Vec<Asset>,
+}
+
+impl Incoming {
+    /// Songs with at least one note, for "Look at these".
+    pub fn flagged(&self) -> impl Iterator<Item = &IncomingSong> {
+        self.songs.iter().filter(|s| !s.notes.is_empty())
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ReadError {
+    /// The dialog asks for a book name and code, then reads again.
+    #[error("These are hymns. Give the book a name and a short code first.")]
+    NeedsBook(Format),
+}
+
+/// Files read from disk, and the ones that could not be.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sources {
+    pub files: Vec<SourceFile>,
+    pub skipped: Vec<Skipped>,
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Reads picked files and the files directly inside picked folders, in name order. Hidden files
+/// are ignored. Sizes are capped while reading, so a growing or endless file cannot fill memory.
+pub fn load_paths(paths: &[PathBuf]) -> Sources {
+    let mut out = Sources::default();
+    let mut list: Vec<PathBuf> = Vec::new();
+    for p in paths {
+        if !p.is_dir() {
+            list.push(p.clone());
+            continue;
+        }
+        let inside = fs::read_dir(p).and_then(|d| {
+            d.map(|e| e.map(|e| e.path()))
+                .collect::<io::Result<Vec<PathBuf>>>()
+        });
+        match inside {
+            Ok(mut inside) => {
+                inside.retain(|f| f.is_file() && !file_name(f).starts_with('.'));
+                inside.sort();
+                list.extend(inside);
+            }
+            Err(e) => out.skipped.push(Skipped {
+                source: file_name(p),
+                title: None,
+                reason: SkipReason::Unreadable(e.to_string()),
+            }),
+        }
+    }
+    let mut room = 2 * MAX_BUNDLE;
+    for (i, path) in list.iter().enumerate() {
+        let name = file_name(path);
+        let read = || -> Result<Vec<u8>, SkipReason> {
+            if i >= MAX_FILES {
+                return Err(SkipReason::TooManyFiles);
+            }
+            let bad = |e: io::Error| SkipReason::Unreadable(e.to_string());
+            if !fs::metadata(path).map_err(bad)?.is_file() {
+                return Err(SkipReason::Unreadable("not a regular file".into()));
+            }
+            let cap = MAX_BUNDLE.min(room);
+            let mut bytes = Vec::new();
+            fs::File::open(path)
+                .map_err(bad)?
+                .take(cap as u64 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(bad)?;
+            if bytes.len() > cap {
+                return Err(SkipReason::TooLarge);
+            }
+            Ok(bytes)
+        };
+        match read() {
+            Ok(bytes) => {
+                room -= bytes.len();
+                out.files.push(SourceFile { name, bytes });
+            }
+            Err(reason) => out.skipped.push(Skipped {
+                source: name,
+                title: None,
+                reason,
+            }),
+        }
+    }
+    out
+}
+
+/// A file after its format is known and its text decoded.
+enum Opened {
+    Bundle,
+    Xml(String),
+    Json(Format, serde_json::Value),
+    Text(Format, String),
+}
+
+fn open(f: &SourceFile) -> Result<Opened, SkipReason> {
+    if f.bytes.starts_with(b"PK\x03\x04") {
+        return if f.bytes.len() > MAX_BUNDLE {
+            Err(SkipReason::TooLarge)
+        } else {
+            Ok(Opened::Bundle)
+        };
+    }
+    if f.bytes.len() > MAX_JSON {
+        return Err(SkipReason::TooLarge);
+    }
+    let s = text::decode(&f.bytes)?;
+    let start = s.trim_start();
+    if start.starts_with('<') {
+        return if s.len() > MAX_XML {
+            Err(SkipReason::TooLarge)
+        } else {
+            Ok(Opened::Xml(s))
+        };
+    }
+    if start.starts_with('{') {
+        let v: serde_json::Value =
+            serde_json::from_str(start).map_err(|e| SkipReason::Unreadable(e.to_string()))?;
+        return match v.get("hymns") {
+            Some(serde_json::Value::Object(_)) => Ok(Opened::Json(Format::HymnMapJson, v)),
+            Some(serde_json::Value::Array(_)) => Ok(Opened::Json(Format::HymnListJson, v)),
+            _ => Err(SkipReason::UnknownFormat),
+        };
+    }
+    if s.len() > MAX_TEXT {
+        return Err(SkipReason::TooLarge);
+    }
+    Ok(Opened::Text(book_text::recognise(&s), s))
+}
+
+/// What a file is, by its content. `None` when it is nothing Rhema reads.
+pub fn recognise(f: &SourceFile) -> Option<Format> {
+    Some(match open(f).ok()? {
+        Opened::Bundle => Format::Bundle,
+        Opened::Xml(_) => Format::OpenLyrics,
+        Opened::Json(f, _) | Opened::Text(f, _) => f,
+    })
+}
+
+/// Reads every file into songs. Formats are recognised by content and may be mixed.
+pub fn read_files(sources: &Sources, options: &ReadOptions) -> Result<Incoming, ReadError> {
+    let mut out = Incoming {
+        skipped: sources.skipped.clone(),
+        ..Incoming::default()
+    };
+    let mut hymns = book::Collector::new(options);
+    for f in &sources.files {
+        let skip = |reason| Skipped {
+            source: f.name.clone(),
+            title: None,
+            reason,
+        };
+        let opened = match open(f) {
+            Ok(o) => o,
+            Err(reason) => {
+                out.skipped.push(skip(reason));
+                continue;
+            }
+        };
+        if let Opened::Json(format, _) | Opened::Text(format, _) = &opened
+            && format.is_hymn_book()
+            && options.book.is_none()
+        {
+            return Err(ReadError::NeedsBook(*format));
+        }
+        let one = match opened {
+            Opened::Bundle => bundle::read(&f.bytes, &f.name, &mut out).map(|()| None),
+            Opened::Xml(s) => openlyrics::read(&s, &f.name, options).map(Some),
+            Opened::Json(Format::HymnListJson, v) => {
+                book_json::read_list(&v, &f.name, &mut hymns);
+                Ok(None)
+            }
+            Opened::Json(_, v) => {
+                book_json::read_map(&v, &f.name, &mut hymns);
+                Ok(None)
+            }
+            Opened::Text(Format::PlainText, s) if options.book.is_none() => {
+                text::read(&s, &f.name, options).map(Some)
+            }
+            Opened::Text(format, s) => {
+                book_text::read(&s, format, &f.name, &mut hymns);
+                Ok(None)
+            }
+        };
+        match one {
+            Ok(song) => out.songs.extend(song),
+            Err(reason) => out.skipped.push(skip(reason)),
+        }
+    }
+    hymns.finish(&mut out);
+    Ok(out)
+}
