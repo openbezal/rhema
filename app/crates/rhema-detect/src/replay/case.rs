@@ -129,7 +129,7 @@ pub struct Expect {
     /// Top paraphrase.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first: Option<String>,
-    /// Reason of the top paraphrase: exact_verse, phrase, key_terms, passage_being_read, introduced.
+    /// Reason of the top paraphrase: exact_verse, phrase, key_terms.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// Reading position (after the utterance, or at the end).

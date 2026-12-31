@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use rhema_core::{PassageRef, TranslationCode, VerseLookup};
 
-use crate::paraphrase::{FtsHit, FtsQuery, FtsTier, PassageSearch, VectorHit};
+use crate::paraphrase::{FtsHit, FtsQuery, FtsTier, PassageSearch, Rarity, VectorHit};
 use crate::text;
 
 /// Real KJV text for the verses the corpus reads or quotes (public domain).
@@ -108,6 +108,7 @@ type VectorFn = dyn Fn(&str) -> Vec<VectorHit> + Send + Sync;
 pub struct FixtureSearch {
     verses: Vec<(PassageRef, Vec<String>)>,
     translation: TranslationCode,
+    rarity: Rarity,
     vectors: Option<Box<VectorFn>>,
 }
 
@@ -118,9 +119,13 @@ impl FixtureSearch {
             .map(|(r, t)| (*r, text::words(t)))
             .collect();
         verses.sort_by_key(|(r, _)| *r);
+        // The size of a whole Bible, so words weigh about what they do in one.
+        let texts = bible.real_verses().map(|(_, t)| &**t);
+        let rarity = Rarity::new(texts.chain(std::iter::repeat_n("the and of", 31_000)));
         Self {
             verses,
             translation: TranslationCode::new("KJV").expect("valid"),
+            rarity,
             vectors: None,
         }
     }
@@ -170,5 +175,13 @@ impl PassageSearch for FixtureSearch {
 
     fn nearest(&self, text: &str, _k: usize) -> Option<Vec<VectorHit>> {
         self.vectors.as_ref().map(|f| f(text))
+    }
+
+    fn translations(&self) -> &[TranslationCode] {
+        std::slice::from_ref(&self.translation)
+    }
+
+    fn rarity(&self) -> &Rarity {
+        &self.rarity
     }
 }

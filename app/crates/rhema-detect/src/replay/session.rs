@@ -279,8 +279,6 @@ pub(super) fn reason_name(r: Reason) -> &'static str {
         Reason::ExactVerse => "exact_verse",
         Reason::Phrase { .. } => "phrase",
         Reason::KeyTerms { .. } => "key_terms",
-        Reason::PassageBeingRead => "passage_being_read",
-        Reason::Introduced => "introduced",
     }
 }
 

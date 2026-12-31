@@ -49,8 +49,6 @@ pub struct Settings {
     pub windows: Windows,
     /// Reading pause (DET-83).
     pub reading_timeout_ms: Millis,
-    /// Live paraphrase list limit (§3).
-    pub paraphrase_limit: usize,
 }
 
 impl Settings {
@@ -63,10 +61,14 @@ impl Settings {
             voice_translation: false,
             windows: Windows::default(),
             reading_timeout_ms: 180_000,
-            paraphrase_limit: 10,
         }
     }
 }
+
+/// How long a chapter stays open after it was last cited or read.
+const CHAPTER_OPEN_MS: Millis = 240_000;
+/// Phrases further apart than this are not one quotation.
+const PHRASE_GAP_MS: Millis = 20_000;
 
 /// Messages to the actor.
 #[derive(Clone, Debug, PartialEq)]
@@ -195,6 +197,10 @@ pub struct Detector {
     finalized: VecDeque<u64>,
     /// When a final ended on "verse" with its number still to come (DET-43a).
     verse_open: Option<Millis>,
+    /// The last phrase, for a quotation split in two (DET-60).
+    said: Option<(String, Millis)>,
+    /// Chapters cited or read lately, for DET-64.
+    open: VecDeque<((u8, u16), Millis)>,
 }
 
 impl Detector {
@@ -216,6 +222,8 @@ impl Detector {
             partial_cards: None,
             finalized: VecDeque::new(),
             verse_open: None,
+            said: None,
+            open: VecDeque::new(),
         }
     }
 
@@ -252,6 +260,22 @@ impl Detector {
         self.partial_cards = None;
         self.finalized.clear();
         self.verse_open = None;
+        self.said = None;
+        self.open.clear();
+    }
+
+    /// The chapters open just now, after noting the ones in `events`.
+    fn open_chapters(&mut self, events: &[DetectionEvent], now: Millis) -> Vec<(u8, u16)> {
+        for e in events {
+            let p = match e {
+                DetectionEvent::Direct(c) => &c.passage,
+                DetectionEvent::Reading(ReadingEvent::Advance { passage, .. }) => passage,
+                _ => continue,
+            };
+            open_chapter(&mut self.open, p, now);
+        }
+        self.open.retain(|(_, at)| now.saturating_sub(*at) <= CHAPTER_OPEN_MS);
+        self.open.iter().map(|(c, _)| *c).collect()
     }
 
     /// Handle one input; paraphrase work is returned for the search worker.
@@ -276,6 +300,7 @@ impl Detector {
                 if session == self.session {
                     let now = self.clock.now_ms();
                     self.reading.start(passage, now);
+                    open_chapter(&mut self.open, &passage, now);
                 }
                 Output::default()
             }
@@ -302,16 +327,16 @@ impl Detector {
     ) -> Vec<Emitted> {
         let out = self.handle(input);
         let mut events = out.events;
-        if let (Some(job), Some(search)) = (out.paraphrase, search) {
-            for card in paraphrase::run(&job, search, &*self.bible) {
-                events.push(Emitted {
-                    session: job.session,
-                    run: job.run,
-                    utterance: Some(job.utterance),
-                    from_partial: false,
-                    event: DetectionEvent::Paraphrase(card),
-                });
-            }
+        if let (Some(job), Some(search)) = (out.paraphrase, search)
+            && let Some(card) = paraphrase::run(&job, search, &*self.bible)
+        {
+            events.push(Emitted {
+                session: job.session,
+                run: job.run,
+                utterance: Some(job.utterance),
+                from_partial: false,
+                event: DetectionEvent::Paraphrase(card),
+            });
         }
         events
     }
@@ -528,6 +553,7 @@ impl Detector {
             events.push(DetectionEvent::Reading(ev));
         }
 
+        let open = self.open_chapters(&events, now);
         // DET-60: paraphrases on finals with no direct reference ≥ 0.90 and no command.
         let paraphrase = (t.is_final
             && !consumed
@@ -538,21 +564,19 @@ impl Detector {
             run: self.run,
             utterance: t.utterance,
             text: t.text.clone(),
+            before: self
+                .said
+                .as_ref()
+                .filter(|(_, at)| now.saturating_sub(*at) <= PHRASE_GAP_MS)
+                .map(|(said, _)| said.clone())
+                .unwrap_or_default(),
             primary: primary.clone(),
-            exclude: resolved
-                .hits
-                .iter()
-                .flat_map(|h| h.passage.verses())
-                .chain(
-                    self.ctx
-                        .history
-                        .iter()
-                        .flat_map(|p| p.verses().collect::<Vec<_>>()),
-                )
-                .collect(),
-            reading: self.reading.position().map(|r| (r.book, r.chapter)),
-            limit: self.settings.paraphrase_limit,
+            exclude: resolved.hits.iter().flat_map(|h| h.passage.verses()).collect(),
+            open,
         });
+        if t.is_final {
+            self.said = Some((t.text.clone(), now));
+        }
 
         let (session, run) = (self.session, self.run);
         Output {
@@ -569,6 +593,12 @@ impl Detector {
             paraphrase,
         }
     }
+}
+
+/// Notes that `p` was cited, read or shown.
+fn open_chapter(open: &mut VecDeque<((u8, u16), Millis)>, p: &Passage, now: Millis) {
+    open.retain(|(c, _)| *c != (p.book, p.chapter));
+    open.push_back(((p.book, p.chapter), now));
 }
 
 /// Is this card's cause a reading advance from Follow the reading?

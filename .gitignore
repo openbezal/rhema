@@ -61,3 +61,5 @@ bench-results/
 .claude/worktrees/
 data/bible.sqlite3
 data/bible.sqlite3.manifest.json
+data/bible-meaning.bin
+data/bible-meaning.bin.partial

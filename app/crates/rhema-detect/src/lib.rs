@@ -28,7 +28,7 @@ pub use detector::{
 pub use direct::Origin;
 pub use keyterms::keyterms;
 pub use paraphrase::{
-    FtsHit, FtsQuery, FtsTier, ParaphraseCard, ParaphraseJob, PassageSearch, Reason, ScoreKind,
+    FtsHit, FtsQuery, FtsTier, ParaphraseCard, ParaphraseJob, PassageSearch, Rarity, Reason, ScoreKind,
     VectorHit,
 };
 pub use reading::{AdvanceCause, ReadingEvent};

@@ -1,0 +1,15 @@
+[package]
+name = "meaning-build"
+description = "Builds the index that finds verses by meaning (06-data DATA-26)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rhema-bible = { workspace = true }
+rhema-core = { workspace = true }
+rhema-meaning = { workspace = true }
+
+[lints]
+workspace = true

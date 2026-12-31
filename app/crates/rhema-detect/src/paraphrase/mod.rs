@@ -1,6 +1,9 @@
-//! Paraphrase (quotation) detection (DET-60 – DET-66). The search itself lives behind
-//! [`PassageSearch`] (FTS5 tiers + optional embeddings, implemented by the Bible crate); this module
-//! builds the tiered queries, fuses with RRF, assigns reasons and honest score kinds.
+//! Finding verses that are quoted or retold without a reference (DET-60 – DET-66). The searches
+//! live behind [`PassageSearch`] (words, and meaning when the model is there). This module asks both,
+//! weighs every verse they bring back against what was said, and keeps the best one if it is good
+//! enough to show.
+
+mod weigh;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -10,19 +13,43 @@ use rhema_core::{PassageRef, SessionRev, TranslationCode, VerseLookup};
 
 use crate::detector::RunId;
 use crate::text;
+pub use weigh::Rarity;
+use weigh::{Fit, Said, words};
 
-/// RRF constant (§3).
-pub const RRF_K: f32 = 60.0;
-/// Vector hits below this cosine are dropped (DET-62).
-pub const COSINE_FLOOR: f32 = 0.40;
-/// Key-terms reason needs this cosine when embeddings are on (DET-64).
-pub const KEY_TERMS_COSINE: f32 = 0.55;
-/// Phrase matches rank above any RRF sum: `PHRASE_BASE − 0.1·fts_rank` (DET-62).
-pub const PHRASE_BASE: f32 = 10.0;
 /// Paraphrases never auto-act (DET-66).
 pub const CONFIDENCE_CAP: f32 = 0.79;
 /// Self-check threshold (DET-63).
 pub const SELF_CHECK_COSINE: f32 = 0.98;
+
+/// What a verse needs before it is shown (DET-64). Measured on whole sermons: chosen on some,
+/// checked on others that were kept apart.
+struct Bar {
+    /// Words heard, this phrase with the one before it.
+    words: usize,
+    /// Words in a row that match.
+    run: u16,
+    /// Weight of the words shared.
+    shared: f32,
+    /// The least total score.
+    score: f32,
+    /// How much the shared words count beside the heaviest run.
+    shared_part: f32,
+}
+const WITH_MEANING: Bar = Bar { words: 9, run: 3, shared: 12.0, score: 26.5, shared_part: 0.15 };
+/// Without the model, words have to say it all.
+const WORDS_ONLY: Bar = Bar { words: 9, run: 3, shared: 12.0, score: 26.0, shared_part: 0.5 };
+/// Closeness in meaning counts from here, and this much.
+const MEANING_FROM: f32 = 0.35;
+const MEANING_PART: f32 = 60.0;
+/// A whole verse needs no more than this for each of its words: "Jesus wept" counts, "and the LORD
+/// said to Moses" does not.
+const WHOLE_VERSE_PER_WORD: f32 = 2.5;
+
+/// Verses taken from the word search and from each meaning search.
+const WORD_HITS: usize = 30;
+const MEANING_HITS: usize = 8;
+/// A phrase is searched by meaning when it has this many words.
+const MEANING_WORDS: std::ops::RangeInclusive<usize> = 4..=60;
 
 /// FTS tier (DET-61).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -60,9 +87,14 @@ pub trait PassageSearch: Send + Sync {
     /// FTS5 BM25 over all installed translations of the speech language, grouped per verse with
     /// `MIN(bm25)` before `LIMIT` (`TRANSLATION_FANOUT` 10), best first.
     fn fts(&self, query: &FtsQuery, limit: usize) -> Vec<FtsHit>;
-    /// Nearest verses by cosine, best first; `None` when no embedding model/index is loaded.
-    /// Query and documents must use the same model file and the same (empty) prefix.
+    /// Nearest verses by cosine, best first; `None` when no model or index is loaded.
     fn nearest(&self, text: &str, k: usize) -> Option<Vec<VectorHit>>;
+    /// The translations a verse is compared with, in the language being spoken.
+    fn translations(&self) -> &[TranslationCode];
+    /// How rare each word is in the Bible.
+    fn rarity(&self) -> &Rarity;
+    /// Loads whatever is slow to load. Called once on the search's own thread.
+    fn prepare(&self) {}
 }
 
 /// Longest query considered: a quotation fits; a 10 000-word fragment does not stall the worker.
@@ -117,124 +149,31 @@ pub fn tier_queries(utterance: &str) -> Vec<FtsQuery> {
     out
 }
 
-/// An FTS result with its tier and 0-based rank in the merged FTS list.
-#[derive(Clone, Debug, PartialEq)]
-pub struct RankedFts {
-    pub verse: PassageRef,
-    pub translation: TranslationCode,
-    pub tier: FtsTier,
-}
-
-/// Run the tiers until `limit` unique verses (later tiers only when short).
-pub fn run_tiers(search: &dyn PassageSearch, utterance: &str, limit: usize) -> Vec<RankedFts> {
-    let mut out: Vec<RankedFts> = Vec::new();
+/// Verses the word search brings back, better tiers first. Later tiers run only when short.
+fn by_words(search: &dyn PassageSearch, utterance: &str) -> Vec<PassageRef> {
+    let mut out: Vec<PassageRef> = Vec::new();
     for q in tier_queries(utterance) {
-        if out.len() >= limit {
+        if out.len() >= WORD_HITS {
             break;
         }
-        for h in search.fts(&q, limit * 4) {
-            if !out.iter().any(|r| r.verse == h.verse) {
-                out.push(RankedFts {
-                    verse: h.verse,
-                    translation: h.translation,
-                    tier: q.tier,
-                });
+        for h in search.fts(&q, WORD_HITS) {
+            if !out.contains(&h.verse) {
+                out.push(h.verse);
             }
         }
     }
+    out.truncate(WORD_HITS);
     out
 }
 
-/// How a paraphrase score was obtained (DET-65). FTS-only hits carry no number.
+/// How a paraphrase score was obtained (DET-65). Matches by words alone carry no number.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ScoreKind {
     /// Keyword match only; never shown as a percentage.
     Keyword,
-    /// Vector similarity only.
+    /// Found by meaning too.
     Cosine { cosine: f32 },
-    /// RRF fusion of FTS and vector ranks.
-    Hybrid { rrf: f32, cosine: Option<f32> },
-}
-
-/// A fused candidate.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Fused {
-    pub verse: PassageRef,
-    pub translation: Option<TranslationCode>,
-    /// Sort key: phrase priority or RRF sum.
-    pub score: f32,
-    pub tier: Option<FtsTier>,
-    pub cosine: Option<f32>,
-    pub kind: ScoreKind,
-}
-
-/// DET-62 fusion. `fts` is the merged tier list (best first); `vector` is `None` when embeddings
-/// are absent (FTS-only with phrase priority is the designed mode).
-pub fn fuse(fts: &[RankedFts], vector: Option<&[VectorHit]>, limit: usize) -> Vec<Fused> {
-    let mut by: HashMap<PassageRef, Fused> = HashMap::new();
-    let mut order: Vec<PassageRef> = Vec::new();
-    for (rank, f) in fts.iter().enumerate() {
-        let score = if f.tier == FtsTier::Phrase {
-            PHRASE_BASE - 0.1 * rank as f32
-        } else {
-            1.0 / (RRF_K + (rank + 1) as f32)
-        };
-        order.push(f.verse);
-        by.insert(
-            f.verse,
-            Fused {
-                verse: f.verse,
-                translation: Some(f.translation.clone()),
-                score,
-                tier: Some(f.tier),
-                cosine: None,
-                kind: ScoreKind::Keyword,
-            },
-        );
-    }
-    if let Some(vec) = vector {
-        let kept = vec.iter().filter(|v| v.cosine >= COSINE_FLOOR);
-        for (rank, v) in kept.enumerate() {
-            let rrf = 1.0 / (RRF_K + (rank + 1) as f32);
-            match by.get_mut(&v.verse) {
-                Some(f) => {
-                    f.cosine = Some(v.cosine);
-                    if f.tier != Some(FtsTier::Phrase) {
-                        f.score += rrf;
-                    }
-                }
-                None => {
-                    order.push(v.verse);
-                    by.insert(
-                        v.verse,
-                        Fused {
-                            verse: v.verse,
-                            translation: None,
-                            score: rrf,
-                            tier: None,
-                            cosine: Some(v.cosine),
-                            kind: ScoreKind::Keyword,
-                        },
-                    );
-                }
-            }
-        }
-        for f in by.values_mut() {
-            f.kind = match (f.tier, f.cosine) {
-                (None, Some(c)) => ScoreKind::Cosine { cosine: c },
-                (Some(_), c) => ScoreKind::Hybrid {
-                    rrf: f.score,
-                    cosine: c,
-                },
-                (None, None) => ScoreKind::Keyword,
-            };
-        }
-    }
-    let mut out: Vec<Fused> = order.into_iter().filter_map(|v| by.remove(&v)).collect();
-    out.sort_by(|a, b| b.score.total_cmp(&a.score));
-    out.truncate(limit);
-    out
 }
 
 /// Why a paraphrase card is shown (DET-64). No reason, no card.
@@ -243,14 +182,10 @@ pub fn fuse(fts: &[RankedFts], vector: Option<&[VectorHit]>, limit: usize) -> Ve
 pub enum Reason {
     /// The whole verse was heard.
     ExactVerse,
-    /// ≥ 4 consecutive words of the verse, in order.
+    /// Consecutive words of the verse, in order.
     Phrase { n: u16 },
-    /// AND tier with ≥ 3 non-stop terms (plus cosine ≥ 0.55 with embeddings).
+    /// Telling words shared with the verse, more than there are in a row.
     KeyTerms { n: u16 },
-    /// The verse is in the chapter reading mode has loaded.
-    PassageBeingRead,
-    /// "the Bible says", "it is written", "scripture says" in the utterance.
-    Introduced,
 }
 
 /// A paraphrase suggestion. Never auto-presented or auto-queued (DET-66).
@@ -273,74 +208,26 @@ pub struct ParaphraseJob {
     pub run: RunId,
     pub utterance: u64,
     pub text: String,
+    /// The phrase just before it: a quotation is often split in two.
+    pub before: String,
     pub primary: TranslationCode,
     /// Verses already carried by a direct card (direct wins, DET-70).
     pub exclude: Vec<PassageRef>,
-    /// (book, chapter) loaded by reading mode.
-    pub reading: Option<(u8, u16)>,
-    pub limit: usize,
+    /// Chapters open just now. The preacher is explaining them, so they are not suggested again.
+    pub open: Vec<(u8, u16)>,
 }
 
-fn longest_run(query: &[String], verse: &[String]) -> usize {
-    let mut best = 0;
-    for i in 0..query.len() {
-        for j in 0..verse.len() {
-            let mut k = 0;
-            while i + k < query.len() && j + k < verse.len() && query[i + k] == verse[j + k] {
-                k += 1;
-            }
-            best = best.max(k);
-        }
+/// Why `fit` is good enough to show, with its score.
+fn judge(fit: &Fit, heard: usize, verse_words: usize, cosine: Option<f32>, bar: &Bar) -> Option<(f32, Reason)> {
+    let score = fit.run + bar.shared_part * fit.shared + MEANING_PART * (cosine.unwrap_or(0.0) - MEANING_FROM).max(0.0);
+    if fit.whole && verse_words >= 2 && fit.run >= WHOLE_VERSE_PER_WORD * verse_words as f32 {
+        return Some((score, Reason::ExactVerse));
     }
-    best
-}
-
-fn introduced(words: &[String]) -> bool {
-    const P: &[&[&str]] = &[
-        &["the", "bible", "says"],
-        &["it", "is", "written"],
-        &["scripture", "says"],
-        &["the", "word", "says"],
-    ];
-    P.iter().any(|p| crate::commands::contains_seq(words, p))
-}
-
-fn reason_for(
-    f: &Fused,
-    query: &[String],
-    verse_text: &str,
-    job: &ParaphraseJob,
-    embeddings: bool,
-    intro: bool,
-) -> Option<Reason> {
-    let verse = text::words(verse_text);
-    let run = longest_run(query, &verse);
-    if !verse.is_empty() && run == verse.len() {
-        return Some(Reason::ExactVerse);
-    }
-    if run >= 4 {
-        return Some(Reason::Phrase { n: run as u16 });
-    }
-    if matches!(f.tier, Some(FtsTier::And | FtsTier::Phrase)) {
-        let terms: Vec<&String> = query
-            .iter()
-            .filter(|w| w.chars().count() >= 2 && !is_stop_word(w))
-            .collect();
-        let n = terms.iter().filter(|t| verse.contains(t)).count();
-        let cosine_ok = !embeddings || f.cosine.is_some_and(|c| c >= KEY_TERMS_COSINE);
-        if n >= 3 && cosine_ok {
-            return Some(Reason::KeyTerms { n: n as u16 });
-        }
-    }
-    // In the chapter being read: still needs two shared content terms (counting is not reading).
-    let shared = query
-        .iter()
-        .filter(|w| w.chars().count() >= 3 && !is_stop_word(w) && verse.contains(w))
-        .count();
-    if job.reading == Some((f.verse.book, f.verse.chapter)) && shared >= 2 {
-        return Some(Reason::PassageBeingRead);
-    }
-    intro.then_some(Reason::Introduced)
+    let enough = heard >= bar.words && fit.run_words >= bar.run && fit.shared >= bar.shared && score >= bar.score;
+    enough.then_some((
+        score,
+        if fit.terms > fit.run_words { Reason::KeyTerms { n: fit.terms } } else { Reason::Phrase { n: fit.run_words } },
+    ))
 }
 
 fn confidence(reason: Reason) -> f32 {
@@ -348,55 +235,59 @@ fn confidence(reason: Reason) -> f32 {
         Reason::ExactVerse => 0.79,
         Reason::Phrase { n } => 0.65 + 0.02 * f32::from(n.min(7)),
         Reason::KeyTerms { .. } => 0.60,
-        Reason::PassageBeingRead => 0.55,
-        Reason::Introduced => 0.50,
     };
     c.min(CONFIDENCE_CAP)
 }
 
-/// Run a paraphrase job: tiers, fusion, reasons, verified primary text.
-pub fn run(
-    job: &ParaphraseJob,
-    search: &dyn PassageSearch,
-    bible: &dyn VerseLookup,
-) -> Vec<ParaphraseCard> {
-    let depth = (3 * job.limit).max(30);
-    let fts = run_tiers(search, &job.text, depth);
-    let vector = search.nearest(&job.text, depth);
-    let embeddings = vector.is_some();
-    let fused = fuse(&fts, vector.as_deref(), depth);
-    let query = query_words(&job.text);
-    let intro = introduced(&query);
-    let mut out = Vec::new();
-    for f in fused {
-        if out.len() >= job.limit {
-            break;
-        }
-        if job.exclude.contains(&f.verse) {
-            continue;
-        }
-        // DET-52: verified primary text or no card.
-        let Some(primary_text) = bible.text(&job.primary, f.verse) else {
-            continue;
-        };
-        let match_text = f
-            .translation
-            .as_ref()
-            .and_then(|t| bible.text(t, f.verse))
-            .unwrap_or_else(|| primary_text.clone());
-        let Some(reason) = reason_for(&f, &query, &match_text, job, embeddings, intro) else {
-            continue;
-        };
-        out.push(ParaphraseCard {
-            verse: f.verse,
-            translation: job.primary.clone(),
-            text: primary_text,
-            reason,
-            score: f.kind,
-            confidence: confidence(reason),
-        });
+/// Run a paraphrase job: the best verse for what was said, if any is good enough.
+pub fn run(job: &ParaphraseJob, search: &dyn PassageSearch, bible: &dyn VerseLookup) -> Option<ParaphraseCard> {
+    let rarity = search.rarity();
+    let joined = format!("{} {}", job.before, job.text);
+    let phrases = if job.before.is_empty() { vec![job.text.as_str()] } else { vec![job.text.as_str(), joined.as_str()] };
+    let mut near: Vec<HashMap<PassageRef, f32>> = Vec::new();
+    let mut has_meaning = false;
+    let mut candidates = by_words(search, &job.text);
+    let mut said = Vec::new();
+    for text in phrases {
+        let s = Said::new(text, MAX_QUERY_WORDS, rarity);
+        let hits = if MEANING_WORDS.contains(&s.len()) { search.nearest(text, MEANING_HITS) } else { Some(Vec::new()) };
+        has_meaning |= hits.as_ref().is_some_and(|h| !h.is_empty());
+        let hits = hits.unwrap_or_default();
+        candidates.extend(hits.iter().map(|h| h.verse));
+        near.push(hits.into_iter().map(|h| (h.verse, h.cosine)).collect());
+        said.push(s);
     }
-    out
+    candidates.sort_unstable();
+    candidates.dedup();
+    let bar = if has_meaning { &WITH_MEANING } else { &WORDS_ONLY };
+
+    let mut best: Option<(f32, PassageRef, Reason, Option<f32>)> = None;
+    for verse in candidates {
+        if job.exclude.contains(&verse) || job.open.contains(&(verse.book, verse.chapter)) {
+            continue;
+        }
+        for text in search.translations().iter().filter_map(|t| bible.text(t, verse)) {
+            let wording = words(&text);
+            for (s, near) in said.iter().zip(&near) {
+                let cosine = near.get(&verse).copied();
+                if let Some((score, reason)) = judge(&s.fit(&wording), s.len(), wording.len(), cosine, bar)
+                    && best.as_ref().is_none_or(|b| score > b.0)
+                {
+                    best = Some((score, verse, reason, cosine));
+                }
+            }
+        }
+    }
+    let (_, verse, reason, cosine) = best?;
+    Some(ParaphraseCard {
+        verse,
+        translation: job.primary.clone(),
+        // DET-52: verified primary text or no card.
+        text: bible.text(&job.primary, verse)?,
+        reason,
+        score: cosine.map_or(ScoreKind::Keyword, |cosine| ScoreKind::Cosine { cosine }),
+        confidence: confidence(reason),
+    })
 }
 
 /// DET-63 self-check: John 3:16 in `code` must return itself first with cosine ≥ 0.98.
@@ -428,17 +319,6 @@ pub fn self_check(
 mod tests {
     use super::*;
 
-    fn r(b: u8, c: u16, v: u16) -> PassageRef {
-        PassageRef {
-            book: b,
-            chapter: c,
-            verse: v,
-        }
-    }
-    fn kjv() -> TranslationCode {
-        TranslationCode::new("KJV").unwrap()
-    }
-
     #[test]
     fn stop_words_keep_negations_and_modals() {
         let q = tier_queries("thou shalt not kill");
@@ -458,55 +338,5 @@ mod tests {
         for w in ["then", "now", "up", "out", "there", "here"] {
             assert!(and.terms.contains(&w.to_owned()), "{w} was dropped");
         }
-    }
-
-    #[test]
-    fn rrf_and_phrase_priority() {
-        let fts = vec![
-            RankedFts {
-                verse: r(1, 1, 1),
-                translation: kjv(),
-                tier: FtsTier::Phrase,
-            },
-            RankedFts {
-                verse: r(2, 1, 1),
-                translation: kjv(),
-                tier: FtsTier::And,
-            },
-            RankedFts {
-                verse: r(3, 1, 1),
-                translation: kjv(),
-                tier: FtsTier::And,
-            },
-        ];
-        let vec = vec![
-            VectorHit {
-                verse: r(3, 1, 1),
-                cosine: 0.9,
-            },
-            VectorHit {
-                verse: r(4, 1, 1),
-                cosine: 0.8,
-            },
-            VectorHit {
-                verse: r(5, 1, 1),
-                cosine: 0.39,
-            },
-        ];
-        let out = fuse(&fts, Some(&vec), 10);
-        assert_eq!(out[0].verse, r(1, 1, 1), "phrase match ranks first");
-        // 3:1:1 has FTS rank 3 and vector rank 1: 1/63 + 1/61 beats 2:1:1's 1/62.
-        assert_eq!(out[1].verse, r(3, 1, 1));
-        assert!((out[1].score - (1.0 / 63.0 + 1.0 / 61.0)).abs() < 1e-6);
-        assert!(
-            out.iter().all(|f| f.verse != r(5, 1, 1)),
-            "below cosine floor dropped"
-        );
-        assert!(matches!(
-            out.iter().find(|f| f.verse == r(4, 1, 1)).unwrap().kind,
-            ScoreKind::Cosine { .. }
-        ));
-        let fts_only = fuse(&fts, None, 10);
-        assert!(fts_only.iter().all(|f| f.kind == ScoreKind::Keyword));
     }
 }

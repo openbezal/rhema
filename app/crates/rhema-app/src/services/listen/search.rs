@@ -1,33 +1,95 @@
-//! Finding quoted verses: `rhema-bible`'s keyword search behind the detector's [`PassageSearch`],
-//! run on a thread and database connection of its own (DET-06). Meaning search comes later.
+//! Finding quoted and retold verses: `rhema-bible`'s word search and `rhema-meaning`'s search by
+//! meaning behind the detector's [`PassageSearch`], run on a thread and database connection of its
+//! own (DET-06).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Mutex, PoisonError};
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::Instant;
 
 use rhema_bible::{BibleDb, Tier};
-use rhema_core::{CardIn, Passage, Score, TranslationCode};
-use rhema_detect::paraphrase::{self, ParaphraseCard, ParaphraseJob, ScoreKind};
-use rhema_detect::{FtsHit, FtsQuery, FtsTier, PassageSearch, VectorHit, text};
+use rhema_core::{CardIn, Passage, PassageRef, Score, TranslationCode};
+use rhema_detect::paraphrase::{self, ParaphraseCard, ParaphraseJob};
+use rhema_detect::{FtsHit, FtsQuery, FtsTier, PassageSearch, Rarity, VectorHit, text};
+use rhema_meaning::Meaning;
 
 use super::{Bible, Desk, desk, wording};
 
 /// Sentences waiting to be searched; beyond this the search is too far behind to be useful.
 const QUEUE: usize = 8;
+/// How rare a word is comes from an old wording and a modern one.
+const RARITY_FROM: [&str; 2] = ["KJV", "NIV"];
+
+/// Where search by meaning finds its files.
+#[derive(Clone, Debug)]
+pub struct MeaningFiles {
+    pub model: PathBuf,
+    pub index: PathBuf,
+}
 
 pub struct BibleSearch {
     /// Only the search thread uses it; the lock is there because the trait asks for `Sync`.
     db: Mutex<BibleDb>,
     translations: Vec<TranslationCode>,
+    files: Option<MeaningFiles>,
+    rarity: OnceLock<Rarity>,
+    /// `None` inside when it is missing or did not fit: words alone still work.
+    meaning: OnceLock<Option<Mutex<Meaning>>>,
 }
 
 impl BibleSearch {
     /// Searches every English translation (the language being transcribed), or all without one.
-    pub fn new(db: BibleDb) -> Self {
+    pub fn new(db: BibleDb, files: Option<MeaningFiles>) -> Self {
         let mut translations = db.catalog().codes_for_language("en");
         if translations.is_empty() {
             translations = db.catalog().translations.iter().map(|t| t.code.clone()).collect();
         }
-        Self { db: Mutex::new(db), translations }
+        Self { db: Mutex::new(db), translations, files, rarity: OnceLock::new(), meaning: OnceLock::new() }
+    }
+
+    fn load_rarity(&self) -> Rarity {
+        let db = self.db.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut from: Vec<&TranslationCode> =
+            self.translations.iter().filter(|c| RARITY_FROM.contains(&c.as_str())).collect();
+        if from.is_empty() {
+            from.extend(self.translations.first());
+        }
+        let mut verses = Vec::new();
+        for code in from {
+            match db.load_translation(code) {
+                Ok(t) => {
+                    let chapters = (1..=66).flat_map(|b| (1..=t.chapter_count(b)).map(move |c| (b, c)));
+                    verses.extend(chapters.filter_map(|(b, c)| t.chapter(b, c)).flatten().filter_map(|v| v.text));
+                }
+                Err(e) => tracing::warn!(target: "detect", "cannot weigh the words of {code}: {e}"),
+            }
+        }
+        Rarity::new(verses)
+    }
+
+    fn load_meaning(&self) -> Option<Mutex<Meaning>> {
+        let Some(files) = &self.files else {
+            tracing::warn!(target: "detect", "verses are found by words only: the model or its index is not here");
+            return None;
+        };
+        let start = Instant::now();
+        let db = self.db.lock().unwrap_or_else(PoisonError::into_inner);
+        let opened = Meaning::open(&files.model, &files.index, db.manifest()).and_then(|mut m| {
+            let kjv = db.load_translation(&TranslationCode::new("KJV").expect("a valid code"))?;
+            let john = kjv.text(PassageRef { book: 43, chapter: 3, verse: 16 });
+            m.check(john.as_deref().unwrap_or_default())?;
+            Ok(m)
+        });
+        match opened {
+            Ok(m) => {
+                tracing::info!(target: "detect", "search by meaning is ready ({} ms)", start.elapsed().as_millis());
+                Some(Mutex::new(m))
+            }
+            Err(e) => {
+                tracing::error!(target: "detect", "verses are found by words only: {e}");
+                None
+            }
+        }
     }
 }
 
@@ -51,25 +113,46 @@ impl PassageSearch for BibleSearch {
         }
     }
 
-    fn nearest(&self, _text: &str, _k: usize) -> Option<Vec<VectorHit>> {
-        None
+    fn nearest(&self, text: &str, k: usize) -> Option<Vec<VectorHit>> {
+        let meaning = self.meaning.get_or_init(|| self.load_meaning()).as_ref()?;
+        match meaning.lock().unwrap_or_else(PoisonError::into_inner).nearest(text, k) {
+            Ok(near) => Some(near.into_iter().map(|n| VectorHit { verse: n.verse, cosine: n.cosine }).collect()),
+            Err(e) => {
+                tracing::warn!(target: "detect", "search by meaning failed: {e}");
+                None
+            }
+        }
+    }
+
+    fn translations(&self) -> &[TranslationCode] {
+        &self.translations
+    }
+
+    fn rarity(&self) -> &Rarity {
+        self.rarity.get_or_init(|| self.load_rarity())
+    }
+
+    fn prepare(&self) {
+        self.rarity();
+        self.meaning.get_or_init(|| self.load_meaning());
     }
 }
 
 pub fn spawn(search: Box<dyn PassageSearch>, bible: Bible, handle: Desk) -> flume::Sender<ParaphraseJob> {
     let (tx, rx) = flume::bounded::<ParaphraseJob>(QUEUE);
     let spawned = std::thread::Builder::new().name("rhema-search".into()).spawn(move || {
+        if catch_unwind(AssertUnwindSafe(|| search.prepare())).is_err() {
+            tracing::error!(target: "detect", "the verse search could not get ready");
+        }
         for job in rx {
             let found = catch_unwind(AssertUnwindSafe(|| paraphrase::run(&job, &*search, &*bible)));
             let Ok(found) = found else {
                 tracing::error!(target: "detect", "paraphrase search failed on one sentence");
                 continue;
             };
-            if found.is_empty() {
-                continue;
-            }
+            let Some(found) = found else { continue };
             let (run, session) = (job.run, job.session);
-            let batch = found.into_iter().map(|c| card(c, &job.text)).collect();
+            let batch = vec![card(found, &job.text)];
             handle.update(move |s, _| desk::paraphrases(s, run, session, batch));
         }
     });
@@ -80,15 +163,10 @@ pub fn spawn(search: Box<dyn PassageSearch>, bible: Bible, handle: Desk) -> flum
 }
 
 fn card(c: ParaphraseCard, said: &str) -> CardIn {
-    let score = match c.score {
-        ScoreKind::Cosine { cosine } | ScoreKind::Hybrid { cosine: Some(cosine), .. } => {
-            Score::Confidence(desk::thousandths(cosine))
-        }
-        ScoreKind::Keyword | ScoreKind::Hybrid { cosine: None, .. } => Score::Keyword,
-    };
     CardIn {
         passage: Passage::verse(c.verse),
-        score,
+        // Closeness in meaning is not how sure we are: a right verse is often near 0.5 (DET-65).
+        score: Score::Keyword,
         heard: (text::words(said) != text::words(&c.text)).then(|| said.trim().into()),
         reason: Some(wording::reason(c.reason).into()),
     }

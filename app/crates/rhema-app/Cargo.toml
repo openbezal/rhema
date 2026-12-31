@@ -18,6 +18,7 @@ rhema-bible = { workspace = true }
 rhema-core = { workspace = true }
 rhema-detect = { workspace = true }
 rhema-diag = { workspace = true }
+rhema-meaning = { workspace = true }
 rhema-output = { workspace = true }
 rhema-program = { workspace = true }
 rhema-remote = { workspace = true }

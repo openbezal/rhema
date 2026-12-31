@@ -102,7 +102,5 @@ pub fn reason(r: Reason) -> String {
         Reason::ExactVerse => "The whole verse was said".into(),
         Reason::Phrase { n } => format!("{n} words in a row match"),
         Reason::KeyTerms { n } => format!("{n} key words match"),
-        Reason::PassageBeingRead => "In the chapter being read".into(),
-        Reason::Introduced => "Introduced as scripture".into(),
     }
 }

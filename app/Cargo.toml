@@ -20,6 +20,7 @@ serde_json = "1"
 thiserror = "2"
 rhema-core = { path = "crates/rhema-core" }
 rhema-bible = { path = "crates/rhema-bible" }
+rhema-meaning = { path = "crates/rhema-meaning" }
 rhema-detect = { path = "crates/rhema-detect" }
 rhema-audio = { path = "crates/rhema-audio" }
 rhema-songs = { path = "crates/rhema-songs" }
@@ -41,3 +42,9 @@ all = { level = "warn", priority = -1 }
 
 [profile.release]
 debug = "line-tables-only"
+
+# Comparing a sentence with every verse is far too slow without optimisation, even while developing.
+[profile.dev.package.rhema-meaning]
+opt-level = 3
+[profile.dev.package.tokenizers]
+opt-level = 3

@@ -128,6 +128,67 @@ fn rc_145() {
 }
 
 #[test]
+fn everyday_talk_brings_up_nothing() {
+    let mut s = Session::kjv();
+    for (n, said) in [
+        "one two go",
+        "thank you Lord Jesus for this day",
+        "the Lord said to me I want you to know that",
+        "and I said to them this is what God is saying to you",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let p = paras(&s.at(n as u64 * 5_000).say(said));
+        assert!(p.is_empty(), "{said}: {p:?}");
+    }
+}
+
+#[test]
+fn a_quotation_split_in_two_is_still_found() {
+    let mut s = Session::kjv();
+    assert!(paras(&s.at(0).say("for all have sinned")).is_empty());
+    let p = paras(&s.at(3_000).say("and come short of the glory"));
+    assert_eq!(p.first().map(|(r, _)| r.as_str()), Some("ROM 3:23"), "{p:?}");
+}
+
+#[test]
+fn a_chapter_being_explained_is_not_suggested_until_it_is_left() {
+    let mut s = Session::kjv();
+    assert_eq!(d(&s.at(0).say("Romans chapter 3 verse 23")), v(&["ROM 3:23"]));
+    let said = "all have sinned and come short of the glory of God";
+    assert!(paras(&s.at(30_000).say(said)).is_empty());
+    let p = paras(&s.at(600_000).say(said));
+    assert_eq!(p.first().map(|(r, _)| r.as_str()), Some("ROM 3:23"), "{p:?}");
+}
+
+#[test]
+fn closeness_in_meaning_lifts_a_loose_quotation_over_the_bar() {
+    // Retold: too few words match for words alone.
+    let said = "you see he is my shepherd and because of that nothing good is missing";
+    let shepherd = PassageRef { book: 19, chapter: 23, verse: 1 };
+    let bible = FixtureBible::new();
+    let job = || {
+        let mut s = Session::kjv();
+        let t = rhema_detect::Transcript {
+            session: Default::default(),
+            run: Default::default(),
+            utterance: 1,
+            seq: 0,
+            text: said.into(),
+            is_final: true,
+        };
+        s.detector.handle(rhema_detect::Input::Transcript(t)).paraphrase.expect("a job")
+    };
+    let words = FixtureSearch::new(&bible);
+    assert_eq!(paraphrase::run(&job(), &words, &bible), None);
+    let near = FixtureSearch::new(&bible).with_vectors(move |_| vec![VectorHit { verse: shepherd, cosine: 0.8 }]);
+    let card = paraphrase::run(&job(), &near, &bible).expect("a card");
+    assert_eq!(card.verse, shepherd);
+    assert_eq!(card.score, paraphrase::ScoreKind::Cosine { cosine: 0.8 });
+}
+
+#[test]
 fn refs_parse() {
     assert!(parse_ref("JHN 3:16").is_some());
 }
