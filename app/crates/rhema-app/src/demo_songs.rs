@@ -115,6 +115,9 @@ pub fn hymnals(s: &mut AppState) {
     show(s);
     let book = |name: &str, code: &str, songs| rhema_songs::model::Library { id: LibraryId::new(), name: name.into(), code: Some(code.into()), songs };
     s.songs.library.books = vec![book("Harbour Hymns", "HH", 465), book("Sample Book of Praise", "SBK", 260), book("Songs of the Valley Church", "SVC", 620)];
+    let index = Arc::make_mut(&mut s.songs.library.index);
+    // One of the hymns is already there; the counts in the picture add up.
+    (1..465 + 260 + 620).for_each(|n: u32| index.put(&song(&format!("Hymn {n}"), "Sample words", "", Some(&n.to_string()))));
     s.songs.library.hymnals = Some(rhema_songs::hymnals::Have { version: 3, date: "2026-12-31".into() });
     s.songs.search.clear();
     songs::show_shelf(s, Shelf::Hymnals);

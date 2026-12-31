@@ -100,7 +100,7 @@ pub const DEMO_CLOCK: Millis = Millis((32 * 60 + 14) * 1000);
 /// One thing that happened during the demo service.
 enum Event {
     Direct(Passage, u16),
-    Paraphrase(Passage, u16, Option<&'static str>),
+    Paraphrase(Passage, Option<&'static str>),
     Queued(Passage, QueueOrigin),
 }
 
@@ -147,26 +147,26 @@ pub fn seed(s: &mut AppState) {
         (540, Queued(psalm, QueueOrigin::Paraphrase)),
         (360, Direct(verse(49, 2, 8), 920)),
         (240, Queued(verse(58, 11, 1), QueueOrigin::Manual)),
-        (180, Paraphrase(verse(62, 4, 9), 640, None)),
+        (180, Paraphrase(verse(62, 4, 9), Some("God showed us His love when He sent His Son"))),
         (120, Queued(verse(23, 40, 31), QueueOrigin::Direct)),
-        (120, Paraphrase(verse(45, 8, 28), 810, None)),
+        (120, Paraphrase(verse(45, 8, 28), Some("everything is working together for your good"))),
         (120, Direct(verse(43, 3, 16), 970)),
-        (40, Paraphrase(psalm, 860, Some("the Lord is my shepherd, I shall not want"))),
+        (40, Paraphrase(psalm, Some("the Lord is my shepherd, I shall not want"))),
         (2, Direct(verse(1, 1, 9), 960)),
     ] {
         s.now = Millis(DEMO_CLOCK.0 - secs_ago * 1000);
         let card = |passage, score, heard: Option<&str>| CardIn {
             passage,
-            score: Score::Confidence(score),
+            score,
             heard: heard.map(Arc::from),
             reason: None,
         };
         match event {
             Direct(p, score) => {
-                apply(s, Input::DirectCard { card: card(p, score, None), session });
+                apply(s, Input::DirectCard { card: card(p, Score::Confidence(score), None), session });
             }
-            Paraphrase(p, score, heard) => {
-                apply(s, Input::Paraphrases { batch: vec![card(p, score, heard)], session });
+            Paraphrase(p, heard) => {
+                apply(s, Input::Paraphrases { batch: vec![card(p, Score::Keyword, heard)], session });
             }
             Queued(p, origin) => queue_passage(s, p, origin),
         }

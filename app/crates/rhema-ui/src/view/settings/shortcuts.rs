@@ -18,21 +18,19 @@ pub fn view(room: f32, hgt: f32) -> El {
                 .child(note(about)),
         )
     };
-    let [screen, preview, listening, rhema] = GROUPS else {
-        return col();
-    };
+    let [screen, preview, songs, listening, rhema] = GROUPS;
     row()
         .gap(sp::S2)
         .child(column(
             "shortcuts-service",
             "During the service",
-            vec![*screen, *preview],
+            vec![screen, preview, listening],
             "Single keys work when no field is being typed in.",
         ))
         .child(column(
             "shortcuts-rest",
-            "Listening and the rest",
-            vec![*listening, *rhema, BUILDER],
+            "Songs and the rest",
+            vec![songs, rhema, BUILDER],
             "In Settings and Themes only L, B and C change what is on screen.",
         ))
 }

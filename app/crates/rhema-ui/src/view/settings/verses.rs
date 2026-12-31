@@ -54,7 +54,7 @@ fn detection(s: &AppState) -> El {
             ))
             .child(sliding(
                 s,
-                "The most paraphrases the desk lists. The weakest make room for better ones.",
+                "The most paraphrases the desk lists. The ones heard longest ago make room for new ones.",
                 Number {
                     id: KEPT_ID,
                     name: "Paraphrases listed",

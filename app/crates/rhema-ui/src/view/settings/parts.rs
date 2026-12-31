@@ -176,7 +176,7 @@ const CODE_W: f32 = 44.0;
 /// A translation: its code in a column of its own, then its title.
 pub fn code_choice(key: String, code: &str, title: &str, on: bool) -> El {
     let c = if on { NAVE.ink } else { NAVE.soft };
-    let name = row().w(CODE_W).child(text(code.to_owned()).font(ty::BASE_MEDIUM).color(c));
+    let name = row().min_w(CODE_W).child(text(code.to_owned()).font(ty::BASE_MEDIUM).color(c));
     choice_named(key, code, name, title, None, on)
 }
 

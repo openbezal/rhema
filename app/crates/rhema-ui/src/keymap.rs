@@ -8,7 +8,8 @@ use rune::{Key, KeyEvent, Mods, Tx};
 use crate::{AppState, Product, dispatch, escape, outputs, settings, songs, themes, toggle_listening, view};
 
 /// Every binding by what it is for, for the shortcut sheet and Settings (UI-98).
-pub const GROUPS: &[(&str, &[(&str, &str)])] = &[
+/// Settings names every group, so one more here is one more there (the length sees to it).
+pub const GROUPS: [(&str, &[(&str, &str)]); 5] = [
     (
         "On screen",
         &[

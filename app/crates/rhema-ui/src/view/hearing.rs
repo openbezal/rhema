@@ -248,7 +248,7 @@ pub fn queue(s: &AppState, col_h: f32) -> El {
     }
     let body = if q.is_empty() {
         col().px(sp::S4).pt(sp::S1).child(
-            text("Line up verses to show later. Press Q on any verse, or Queue on a detection.")
+            text("Line up verses to show later. Press Q to add the verse in Preview, or + on a verse Rhema heard.")
                 .font(ty::BASE)
                 .color(t.mute)
                 .wrap(),
@@ -310,7 +310,7 @@ pub fn queue(s: &AppState, col_h: f32) -> El {
                             button(None, Some(&icons::X), Variant::Quiet, Size::Small)
                                 .key(format!("queue-{id}-remove"))
                                 .label("Remove")
-                                .help("Remove (Delete)")
+                                .help("Remove")
                                 .on_press(move |s: &mut AppState| {
                                     dispatch(s, Action::QueueRemove(id), OperatorVia::Ui);
                                 }),
