@@ -74,13 +74,6 @@ pub enum Product {
     Songs,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum SearchMode {
-    #[default]
-    Keyword,
-    Ai,
-}
-
 /// A question the operator must answer before an action applies (`Outcome::NeedsConfirm`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Confirm {
@@ -120,7 +113,6 @@ impl Reveal {
 pub struct UiState {
     pub product: Product,
     pub search: TextEdit,
-    pub search_mode: SearchMode,
     /// The chapter the Bible list shows; follows Preview until the operator browses.
     pub browse: Option<(u8, u16)>,
     /// Keyword hits replacing the chapter (UI-70).

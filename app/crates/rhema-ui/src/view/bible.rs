@@ -1,4 +1,4 @@
-//! Column 3: the Bible (UI-67–81): translation picker, Keyword | AI search, reference field,
+//! Column 3: the Bible (UI-67–81): translation picker, search field,
 //! chapter stepping and the verse list.
 
 use rhema_core::{Action, OperatorVia, Passage, PassageRef, QueueOrigin, TranslationCode};
@@ -8,7 +8,7 @@ use super::widgets::{Size, Variant, button, disabled, grow, switch, zone, zone_h
 use crate::keymap::SEARCH_KEY;
 use crate::theme::{NAVE, h, r, sp, ty};
 use crate::{
-    AppState, SearchMode, browse_chapter, dispatch, icons, pick, present, queue_passage,
+    AppState, browse_chapter, dispatch, icons, pick, present, queue_passage,
     shown_chapter, submit_search,
 };
 
@@ -62,47 +62,6 @@ pub fn panel(s: &AppState, width: f32) -> El {
 
     let (book, chapter) = shown_chapter(s);
     let last = rhema_core::canon::book(book).map_or(1, |b| b.chapters);
-    let mode_seg = |label: &'static str, glyph: &'static rune::Icon, m: SearchMode| {
-        let on = s.ui.search_mode == m;
-        let mut it = row()
-            .key(format!("mode-{}", label.to_lowercase().replace(' ', "-")))
-            .role("tab")
-            .checked(on)
-            .label(label)
-            .h(h::SEGMENT)
-            .px(11.0)
-            .gap(6.0)
-            .radius(r::SM)
-            .items_center()
-            .hover_group()
-            .child(
-                icon(glyph, sp::ICON)
-                    .color(if on { t.ink } else { t.mute })
-                    .group_color(if on { t.ink } else { t.soft }),
-            )
-            .child(
-                text(label)
-                    .font(ty::SMALL_BUTTON)
-                    .color(if on { t.ink } else { t.mute })
-                    .group_color(if on { t.ink } else { t.soft }),
-            )
-            .on_press(move |s: &mut AppState| s.ui.search_mode = m);
-        if on {
-            it = it.fill(t.raise).box_shadow(rune::Shadow {
-                x: 0.0,
-                y: 1.0,
-                blur: 2.0,
-                spread: 0.0,
-                color: t.seg_shadow,
-                inset: false,
-            });
-        }
-        if m == SearchMode::Ai {
-            // No meaning index on this computer yet (UI table: AI search unavailable).
-            it = disabled(it).help("AI search isn't set up on this computer");
-        }
-        it
-    };
     let field = text_input(&s.ui.search, ty::BASE_MEDIUM)
         .key(SEARCH_KEY)
         .label("Reference or words")
@@ -157,14 +116,6 @@ pub fn panel(s: &AppState, width: f32) -> El {
         .gap(6.0)
         .px(sp::S4)
         .pb(sp::S2)
-        .child(
-            row()
-                .padding(3.0)
-                .radius(r::MD)
-                .fill(t.well)
-                .child(mode_seg("Keyword", &icons::TEXT, SearchMode::Keyword))
-                .child(mode_seg("AI search", &icons::SPARK, SearchMode::Ai)),
-        )
         .child(search)
         .child(step(
             &icons::LEFT,
@@ -314,7 +265,7 @@ fn results(s: &AppState, hits: &[PassageRef]) -> El {
         let q = s.ui.search.text.trim().to_owned();
         return col().px(sp::S4).child(
             text(format!(
-                "No verses match \u{201c}{q}\u{201d}. Try fewer words or switch to AI search."
+                "No verses match \u{201c}{q}\u{201d}. Try fewer words."
             ))
             .font(ty::BASE)
             .color(t.mute)
@@ -337,10 +288,7 @@ fn results(s: &AppState, hits: &[PassageRef]) -> El {
             .radius(r::MD)
             .hover_fill(t.zone2)
             .child(
-                row()
-                    .gap(sp::S2)
-                    .child(text(s.label(p)).font(ty::BASE_STRONG).color(t.ink))
-                    .child(text("Keyword").font(ty::META).color(t.mute)),
+                text(s.label(p)).font(ty::BASE_STRONG).color(t.ink),
             )
             .child(text(v).font(ty::SCRIPTURE_LIST).color(t.soft).wrap())
             .on_press(move |s: &mut AppState| {
