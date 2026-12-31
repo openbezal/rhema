@@ -35,7 +35,11 @@ fn output_menu(s: &AppState) -> El {
     let mut m = menu("output-menu").absolute(sp::S2, sp::ZONE_HEADER - sp::S1).w(300.0);
     for o in &s.outputs.settings.outputs {
         let id = o.id;
-        let about = if o.shows(s.outputs.desk) { s.outputs.status_line(id) } else { does_not_show(s).to_owned() };
+        let about = match s.outputs.settings.page_of(id) {
+            Some(page) if page != s.outputs.desk => if page == Desk::Songs { "Used for songs" } else { "Used for the Bible" }.to_owned(),
+            _ if o.shows(s.outputs.desk) => s.outputs.status_line(id),
+            _ => does_not_show(s).to_owned(),
+        };
         m = m.child(choice(format!("output-pick-{}", id.0), "menuitemradio", &o.name, Some(about), shown == Some(id)).on_press(move |s: &mut AppState| outputs::set_monitor(s, id)));
     }
     m.child(choice("output-menu-edit".into(), "menuitem", "Set up outputs…", None, false).on_press(|s: &mut AppState| outputs::open(s, None)))
@@ -84,7 +88,10 @@ fn not_showing(s: &AppState) -> Option<El> {
 /// What the output shown on this page has on it.
 fn live_here(s: &AppState) -> &Live {
     match s.outputs.monitored() {
-        Some(o) => s.core.live_on(o.bible, o.songs),
+        Some(o) => match s.outputs.settings.page_of(o.id) {
+            Some(page) => s.core.live_on(page == Desk::Bible, page == Desk::Songs),
+            None => s.core.live_on(o.bible, o.songs),
+        },
         None => s.core.live_on(s.outputs.desk == Desk::Bible, s.outputs.desk == Desk::Songs),
     }
 }

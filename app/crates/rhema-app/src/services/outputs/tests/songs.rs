@@ -116,3 +116,36 @@ fn changing_one_theme_in_outputs_or_themes_leaves_the_other() {
     let off = d.rt.state.outputs.settings.main().map(|m| OutputSpec { bible: false, songs: false, ..m.clone() }).unwrap();
     assert!(d.rt.state.outputs.settings.problem(&off).is_some());
 }
+
+/// Two outputs left as they are made, for both; only the output picked on each page differs.
+#[test]
+fn picking_a_different_output_on_each_page_keeps_them_apart() {
+    let made = |id, name| OutputSpec { see_through: true, ..ndi(id, name, theme::LOWER_THIRDS) };
+    let mut d = desk_with(with(vec![made(1, "Shared"), made(2, "Bible"), made(3, "Songs")]), true);
+    d.on_air();
+    let empty = |d: &Desk, n: &str| d.net.last(n).is_some_and(|s| s.pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 0));
+    let words = |d: &Desk, n: &str| d.net.last(n).map(|s| s.pixels.clone());
+    d.go_to(Product::Bible);
+    d.update(|s| desk::set_monitor(s, OutputId(2)));
+    d.go_to(Product::Songs);
+    d.update(|s| desk::set_monitor(s, OutputId(3)));
+    d.go_to(Product::Bible);
+    d.act(Action::PresentPassage(john(16)));
+    d.until("the verse is not on the songs output", |d| !empty(d, "Bible") && !empty(d, "Shared") && empty(d, "Songs"));
+    let verse = words(&d, "Bible");
+    d.sing("Sing with me");
+    d.until("the song", |d| !empty(d, "Songs") && words(d, "Shared") == words(d, "Songs"));
+    assert_eq!(words(&d, "Bible"), verse, "the verse stays");
+    let song = words(&d, "Songs");
+    d.go_to(Product::Bible);
+    d.act(Action::PresentPassage(john(17)));
+    d.until("another verse", |d| words(d, "Bible") != verse);
+    d.act(Action::Clear);
+    d.until("no verse", |d| empty(d, "Bible"));
+    assert_eq!(words(&d, "Songs"), song, "the song stays through a new verse and a Clear");
+    // The same output on both pages: it is for both again.
+    d.go_to(Product::Songs);
+    d.update(|s| desk::set_monitor(s, OutputId(2)));
+    d.act(Action::PresentPreview);
+    d.until("the song is there too", |d| !empty(d, "Bible"));
+}

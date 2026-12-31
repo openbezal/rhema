@@ -59,7 +59,8 @@ fn details(s: &AppState, o: &OutputSpec) -> String {
 /// "Classic Dark", "Bible: Classic Dark · Songs: Lower Thirds", "Songs only: Lower Thirds".
 fn looks(s: &AppState, o: &OutputSpec) -> String {
     let theme = |what| s.outputs.theme_name(o.theme_for(what));
-    match (o.bible, o.songs) {
+    let page = s.outputs.settings.page_of(o.id);
+    match page.map_or((o.bible, o.songs), |p| (p == Desk::Bible, p == Desk::Songs)) {
         (true, false) => format!("Bible only: {}", theme(Desk::Bible)),
         (false, true) => format!("Songs only: {}", theme(Desk::Songs)),
         _ if o.theme_for(Desk::Bible) == o.theme_for(Desk::Songs) => theme(Desk::Bible).to_string(),

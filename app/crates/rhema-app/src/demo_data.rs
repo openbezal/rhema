@@ -266,13 +266,14 @@ fn summary() -> Dialog {
     ])
 }
 
-/// A verse on the outputs for the Bible, and a song on the one for songs.
+/// A verse on the output picked on the Bible page, and a song on the one picked on the Songs page.
 fn outputs_apart(s: &mut AppState) {
     demo::seed(s);
-    s.outputs.settings.outputs.iter_mut().for_each(|o| (o.bible, o.songs) = (o.id.0 != 3, o.id.0 == 3));
-    let settings = s.outputs.settings.clone();
+    let mut settings = s.outputs.settings.clone();
+    settings.set_monitor(rhema_core::Desk::Bible, OutputId(1));
+    settings.set_monitor(rhema_core::Desk::Songs, OutputId(3));
     rhema_ui::outputs::load(s, settings);
-    let shows = rhema_core::OutputsShow { bible_alone: true, songs_alone: true, both: false };
+    let shows = rhema_core::OutputsShow { bible_alone: true, songs_alone: true, both: true };
     rhema_ui::apply(s, rhema_core::Input::OutputsShow(shows));
     rhema_ui::present(s, Passage { book: 43, chapter: 3, start: 16, end: 16 });
     crate::demo_songs::show(s);

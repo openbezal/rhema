@@ -867,9 +867,11 @@ fn an_output_for_both_shows_the_newest_and_the_rest_keep_theirs() {
     sing(&mut c, &b, 1);
     assert!(c.live_on(true, true).is_song());
     assert!(c.live_on(true, false).is_verse());
-    // Auto would put a verse over the song on the shared output.
+    // Auto changes the verse where only verses go, and leaves the song on the shared output.
     act(&mut c, &b, Action::AutoSet(true));
-    assert_ne!(detect_now(&mut c, &b, j(3, 18)), Outcome::Applied);
+    assert_eq!(detect_now(&mut c, &b, j(3, 18)), Outcome::Applied);
+    assert_eq!(c.live_passage(), Some(j(3, 18)));
+    assert!(c.live_on(true, true).is_song());
     // Following the singing does not take the shared output back from a verse put up since.
     act(&mut c, &b, Action::PresentPassage(j(3, 17)));
     act(&mut c, &b, Action::SongFollowSet(true));
@@ -877,8 +879,10 @@ fn an_output_for_both_shows_the_newest_and_the_rest_keep_theirs() {
     assert_eq!(c.apply(Input::SongHeard { slide: CueKey("s2".into()), seen }, &b).0, Outcome::Applied);
     assert!(c.live_on(true, true).is_verse());
     assert_eq!(slide(&c), Some(2));
+    // Clear is for the page in front here too. The shared output does not go back to the song.
     act(&mut c, &b, Action::Clear);
-    assert_eq!((c.live_passage(), slide(&c)), (None, None), "Clear takes everything off");
+    assert_eq!((c.live_passage(), slide(&c)), (None, Some(2)));
+    assert!(c.live_on(true, true).is_cleared());
     act(&mut c, &b, Action::Restore);
     assert_eq!((c.live_passage(), slide(&c)), (Some(j(3, 17)), Some(2)));
     assert!(c.live_on(true, true).is_verse());

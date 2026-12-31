@@ -180,7 +180,12 @@ impl Core {
     pub(super) fn present(&mut self, p: Passage, by_operator: bool, bible: &dyn VerseLookup) -> Outcome {
         match self.resolve(p, bible) {
             Some(content) => {
-                self.commit(content, by_operator);
+                if !by_operator && self.song().is_some() {
+                    // It leaves a song on the outputs that show both.
+                    self.replace(content, by_operator);
+                } else {
+                    self.commit(content, by_operator);
+                }
                 if by_operator {
                     // Showing a verse means seeing it: Black must not keep hiding it (UI-30a).
                     self.black = false;
@@ -225,7 +230,13 @@ impl Core {
         let desk = if matches!(content, LiveContent::Song(_)) { Desk::Songs } else { Desk::Bible };
         let rev = self.next_rev();
         match &mut self.other {
-            Some(o) if desk != self.shown => *o = Live { rev, content, by_operator },
+            Some(o) if desk != self.shown => {
+                *o = Live { rev, content, by_operator };
+                match desk {
+                    Desk::Bible => (self.verse_before, self.explicit_clear) = (None, false),
+                    Desk::Songs => self.song_before = None,
+                }
+            }
             _ => self.commit(content, by_operator),
         }
     }

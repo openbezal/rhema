@@ -194,6 +194,31 @@ impl OutputSettings {
         };
         chosen.and_then(|id| self.get(id)).or_else(|| self.main_for(on))
     }
+    /// The page an output belongs to, once the operator has picked different outputs on the Bible
+    /// page and the Songs page: each then shows only its own page's words (OUT-67).
+    pub fn page_of(&self, id: OutputId) -> Option<Desk> {
+        if self.monitor.is_none() && self.song_monitor.is_none() {
+            return None;
+        }
+        let (bible, songs) = (self.monitored(Desk::Bible)?, self.monitored(Desk::Songs)?);
+        if bible.id == songs.id || !bible.shows(Desk::Bible) || !songs.shows(Desk::Songs) {
+            None
+        } else if id == bible.id {
+            Some(Desk::Bible)
+        } else {
+            (id == songs.id).then_some(Desk::Songs)
+        }
+    }
+    /// The settings as the outputs follow them: with those that belong to a page showing only that.
+    pub fn in_use(&self) -> Self {
+        let mut used = self.clone();
+        for o in &mut used.outputs {
+            if let Some(page) = self.page_of(o.id) {
+                (o.bible, o.songs) = (page == Desk::Bible, page == Desk::Songs);
+            }
+        }
+        used
+    }
     pub fn set_monitor(&mut self, on: Desk, id: OutputId) {
         match on {
             Desk::Bible => self.monitor = Some(id),
@@ -447,7 +472,17 @@ mod tests {
         s.set_monitor(Desk::Songs, OutputId(1));
         assert_eq!((s.monitored(Desk::Bible).unwrap().id, s.monitored(Desk::Songs).unwrap().id), (OutputId(2), OutputId(1)));
 
-        let none = OutputSpec { bible: false, ..hall(&s) };
+        // Different outputs on the two pages: each is for its own page, until they are the same.
+        let flags = |s: &OutputSettings| s.in_use().outputs.iter().map(|o| (o.bible, o.songs)).collect::<Vec<_>>();
+        for o in &mut s.outputs {
+            (o.bible, o.songs) = (true, true);
+        }
+        assert_eq!(flags(&s), [(false, true), (true, false)]);
+        assert_eq!(s.in_use().in_use(), s.in_use());
+        s.set_monitor(Desk::Songs, OutputId(2));
+        assert_eq!(flags(&s), [(true, true), (true, true)]);
+
+        let none = OutputSpec { bible: false, songs: false, ..hall(&s) };
         assert!(s.problem(&none).unwrap().contains("Bible or songs"));
     }
 

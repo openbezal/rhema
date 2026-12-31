@@ -320,6 +320,7 @@ impl OutputsHandle {
 
 impl OutputsControl for OutputsHandle {
     fn apply(&mut self, settings: &OutputSettings) {
+        let settings = &settings.in_use();
         let old = std::mem::replace(&mut self.settings, settings.clone());
         // Windows first: one that is turned off leaves the screen before its picture stops.
         self.screens.step(settings);

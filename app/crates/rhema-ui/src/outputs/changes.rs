@@ -130,7 +130,8 @@ pub fn retry(s: &mut AppState, id: Option<OutputId>) {
     }
 }
 
-/// Which output the Main output panel of this page shows (UI-82). The outputs themselves do not change.
+/// Which output the Main output panel of this page shows (UI-82). Different ones on the two
+/// pages keep the Bible and songs apart (OUT-67).
 pub fn set_monitor(s: &mut AppState, id: OutputId) {
     s.outputs.menu_open = false;
     s.outputs.settings.set_monitor(s.outputs.desk, id);
@@ -139,6 +140,10 @@ pub fn set_monitor(s: &mut AppState, id: OutputId) {
         c.apply(&o.settings);
     }
     save_settings(s);
+    let name = |what| s.outputs.settings.monitored(what).map(|o| o.name.clone()).unwrap_or_default();
+    if s.outputs.settings.page_of(id).is_some() {
+        s.toast(format!("Verses go to {}, songs go to {}", name(Desk::Bible), name(Desk::Songs)));
+    }
 }
 
 /// Turn off every screen output that covers the Rhema window (⇧Esc). `false` if none does.

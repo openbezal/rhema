@@ -200,9 +200,9 @@ impl OutputsShow {
     fn alone(self, desk: Desk) -> bool {
         if desk == Desk::Bible { self.bible_alone } else { self.songs_alone }
     }
-    /// The Bible and songs never share an output, so neither can take the other's place.
+    /// The Bible and songs each have an output of their own, so each page works by itself.
     pub fn apart(self) -> bool {
-        self.bible_alone && self.songs_alone && !self.both
+        self.bible_alone && self.songs_alone
     }
 }
 

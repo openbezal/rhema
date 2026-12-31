@@ -74,7 +74,7 @@ pub fn main_theme_id(s: &AppState) -> String {
 
 /// The outputs drawing with theme `id`, by name.
 pub fn used_by(s: &AppState, id: &str) -> Vec<String> {
-    let all = &s.outputs.settings;
+    let all = &s.outputs.settings.in_use();
     let mut order: Vec<&OutputSpec> = all.outputs.iter().collect();
     order.sort_by_key(|o| !o.main);
     order

@@ -200,13 +200,15 @@ impl Outputs {
 
     /// Which outputs that are on are for the Bible, songs or both (OUT-68).
     fn shows(&self) -> OutputsShow {
-        let any = |bible, songs| self.settings.outputs.iter().any(|o| o.enabled && (o.bible, o.songs) == (bible, songs));
+        let used = self.settings.in_use();
+        let any = |bible, songs| used.outputs.iter().any(|o| o.enabled && (o.bible, o.songs) == (bible, songs));
         OutputsShow { bible_alone: any(true, false), songs_alone: any(false, true), both: any(true, true) }
     }
 
     /// Outputs are on, but none of them shows what this page is for.
     pub fn none_shows_this(&self) -> bool {
-        let mut on = self.settings.outputs.iter().filter(|o| o.enabled).peekable();
+        let used = self.settings.in_use();
+        let mut on = used.outputs.iter().filter(|o| o.enabled).peekable();
         on.peek().is_some() && !on.any(|o| o.shows(self.desk))
     }
 

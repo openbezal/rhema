@@ -136,6 +136,14 @@ fn shows(s: &AppState, e: &OutputSpec) -> El {
         Desk::Bible => ("Show Bible verses here", "Verses do not change this output."),
         Desk::Songs => ("Show songs here", "Songs do not change this output."),
     };
+    if let Some(page) = s.outputs.settings.page_of(e.id).filter(|p| *p != what) {
+        let to = s.outputs.settings.monitored(what).map(|o| o.name.clone()).unwrap_or_default();
+        let why = match page {
+            Desk::Bible => format!("Songs go to {to}, picked on the Songs page. This output shows only the Bible."),
+            Desk::Songs => format!("Verses go to {to}, picked on the Bible page. This output shows only songs."),
+        };
+        return col().gap(sp::S2).child(tabs).child(note(&why));
+    }
     let on = e.shows(what);
     let turn = row().h(h::BUTTON).gap(sp::S2).items_center().child(text(label).font(ty::BASE_MEDIUM).color(t.ink)).child(grow()).child(
         switch("output-shows", if on { "On" } else { "Off" }, on).on_press(move |s: &mut AppState| {
