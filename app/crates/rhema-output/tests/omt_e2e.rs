@@ -1,6 +1,6 @@
 //! End-to-end OMT: compositor → paced sender → OMT → receiver in one process. The second test
-//! needs the official libraries (`libomt` with `libvmx` beside it):
-//! `RHEMA_OMT_RUNTIME=/path/to/libomt.dylib cargo test -p rhema-output --test omt_e2e -- --include-ignored --nocapture`
+//! uses `sdk/omt/macos`, or the `libomt` file named by `RHEMA_OMT_RUNTIME`:
+//! `cargo test -p rhema-output --test omt_e2e -- --include-ignored --nocapture`
 
 mod common;
 
@@ -13,6 +13,11 @@ use rhema_output::{AlphaMode, FrameRate, OutputConfig, OutputId, OutputService, 
 use rhema_program::theme;
 
 const SIZE: (u32, u32) = (1280, 720);
+
+fn runtime() -> LoadOptions {
+    let repo = || std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../sdk/omt/macos/libomt.dylib");
+    LoadOptions { explicit: Some(std::env::var_os("RHEMA_OMT_RUNTIME").map_or_else(repo, Into::into)), ..LoadOptions::default() }
+}
 
 /// The next frame of present revision `rev`.
 fn frame_of(rx: &mut Receiver, rev: &str) -> ReceivedFrame {
@@ -46,14 +51,14 @@ fn a_missing_runtime_is_shown_on_the_output_and_nothing_else_breaks() {
 #[test]
 #[ignore = "needs the OMT runtime and a network stack; run explicitly"]
 fn the_received_picture_is_the_composited_one() {
-    let rt = loader::load(&LoadOptions::default()).expect("OMT runtime (set RHEMA_OMT_RUNTIME)");
+    let rt = loader::load(&runtime()).expect("OMT runtime");
     let name = format!("Rhema OMT e2e {}", std::process::id());
     // The library adds the computer's name; ask it for the full one.
     let address = Sender::create(rt, &name).unwrap().address();
 
     let svc = OutputService::start(ServiceOptions::default()).unwrap();
     let see_through = |cfg| OutputConfig { theme: theme::LOWER_THIRDS.into(), ..cfg };
-    svc.configure(OutputId(1), see_through(OutputConfig::omt(&name, FrameRate::Fps30, SIZE.0, SIZE.1, LoadOptions::default()))).unwrap();
+    svc.configure(OutputId(1), see_through(OutputConfig::omt(&name, FrameRate::Fps30, SIZE.0, SIZE.1, runtime()))).unwrap();
     svc.configure(OutputId(2), see_through(OutputConfig::tap(SIZE.0, SIZE.1, AlphaMode::Straight))).unwrap();
     svc.submit(john(1));
     let mut rx = Receiver::connect(rt, &address).unwrap();

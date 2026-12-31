@@ -272,6 +272,17 @@ mod tests {
     }
 
     #[test]
+    fn the_files_kept_in_the_repo_are_the_official_ones() {
+        let folder = match (cfg!(target_os = "macos"), cfg!(target_arch = "aarch64")) {
+            (true, _) => "macos",
+            (false, true) => "windows-arm64",
+            (false, false) => "windows",
+        };
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../sdk/omt").join(folder);
+        assert!(OFFICIAL.is_none() || is_official(&dir.join(library_names().0), &dir.join(library_names().1)));
+    }
+
+    #[test]
     fn a_missing_runtime_is_an_error_that_lists_every_path() {
         let e = load_uncached(&opts(Path::new("/definitely/not/here")), &|_| None).unwrap_err();
         assert_eq!(e.tried.len(), 3);

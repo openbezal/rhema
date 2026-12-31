@@ -1,18 +1,23 @@
 //! The real thing over OMT: the desk presents a verse, and a receiver on this machine sees it, then
 //! the Clear; quitting ends the feed and OMT itself. Sends only a clearly named test source.
-//! `RHEMA_OMT_RUNTIME=/path/to/libomt.dylib cargo test -p rhema-app omt_e2e -- --ignored --nocapture`
+//! `cargo test -p rhema-app omt_e2e -- --ignored --nocapture`
 
 use rhema_omt::{OmtError, Receiver, Sender, loader};
 use rhema_output::metadata_attr;
 
 use super::*;
 
+fn runtime() -> rhema_omt::LoadOptions {
+    let repo = || std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../sdk/omt/macos/libomt.dylib");
+    rhema_omt::LoadOptions { explicit: Some(std::env::var_os("RHEMA_OMT_RUNTIME").map_or_else(repo, Into::into)), ..rhema_omt::LoadOptions::default() }
+}
+
 const SOURCE: &str = "Rhema App Test OMT (safe to ignore)";
 
 #[test]
 #[ignore = "needs the OMT runtime and a network stack; run explicitly"]
 fn a_verse_and_its_clear_reach_a_real_omt_receiver_and_quitting_ends_it() {
-    let rt = loader::load(&Default::default()).expect("OMT runtime (set RHEMA_OMT_RUNTIME)");
+    let rt = loader::load(&runtime()).expect("OMT runtime");
     // The library adds the computer's name; ask it for the full one.
     let address = Sender::create(rt, SOURCE).unwrap().address();
     let feed = OutputSpec { see_through: true, kind: OutputKind::Omt, ..ndi(1, SOURCE, theme::LOWER_THIRDS) };

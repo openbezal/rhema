@@ -1,10 +1,15 @@
-//! Sends known frames through the real OMT runtime and receives them in the same process. Needs
-//! the official libraries (`libomt` with `libvmx` beside it):
-//! `RHEMA_OMT_RUNTIME=/path/to/libomt.dylib cargo test -p rhema-omt --test loopback -- --ignored --nocapture`
+//! Sends known frames through the real OMT runtime and receives them in the same process. Uses
+//! `sdk/omt/macos`, or the `libomt` file named by `RHEMA_OMT_RUNTIME`:
+//! `cargo test -p rhema-omt --test loopback -- --ignored --nocapture`
 
 use std::time::{Duration, Instant};
 
 use rhema_omt::{Alpha, LoadOptions, OmtError, ReceivedFrame, Receiver, Sender, VideoFrame, loader, sources};
+
+fn runtime() -> LoadOptions {
+    let repo = || std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../sdk/omt/macos/libomt.dylib");
+    LoadOptions { explicit: Some(std::env::var_os("RHEMA_OMT_RUNTIME").map_or_else(repo, Into::into)), ..LoadOptions::default() }
+}
 
 const W: u32 = 1280;
 const H: u32 = 720;
@@ -44,7 +49,7 @@ fn round_trip(tx: &mut Sender, rx: &mut Receiver, alpha: Alpha) -> ReceivedFrame
 #[test]
 #[ignore = "needs the OMT runtime and a network stack; run explicitly"]
 fn half_transparent_frames_come_back_with_size_colour_and_alpha() {
-    let rt = loader::load(&LoadOptions::default()).expect("OMT runtime (set RHEMA_OMT_RUNTIME)");
+    let rt = loader::load(&runtime()).expect("OMT runtime");
     let mut tx = Sender::create(rt, &format!("Rhema OMT test {}", std::process::id())).unwrap();
     let address = tx.address();
     assert!(address.contains("Rhema OMT test"), "{address}");
