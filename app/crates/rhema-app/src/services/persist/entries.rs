@@ -140,7 +140,7 @@ pub enum OnScreen {
 pub type Shown = Option<OnScreen>;
 
 pub fn shown(core: &Core) -> Shown {
-    match &core.live.content {
+    match &core.on_screen().content {
         LiveContent::Scripture { passage, primary, .. } if core.on_air && !core.black => {
             Some(OnScreen::Verse(primary.clone(), *passage))
         }
@@ -160,7 +160,7 @@ pub fn live(core: &Core, shown: &Shown) -> (EventKind, Value) {
         let e = LiveLogEntry { at, action: LiveAction::Present, reference: Some(r), end, song: None, clear_mode: None };
         return (EventKind::LivePresent, json(&e));
     }
-    let clear_mode = match &core.live.content {
+    let clear_mode = match &core.on_screen().content {
         _ if core.black => Some("black"),
         LiveContent::Cleared(ClearMode::Transparent) => Some("transparent"),
         LiveContent::Cleared(ClearMode::Black) => Some("black"),

@@ -14,13 +14,13 @@ impl Core {
             if !allowed {
                 return Outcome::NoOp("automatic input is off for this");
             }
-            if presents && self.live.by_operator && self.explicit_clear {
+            if presents && self.explicit_clear {
                 return Outcome::NoOp("operator cleared the screen");
             }
             if (presents || browses) && self.is_singing() {
                 return Outcome::NoOp("following the singing");
             }
-            if presents && self.live_song().is_some() {
+            if presents && self.song_in_the_way() {
                 return Outcome::NoOp("a song is on screen");
             }
         }
@@ -32,22 +32,7 @@ impl Core {
                 self.black = !self.black;
                 Outcome::Applied
             }
-            Clear => {
-                if matches!(self.live.content, LiveContent::Cleared(m) if m == self.clear_mode) {
-                    return Outcome::NoOp("already cleared");
-                }
-                // Changing only the clear mode keeps the verse that was there before.
-                if let Some(p) = self.live_passage() {
-                    self.before_clear = Some(BeforeClear::Passage(p));
-                    self.before_clear_page = self.page_asked();
-                } else if let Some(cue) = self.live_song() {
-                    self.before_clear = Some(BeforeClear::Song(cue.clone()));
-                    self.songs.cleared_at = self.now;
-                }
-                self.commit(LiveContent::Cleared(self.clear_mode), op);
-                self.explicit_clear = true;
-                Outcome::Applied
-            }
+            Clear => self.clear(source == Source::Operator(OperatorVia::Remote)),
             ClearModeSet(m) => {
                 self.clear_mode = m;
                 Outcome::Applied
@@ -79,22 +64,7 @@ impl Core {
                 None => Outcome::NoOp("nothing in Preview"),
             },
             PresentPassage(p) => self.present(p, op, bible),
-            Restore => {
-                let p = match self.before_clear.clone() {
-                    None => return Outcome::NoOp("nothing was cleared"),
-                    Some(BeforeClear::Song(cue)) => {
-                        self.show_song(cue);
-                        return Outcome::Applied;
-                    }
-                    Some(BeforeClear::Passage(p)) => p,
-                };
-                let page = self.before_clear_page;
-                let out = self.present(p, op, bible);
-                if out == Outcome::Applied {
-                    self.begin_at_page(page);
-                }
-                out
-            }
+            Restore => self.restore(source == Source::Operator(OperatorVia::Remote), bible),
             // A spoken "next verse" means the verse, so only the operator steps through pages.
             VerseNext | VersePrev if op && self.step_page(action == VerseNext) => Outcome::Applied,
             VerseNext | VersePrev => {
@@ -319,11 +289,14 @@ impl Core {
                 self.queue_start = false;
                 self.preview = None;
                 self.preview_rev += 1;
-                if !matches!(self.live.content, LiveContent::Cleared(_)) {
-                    self.commit(LiveContent::Cleared(ClearMode::Background), true);
+                if self.up().any(|l| !l.is_cleared()) {
+                    let empty = |rev| Live { rev, content: LiveContent::Cleared(ClearMode::Background), by_operator: true };
+                    let rev = self.next_rev();
+                    self.other = self.other.take().map(|_| empty(rev));
+                    self.live = empty(self.next_rev());
                 }
                 self.explicit_clear = false;
-                self.before_clear = None;
+                (self.verse_before, self.song_before) = (None, None);
                 self.songs.last = None;
                 self.effects.push(Effect::SessionReset(self.session));
                 Outcome::Applied

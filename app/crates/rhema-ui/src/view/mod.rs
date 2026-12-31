@@ -207,8 +207,7 @@ fn top_bar(s: &AppState, lead: f32) -> El {
                 dispatch(s, action.clone(), OperatorVia::Ui);
             })
     };
-    let cleared =
-        matches!(s.core.live.content, rhema_core::LiveContent::Cleared(_)) && s.core.live.rev.0 > 0;
+    let cleared = s.core.shows_cleared();
     let state = row()
         .key("state-group")
         .gap(sp::S2)
@@ -226,13 +225,14 @@ fn top_bar(s: &AppState, lead: f32) -> El {
             "Clear",
             &icons::ERASER,
             cleared,
-            if s.core.before_clear.is_some() {
-                "Bring the verse back"
-            } else {
-                "Clear the text, keep the background (C)"
+            match (cleared && s.core.can_restore(), s.core.shows.apart().then_some(s.core.desk)) {
+                (true, _) => "Bring the words back",
+                (false, None) => "Clear the text, keep the background (C)",
+                (false, Some(rhema_core::Desk::Bible)) => "Clear the verse and leave the song (C)",
+                (false, Some(rhema_core::Desk::Songs)) => "Clear the song and leave the verse (C)",
             },
             // Only this button restores: C and Esc always mean "take it off".
-            if cleared && s.core.before_clear.is_some() { Action::Restore } else { Action::Clear },
+            if cleared && s.core.can_restore() { Action::Restore } else { Action::Clear },
         ));
 
     row()

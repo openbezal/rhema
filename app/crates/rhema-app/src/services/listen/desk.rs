@@ -58,9 +58,10 @@ pub fn heard(s: &mut AppState, run: RunId, session: SessionRev, segment: Segment
     if apply(s, input) != Outcome::Applied {
         return;
     }
-    let before = s.core.live.rev;
+    let slide = |s: &AppState| s.core.song().map(|l| l.rev);
+    let before = slide(s);
     rhema_ui::songs::heard(s, &segment, is_final);
-    if s.core.live.rev != before {
+    if slide(s) != before {
         let slide = s.core.live_song().map_or(0, |c| c.number);
         tracing::info!(target: "listen", "the singing brought slide {slide} at {:.1} s", segment.end_ms as f64 / 1000.0);
     }

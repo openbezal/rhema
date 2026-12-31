@@ -133,8 +133,8 @@ fn shows(s: &AppState, e: &OutputSpec) -> El {
     let what = s.outputs.editing_for;
     let tabs = segments("output-for", "Settings for", &["Bible", "Songs"], Some((what == Desk::Songs) as usize), |s, i| s.outputs.editing_for = if i == 1 { Desk::Songs } else { Desk::Bible });
     let (label, off) = match what {
-        Desk::Bible => ("Show Bible verses here", "This output stays clear while a verse is on screen."),
-        Desk::Songs => ("Show songs here", "This output stays clear while a song is on screen."),
+        Desk::Bible => ("Show Bible verses here", "Verses do not change this output."),
+        Desk::Songs => ("Show songs here", "Songs do not change this output."),
     };
     let on = e.shows(what);
     let turn = row().h(h::BUTTON).gap(sp::S2).items_center().child(text(label).font(ty::BASE_MEDIUM).color(t.ink)).child(grow()).child(

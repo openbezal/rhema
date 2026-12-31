@@ -83,7 +83,7 @@ impl Sample {
         let content = self.content();
         let (w, h) = (FRAME.0 as u32, FRAME.1 as u32);
         let pages = Pagination::compute(&content, theme, w, h, &RuneMeasurer);
-        let state = ProgramState { live: Live { rev: PresentRev(1), content, by_operator: true }, on_air: true, black: false, desk: rhema_core::Desk::Bible };
+        let state = ProgramState { live: Live { rev: PresentRev(1), content, by_operator: true }, on_air: true, black: false, desk: rhema_core::Desk::Bible, other: None };
         // A see-through theme is for a keyed output, where Clear shows nothing at all.
         let look = if matches!(theme.background, Background::Transparent) { LookSpec::keyed(w, h) } else { LookSpec::opaque(w, h) };
         let mut scene = ProgramScene::derive(&state, theme, &look, pages.as_ref(), page);

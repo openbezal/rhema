@@ -415,7 +415,7 @@ mod tests {
                 let content = song(words, caption);
                 let p = Pagination::compute(&content, &theme, 1920, 1080, &m).unwrap();
                 assert_eq!((p.pages(), &*p.primary[0].text), (1, words), "{}", theme.id);
-                let state = ProgramState { live: Live { rev: PresentRev(1), content, by_operator: true }, on_air: true, black: false, desk: rhema_core::Desk::Bible };
+                let state = ProgramState { live: Live { rev: PresentRev(1), content, by_operator: true }, on_air: true, black: false, desk: rhema_core::Desk::Bible, other: None };
                 let l = layout::layout(&ProgramScene::derive(&state, &theme, &LookSpec::keyed(1920, 1080), Some(&p), 3), &m);
                 let words = l.primary.unwrap();
                 assert!(l.reference.is_none() && l.reference_plate.is_none());
@@ -424,7 +424,7 @@ mod tests {
             }
             let blank = song("", None);
             assert!(Pagination::compute(&blank, &theme, 1920, 1080, &m).is_none());
-            let state = ProgramState { live: Live { rev: PresentRev(1), content: blank, by_operator: true }, on_air: true, black: false, desk: rhema_core::Desk::Bible };
+            let state = ProgramState { live: Live { rev: PresentRev(1), content: blank, by_operator: true }, on_air: true, black: false, desk: rhema_core::Desk::Bible, other: None };
             let s = ProgramScene::compose(&state, &theme, &LookSpec::opaque(1920, 1080), 0, &m);
             assert!(s.text.is_none() && s.backdrop == Backdrop::Theme);
         }
@@ -437,7 +437,7 @@ mod tests {
     fn each_output_splits_for_itself_and_stays_on_its_last_part() {
         let m = MonoMeasurer;
         let content = single(8, JOHN_3_16);
-        let state = ProgramState { live: Live { rev: PresentRev(1), content: content.clone(), by_operator: true }, on_air: true, black: false, desk: rhema_core::Desk::Bible };
+        let state = ProgramState { live: Live { rev: PresentRev(1), content: content.clone(), by_operator: true }, on_air: true, black: false, desk: rhema_core::Desk::Bible, other: None };
         let full = (Arc::new(Theme::classic_dark()), LookSpec::opaque(1920, 1080));
         let lower = (Arc::new(Theme::lower_thirds()), LookSpec::keyed(1920, 1080));
         let parts = |l: &(Arc<Theme>, LookSpec)| Pagination::compute(&content, &l.0, l.1.width, l.1.height, &m).unwrap();
@@ -488,7 +488,7 @@ mod tests {
                         let words = |pages: &[PageText]| pages.iter().map(|pg| pg.text.split_ascii_whitespace().count()).sum::<usize>();
                         assert_eq!(words(&p.primary), verses as usize * ESTHER_8_9.split_ascii_whitespace().count(), "{what}: primary words");
                         assert_eq!(words(sec), verses as usize * ESTHER_8_9_YOR.split_ascii_whitespace().count(), "{what}: secondary words");
-                        let state = ProgramState { live: Live { rev: PresentRev(1), content, by_operator: true }, on_air: true, black: false, desk: rhema_core::Desk::Bible };
+                        let state = ProgramState { live: Live { rev: PresentRev(1), content, by_operator: true }, on_air: true, black: false, desk: rhema_core::Desk::Bible, other: None };
                         let theme = Arc::new(theme.clone());
                         for page in 0..p.pages() {
                             let scene = ProgramScene::derive(&state, &theme, &LookSpec::opaque(w, h), Some(&p), page);

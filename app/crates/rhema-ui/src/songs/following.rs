@@ -65,7 +65,7 @@ fn catch_up(s: &mut AppState) {
         s.songs.following = None;
         return;
     };
-    let (now, live) = (s.now.0, (s.core.live.rev, s.core.live.by_operator));
+    let (now, live) = (s.now.0, s.core.song().map_or((PresentRev(0), true), |l| (l.rev, l.by_operator)));
     match &mut s.songs.following {
         Some(f) if Arc::ptr_eq(&f.song, &song) || f.song == song => {
             f.song = song;
@@ -95,7 +95,7 @@ pub fn heard(s: &mut AppState, segment: &Segment, is_final: bool) {
     let Some(f) = &mut s.songs.following else { return };
     let Some(m) = f.follower.heard(segment.utterance, &segment.text, is_final, (segment.start_ms, segment.end_ms), now) else { return };
     let Some(slide) = f.song.get(m.slide).map(|c| c.key.clone()) else { return };
-    let seen = s.core.live.rev;
+    let Some(seen) = s.core.song().map(|l| l.rev) else { return };
     if apply(s, Input::SongHeard { slide, seen }) == Outcome::Applied
         && let Some(f) = &mut s.songs.following
     {

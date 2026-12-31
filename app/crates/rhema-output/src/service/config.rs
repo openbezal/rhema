@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-use rhema_core::{Desk, OutputId};
+use rhema_core::{Desk, Live, ProgramState, OutputId};
 use rhema_ndi::{AlphaMode, FrameRate};
 use rhema_program::KeyedBlack;
 
@@ -62,6 +62,13 @@ impl Default for Uses {
 }
 
 impl Uses {
+    /// Whose words this output shows now: the newest it is for (OUT-68).
+    pub(crate) fn desk(&self, state: &ProgramState) -> Desk {
+        state.desk_for(self.bible, self.songs)
+    }
+    pub(crate) fn live<'a>(&self, state: &'a ProgramState) -> &'a Live {
+        state.live_of(self.desk(state))
+    }
     /// The theme to draw with while `what` is Live, and whether its words are shown at all. An
     /// output that does not show them looks as it does when it is clear.
     pub(crate) fn pick<'a>(&'a self, theme: &'a str, what: Desk) -> (&'a str, bool) {

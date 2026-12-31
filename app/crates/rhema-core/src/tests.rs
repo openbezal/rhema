@@ -128,11 +128,11 @@ fn clear_remembers_what_it_took_off() {
     let (b, mut c) = (Fake::new(), Core::new(kjv()));
     act(&mut c, &b, Action::PresentPassage(j(3, 16)));
     act(&mut c, &b, Action::Clear);
-    assert_eq!(c.before_clear, Some(BeforeClear::Passage(j(3, 16))));
+    assert!(c.shows_cleared() && c.can_restore());
     act(&mut c, &b, Action::Clear);
     assert_eq!(c.live_passage(), None, "Clear twice still means clear");
     act(&mut c, &b, Action::PresentPassage(j(3, 17)));
-    assert_eq!(c.before_clear, None);
+    assert!(!c.can_restore());
 }
 
 #[test]
@@ -786,4 +786,128 @@ fn a_failed_start_and_a_quick_restart_leave_listening_right() {
     c.apply(Input::RunStarted(RunId(2)), &b);
     c.apply(Input::RunEnded(RunId(2)), &b);
     assert!(!c.listening, "a run that ends by itself does");
+}
+
+/// One output for the Bible alone, one for songs alone, and whether one shows both.
+fn two_outputs(c: &mut Core, b: &Fake, both: bool) {
+    c.apply(Input::OutputsShow(OutputsShow { bible_alone: true, songs_alone: true, both }), b);
+    let cue = |n: u16| SongCue {
+        key: CueKey(format!("s{n}").into()),
+        item: 0,
+        chip: n,
+        title: "Song".into(),
+        group: "Verse".into(),
+        words: "La la".into(),
+        caption: None,
+        number: n,
+        total: 2,
+        sung: true,
+    };
+    c.apply(Input::SongRun { run: [cue(1), cue(2)].into(), preview: None }, b);
+}
+fn sing(c: &mut Core, b: &Fake, n: u16) {
+    assert_eq!(act(c, b, Action::SongPresent(CueKey(format!("s{n}").into()))).0, Outcome::Applied);
+}
+fn slide(c: &Core) -> Option<u16> {
+    c.live_song().map(|s| s.number)
+}
+
+#[test]
+fn a_verse_and_a_song_stay_up_on_outputs_of_their_own() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    two_outputs(&mut c, &b, false);
+    act(&mut c, &b, Action::PresentPassage(j(3, 16)));
+    sing(&mut c, &b, 1);
+    assert_eq!((c.live_passage(), slide(&c)), (Some(j(3, 16)), Some(1)));
+    act(&mut c, &b, Action::VerseNext);
+    act(&mut c, &b, Action::SongNext);
+    assert_eq!((c.live_passage(), slide(&c)), (Some(j(3, 17)), Some(2)));
+    // Auto may show a verse: it is not in the way of the song.
+    act(&mut c, &b, Action::AutoSet(true));
+    assert_eq!(detect_now(&mut c, &b, j(3, 18)), Outcome::Applied);
+    assert_eq!((c.live_passage(), slide(&c)), (Some(j(3, 18)), Some(2)));
+    let p = c.program();
+    assert!(p.live_of(p.desk_for(true, false)).is_verse());
+    assert!(p.live_of(p.desk_for(false, true)).is_song());
+}
+
+#[test]
+fn clear_is_for_the_page_in_front_while_outputs_are_apart() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    two_outputs(&mut c, &b, false);
+    act(&mut c, &b, Action::PresentPassage(j(3, 16)));
+    assert!(!c.shows_cleared());
+    sing(&mut c, &b, 1);
+    act(&mut c, &b, Action::Clear);
+    assert_eq!((c.live_passage(), slide(&c)), (None, Some(1)));
+    assert!(c.shows_cleared() && c.can_restore());
+    assert!(matches!(act(&mut c, &b, Action::Clear).0, Outcome::NoOp(_)), "the song is left alone");
+    c.apply(Input::DeskShown(Desk::Songs), &b);
+    assert!(!c.shows_cleared());
+    act(&mut c, &b, Action::Clear);
+    assert_eq!(slide(&c), None);
+    act(&mut c, &b, Action::Restore);
+    assert_eq!((c.live_passage(), slide(&c)), (None, Some(1)));
+    c.apply(Input::DeskShown(Desk::Bible), &b);
+    act(&mut c, &b, Action::Restore);
+    assert_eq!((c.live_passage(), slide(&c)), (Some(j(3, 16)), Some(1)));
+    // A remote control is on no page: it clears everything, and brings it all back.
+    let remote = |c: &mut Core, action| c.apply(Input::Action { action, source: Source::Operator(OperatorVia::Remote) }, &b).0;
+    remote(&mut c, Action::Clear);
+    assert_eq!((c.live_passage(), slide(&c)), (None, None));
+    remote(&mut c, Action::Restore);
+    assert_eq!((c.live_passage(), slide(&c)), (Some(j(3, 16)), Some(1)));
+}
+
+#[test]
+fn an_output_for_both_shows_the_newest_and_the_rest_keep_theirs() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    two_outputs(&mut c, &b, true);
+    act(&mut c, &b, Action::PresentPassage(j(3, 16)));
+    sing(&mut c, &b, 1);
+    assert!(c.live_on(true, true).is_song());
+    assert!(c.live_on(true, false).is_verse());
+    // Auto would put a verse over the song on the shared output.
+    act(&mut c, &b, Action::AutoSet(true));
+    assert_ne!(detect_now(&mut c, &b, j(3, 18)), Outcome::Applied);
+    // Following the singing does not take the shared output back from a verse put up since.
+    act(&mut c, &b, Action::PresentPassage(j(3, 17)));
+    act(&mut c, &b, Action::SongFollowSet(true));
+    let seen = c.song().map(|l| l.rev).unwrap();
+    assert_eq!(c.apply(Input::SongHeard { slide: CueKey("s2".into()), seen }, &b).0, Outcome::Applied);
+    assert!(c.live_on(true, true).is_verse());
+    assert_eq!(slide(&c), Some(2));
+    act(&mut c, &b, Action::Clear);
+    assert_eq!((c.live_passage(), slide(&c)), (None, None), "Clear takes everything off");
+    act(&mut c, &b, Action::Restore);
+    assert_eq!((c.live_passage(), slide(&c)), (Some(j(3, 17)), Some(2)));
+    assert!(c.live_on(true, true).is_verse());
+}
+
+#[test]
+fn without_an_output_of_its_own_a_verse_goes_when_a_song_comes() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    two_outputs(&mut c, &b, false);
+    act(&mut c, &b, Action::PresentPassage(j(3, 16)));
+    sing(&mut c, &b, 1);
+    c.apply(Input::OutputsShow(OutputsShow::default()), &b);
+    assert_eq!((c.live_passage(), slide(&c)), (None, Some(1)));
+    act(&mut c, &b, Action::PresentPassage(j(3, 17)));
+    assert_eq!((c.live_passage(), slide(&c)), (Some(j(3, 17)), None));
+}
+
+#[test]
+fn a_long_verse_steps_through_its_parts_beside_a_song() {
+    let (b, mut c) = (Fake::new(), Core::new(kjv()));
+    two_outputs(&mut c, &b, false);
+    act(&mut c, &b, Action::PresentPassage(j(3, 16)));
+    sing(&mut c, &b, 1);
+    let rev = c.verse_rev();
+    c.apply(Input::LivePages { rev, count: 2 }, &b);
+    act(&mut c, &b, Action::VerseNext);
+    assert_eq!((c.live_passage(), c.live_page()), (Some(j(3, 16)), (1, 2)));
+    sing(&mut c, &b, 2);
+    assert_eq!(c.live_page(), (1, 2), "a new slide leaves the verse where it is");
+    act(&mut c, &b, Action::VerseNext);
+    assert_eq!((c.live_passage(), slide(&c)), (Some(j(3, 17)), Some(2)));
 }

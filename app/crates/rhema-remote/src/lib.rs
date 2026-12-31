@@ -80,7 +80,7 @@ impl RemoteRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteReply {
     pub outcome: Outcome,
-    /// `Core.live.rev` after the apply.
+    /// The newest revision after the apply.
     pub live_revision: u64,
 }
 

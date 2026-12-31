@@ -56,13 +56,17 @@ pub struct LookKey {
 }
 
 impl LookKey {
-    /// What this output shows of `state`: without the words, if they are not for it.
+    /// What this output shows of `state`: the newest it is for, or no words (OUT-68).
     fn state<'a>(&self, state: &'a ProgramState) -> Cow<'a, ProgramState> {
-        if self.shown || matches!(state.live.content, LiveContent::Cleared(_)) {
-            return Cow::Borrowed(state);
+        let live = self.live(state);
+        if self.shown || live.is_cleared() {
+            return if live == &state.live { Cow::Borrowed(state) } else { Cow::Owned(ProgramState { live: live.clone(), ..state.clone() }) };
         }
         let live = Live { content: LiveContent::Cleared(ClearMode::Transparent), ..state.live.clone() };
         Cow::Owned(ProgramState { live, ..state.clone() })
+    }
+    fn live<'a>(&self, state: &'a ProgramState) -> &'a Live {
+        self.of.1.live(state)
     }
     fn spec(&self) -> LookSpec {
         LookSpec { width: self.width, height: self.height, keyed: self.alpha.is_keyed(), keyed_black: self.keyed_black, stamp: self.stamp }
@@ -138,13 +142,13 @@ impl Shared {
     }
     /// How `theme` splits what is Live at this size (OUT-07). Measured once per verse, on the
     /// thread that asks first.
-    fn split(&self, state: &ProgramState, theme: &Theme, width: u32, height: u32) -> Option<Arc<Pagination>> {
-        let rev = state.live.rev;
+    fn split(&self, live: &Live, theme: &Theme, width: u32, height: u32) -> Option<Arc<Pagination>> {
+        let rev = live.rev;
         let key = SplitKey { rev, theme: theme.id.clone(), theme_rev: theme.rev, width, height };
         if let Some(known) = self.splits.lock().get(&key) {
             return known.clone();
         }
-        let split = Pagination::compute(&state.live.content, theme, width, height, &RuneMeasurer).map(Arc::new);
+        let split = Pagination::compute(&live.content, theme, width, height, &RuneMeasurer).map(Arc::new);
         let mut g = self.splits.lock();
         // A slow picture of an earlier verse may still be on its way.
         g.retain(|k, _| k.rev.0 + 8 > rev.0);
@@ -154,9 +158,9 @@ impl Shared {
     /// The theme of an output that looks like this, and how it splits what is Live. `None` if it
     /// is not shown there.
     fn split_for(&self, want: &Desired, l: &PartLook) -> Option<(Arc<Theme>, Arc<Pagination>)> {
-        let (theme, shown) = l.uses.pick(&l.theme, want.state.desk);
+        let (theme, shown) = l.uses.pick(&l.theme, l.uses.desk(&want.state));
         let theme = self.theme(want, theme);
-        let split = if shown { self.split(&want.state, &theme, l.width, l.height) } else { None };
+        let split = if shown { self.split(l.uses.live(&want.state), &theme, l.width, l.height) } else { None };
         split.map(|s| (theme, s))
     }
 
@@ -175,13 +179,13 @@ impl Shared {
         let want = self.mail.latest();
         let split = catch_unwind(AssertUnwindSafe(|| self.split_for(&want, look))).ok().flatten()?.1;
         let (primary, secondary) = split.word_ends();
-        Some((want.state.live.rev, WordEnds { primary, secondary }))
+        Some((want.state.verse().rev, WordEnds { primary, secondary }))
     }
 
     fn count(&self, want: &Desired, looks: &[(OutputId, PartLook)]) -> Parts {
         let count = |l: &PartLook| catch_unwind(AssertUnwindSafe(|| self.split_for(want, l))).ok().flatten().map_or(1, |p| p.1.pages());
         let by_output = looks.iter().map(|(id, l)| (*id, count(l).min(usize::from(u16::MAX)) as u16)).collect();
-        Parts { rev: want.state.live.rev, by_output }
+        Parts { rev: want.state.verse().rev, by_output }
     }
 
     pub fn parts(&self) -> Parts {
@@ -229,7 +233,7 @@ impl Shared {
         self.stats.renders.fetch_add(1, Relaxed);
         self.stats.last_render_us.store(render_us as u64, Relaxed);
         self.stats.frame_rev.fetch_max(rev, Relaxed);
-        let present_rev = want.state.live.rev;
+        let present_rev = key.live(&want.state).rev;
         Arc::new(Frame {
             look,
             rev: FrameRev(rev),
@@ -341,7 +345,7 @@ struct Compositor {
 
 /// After a restart nothing is on air: outputs open in Clear (OUT-65).
 pub fn initial_state() -> ProgramState {
-    ProgramState { live: Live { rev: PresentRev(0), content: LiveContent::Cleared(ClearMode::Transparent), by_operator: true }, on_air: false, black: false, desk: rhema_core::Desk::Bible }
+    ProgramState { live: Live { rev: PresentRev(0), content: LiveContent::Cleared(ClearMode::Transparent), by_operator: true }, on_air: false, black: false, desk: rhema_core::Desk::Bible, other: None }
 }
 
 /// Why a draw produced nothing usable.
@@ -481,13 +485,14 @@ impl Compositor {
         let mut todo: Vec<(LookKey, ProgramScene, Todo)> = Vec::new();
         let text_free = want.is_text_free();
         // Every output shows the same step; one with fewer parts stays on its last (OUT-08).
-        let step = if want.page.0 == want.state.live.rev { want.page.1 } else { 0 };
         for key in want.looks() {
             if !want.themes.contains_key(&key.theme) && !text_free {
                 problem = Some(Problem::PlainTheme);
             }
             let theme = self.shared.theme(want, &key.theme);
-            let parts = if text_free || !key.shown { None } else { self.shared.split(&want.state, &theme, key.width, key.height) };
+            let live = key.live(&want.state);
+            let step = if want.page.0 == live.rev { want.page.1 } else { 0 };
+            let parts = if text_free || !key.shown { None } else { self.shared.split(live, &theme, key.width, key.height) };
             let mut scene = ProgramScene::derive(&key.state(&want.state), &theme, &key.spec(), parts.as_deref(), step);
             scene.image = self.films.background(&self.shared, want, &scene);
             let last = self.looks.get(&key).and_then(|l| l.last.as_ref());

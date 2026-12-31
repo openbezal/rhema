@@ -48,6 +48,16 @@ pub const SCENES: &[Scene] = &[
         rhema_ui::present(s, Passage { book: 43, chapter: 3, start: 16, end: 16 });
         rhema_ui::outputs::open(s, Some(OutputId(2)));
     }),
+    ("outputs-apart", |s| {
+        outputs_apart(s);
+        rhema_ui::outputs::open(s, Some(OutputId(1)));
+    }),
+    ("bible-apart", |s| {
+        outputs_apart(s);
+        s.ui.product = rhema_ui::Product::Bible;
+        rhema_ui::songs::show_desk(s);
+    }),
+    ("songs-apart", outputs_apart),
     ("outputs-songs", |s| {
         s.outputs.settings.outputs.iter_mut().for_each(|o| match o.id.0 {
             1 => o.set_theme(rhema_core::Desk::Songs, rhema_program::theme::MODERN_LIGHT.into()),
@@ -254,4 +264,16 @@ fn summary() -> Dialog {
         line("Translation", "Choose it in the next step", SummaryKind::Skipped),
         line("Outputs", "Set up displays and NDI again in Outputs", SummaryKind::Skipped),
     ])
+}
+
+/// A verse on the outputs for the Bible, and a song on the one for songs.
+fn outputs_apart(s: &mut AppState) {
+    demo::seed(s);
+    s.outputs.settings.outputs.iter_mut().for_each(|o| (o.bible, o.songs) = (o.id.0 != 3, o.id.0 == 3));
+    let settings = s.outputs.settings.clone();
+    rhema_ui::outputs::load(s, settings);
+    let shows = rhema_core::OutputsShow { bible_alone: true, songs_alone: true, both: false };
+    rhema_ui::apply(s, rhema_core::Input::OutputsShow(shows));
+    rhema_ui::present(s, Passage { book: 43, chapter: 3, start: 16, end: 16 });
+    crate::demo_songs::show(s);
 }

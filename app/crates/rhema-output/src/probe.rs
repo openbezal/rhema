@@ -192,7 +192,7 @@ fn verse_state(rev: u64) -> Arc<ProgramState> {
         },
         on_air: true,
         black: false,
-        desk: rhema_core::Desk::Bible,
+        desk: rhema_core::Desk::Bible, other: None,
     })
 }
 
@@ -232,7 +232,7 @@ pub fn self_test(rt: &'static NdiRuntime, opts: &SelfTest) -> Result<Report, Str
         live: Live { rev: PresentRev(clear_rev), content: LiveContent::Cleared(ClearMode::Black), by_operator: true },
         on_air: true,
         black: false,
-        desk: rhema_core::Desk::Bible,
+        desk: rhema_core::Desk::Bible, other: None,
     }));
     std::thread::sleep(Duration::from_millis(1000));
     let render_us_last = svc.compositor().last_render_us;

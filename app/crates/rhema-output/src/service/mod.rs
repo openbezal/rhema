@@ -143,7 +143,7 @@ impl OutputService {
     fn push_state(&self, state: Arc<ProgramState>, trace: u64, part: Option<usize>) {
         self.shared.mail.change(|w| {
             if let Some(p) = part {
-                w.page = (state.live.rev, p);
+                w.page = (state.verse().rev, p);
             }
             w.state = state;
             w.trace = trace;
@@ -156,7 +156,7 @@ impl OutputService {
     /// on its last (OUT-08). Ignored once Live moves on.
     pub fn set_page(&self, rev: PresentRev, page: usize) {
         self.shared.mail.change(|w| {
-            if rev >= w.state.live.rev {
+            if rev >= w.state.verse().rev {
                 w.page = (rev, page);
             }
         });

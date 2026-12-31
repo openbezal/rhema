@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use rhema_core::{ClearMode, Desk, DisplayKey, Input, Live, LiveContent, Millis, OutputId, OutputKind, OutputSettings, OutputSpec, OutputState, Passage, PresentRev, ProgramState, SongCue, TranslationCode};
+use rhema_core::{OutputsShow, ClearMode, Desk, DisplayKey, Input, Live, LiveContent, Millis, OutputId, OutputKind, OutputSettings, OutputSpec, OutputState, Passage, PresentRev, ProgramState, SongCue, TranslationCode};
 use rhema_program::Theme;
 use rune::{Pixels, TextEdit};
 
@@ -196,6 +196,12 @@ impl Outputs {
     /// The output the Main output panel shows on this page.
     pub fn monitored(&self) -> Option<&OutputSpec> {
         self.settings.monitored(self.desk)
+    }
+
+    /// Which outputs that are on are for the Bible, songs or both (OUT-68).
+    fn shows(&self) -> OutputsShow {
+        let any = |bible, songs| self.settings.outputs.iter().any(|o| o.enabled && (o.bible, o.songs) == (bible, songs));
+        OutputsShow { bible_alone: any(true, false), songs_alone: any(false, true), both: any(true, true) }
     }
 
     /// Outputs are on, but none of them shows what this page is for.
@@ -394,6 +400,10 @@ pub fn set_theme(s: &mut AppState, what: Desk, name: &str) {
 
 /// Take in news from the service, and keep Preview's picture up to date. Part of `rhema_ui::poll`.
 pub(crate) fn poll(s: &mut AppState) -> bool {
+    let shows = s.outputs.shows();
+    if s.core.shows != shows {
+        crate::apply(s, Input::OutputsShow(shows));
+    }
     // Settings is a panel with the desk still in sight around it.
     let desk = !s.themes.is_open();
     let watched = (desk, desk && !s.outputs.open);
@@ -484,7 +494,7 @@ fn sync_preview(s: &mut AppState) -> bool {
     o.preview_rev += 1;
     let live = Live { rev: PresentRev(o.preview_rev), content, by_operator: true };
     if let Some(c) = &mut o.control {
-        c.preview(Arc::new(ProgramState { live, on_air: true, black: false, desk: s.core.desk }));
+        c.preview(Arc::new(ProgramState { live, on_air: true, black: false, desk: s.core.desk, other: None }));
     }
     true
 }

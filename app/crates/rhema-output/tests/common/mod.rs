@@ -22,7 +22,7 @@ pub fn words(rev: u64, text: &str) -> Arc<ProgramState> {
         },
         on_air: true,
         black: false,
-        desk: rhema_core::Desk::Bible,
+        desk: rhema_core::Desk::Bible, other: None,
     })
 }
 
@@ -31,7 +31,7 @@ pub fn john(rev: u64) -> Arc<ProgramState> {
 }
 
 pub fn cleared(rev: u64, mode: ClearMode) -> Arc<ProgramState> {
-    Arc::new(ProgramState { live: Live { rev: PresentRev(rev), content: LiveContent::Cleared(mode), by_operator: true }, on_air: true, black: false, desk: rhema_core::Desk::Bible })
+    Arc::new(ProgramState { live: Live { rev: PresentRev(rev), content: LiveContent::Cleared(mode), by_operator: true }, on_air: true, black: false, desk: rhema_core::Desk::Bible, other: None })
 }
 
 pub fn black(state: &ProgramState) -> Arc<ProgramState> {

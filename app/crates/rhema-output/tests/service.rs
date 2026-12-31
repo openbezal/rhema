@@ -24,12 +24,12 @@ fn john(rev: u64) -> Arc<ProgramState> {
         },
         on_air: true,
         black: false,
-        desk: rhema_core::Desk::Bible,
+        desk: rhema_core::Desk::Bible, other: None,
     })
 }
 
 fn cleared(rev: u64, mode: ClearMode) -> Arc<ProgramState> {
-    Arc::new(ProgramState { live: Live { rev: PresentRev(rev), content: LiveContent::Cleared(mode), by_operator: true }, on_air: true, black: false, desk: rhema_core::Desk::Bible })
+    Arc::new(ProgramState { live: Live { rev: PresentRev(rev), content: LiveContent::Cleared(mode), by_operator: true }, on_air: true, black: false, desk: rhema_core::Desk::Bible, other: None })
 }
 
 fn wait_for<T>(timeout: Duration, mut f: impl FnMut() -> Option<T>) -> T {
@@ -229,7 +229,7 @@ const ESTHER_8_9: &str = "Then were the king's scribes called at that time in th
 fn esther(rev: u64) -> Arc<ProgramState> {
     let v = PassageRef::new(17, 8, 9).unwrap();
     let content = LiveContent::Scripture { passage: Passage::verse(v), primary: TranslationCode::new("KJV").unwrap(), secondary: None, verses: vec![LiveVerse { verse: v, primary: ESTHER_8_9.into(), secondary: None }] };
-    Arc::new(ProgramState { live: Live { rev: PresentRev(rev), content, by_operator: true }, on_air: true, black: false, desk: rhema_core::Desk::Bible })
+    Arc::new(ProgramState { live: Live { rev: PresentRev(rev), content, by_operator: true }, on_air: true, black: false, desk: rhema_core::Desk::Bible, other: None })
 }
 
 /// OUT-07, OUT-08: each output splits for itself and all share one step. An output that has

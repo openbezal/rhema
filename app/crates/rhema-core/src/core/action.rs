@@ -120,6 +120,8 @@ pub enum Input {
     Confirmed(Action),
     /// Facts about outputs the reducer needs for preconditions (pushed by the output service).
     OutputsAvailable(bool),
+    /// What the outputs that are on are set to show.
+    OutputsShow(OutputsShow),
     /// A direct reference card (shown even when Auto is off).
     DirectCard { card: CardIn, session: SessionRev },
     /// A card first shown on a partial that the final did not confirm.

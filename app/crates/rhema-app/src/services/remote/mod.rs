@@ -146,7 +146,7 @@ pub fn apply(s: &mut AppState, req: RemoteRequest) {
         said,
     });
     if let Some(outcome) = outcome {
-        req.respond(RemoteReply { outcome, live_revision: s.core.live.rev.0 });
+        req.respond(RemoteReply { outcome, live_revision: s.core.seen().live.0 });
     }
 }
 

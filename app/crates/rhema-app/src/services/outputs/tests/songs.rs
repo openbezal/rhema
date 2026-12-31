@@ -68,9 +68,21 @@ fn an_output_can_be_for_songs_only_or_for_the_bible_only() {
     d.act(Action::PresentPassage(john(16)));
     d.until("only the first has the verse", |d| !empty(d, "Bible") && empty(d, "Songs"));
     d.sing("Sing with me");
-    d.until("only the second has the song", |d| empty(d, "Bible") && !empty(d, "Songs"));
+    d.until("each has its own", |d| !empty(d, "Bible") && !empty(d, "Songs"));
+    // Clear on the Songs page takes off the song and leaves the verse, and the other way round.
+    d.act(Action::Clear);
+    d.until("the song is gone", |d| !empty(d, "Bible") && empty(d, "Songs"));
+    d.act(Action::Restore);
+    d.until("the song is back", |d| !empty(d, "Bible") && !empty(d, "Songs"));
+    d.go_to(Product::Bible);
+    d.act(Action::Clear);
+    d.until("the verse is gone", |d| empty(d, "Bible") && !empty(d, "Songs"));
     d.act(Action::PresentPassage(john(17)));
-    d.until("the verse is back", |d| !empty(d, "Bible") && empty(d, "Songs"));
+    d.until("both again", |d| !empty(d, "Bible") && !empty(d, "Songs"));
+    d.act(Action::Black);
+    d.until("Black is for all", |d| !d.net.last("Songs").is_some_and(|s| s.pixels.as_chunks::<4>().0.iter().any(|p| p[..3] != [0; 3])));
+    d.act(Action::Black);
+    d.go_to(Product::Songs);
 
     // Each page looks at the output that shows its words, until the operator picks another.
     let shown = |d: &Desk| d.rt.state.outputs.monitored().map(|o| o.id);

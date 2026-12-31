@@ -3,7 +3,7 @@
 //! The monitors show the compositor's own frames: Main output is the very picture the chosen
 //! output sends, and Preview is the staged verse drawn the same way.
 
-use rhema_core::{Action, ClearMode, Desk, LiveContent, OperatorVia, OutputState};
+use rhema_core::{Live, Action, ClearMode, Desk, LiveContent, OperatorVia, OutputState};
 use rune::{El, Pixels, ScrollSpec, col, el, icon, row, text};
 
 use super::outputs::{picture, status_colour};
@@ -81,10 +81,19 @@ fn not_showing(s: &AppState) -> Option<El> {
     )
 }
 
+/// What the output shown on this page has on it.
+fn live_here(s: &AppState) -> &Live {
+    match s.outputs.monitored() {
+        Some(o) => s.core.live_on(o.bible, o.songs),
+        None => s.core.live_on(s.outputs.desk == Desk::Bible, s.outputs.desk == Desk::Songs),
+    }
+}
+
 pub fn main_output(s: &AppState, col_w: f32) -> El {
     let t = &*NAVE;
     let core = &s.core;
-    let cleared = matches!(core.live.content, LiveContent::Cleared(_));
+    let live = live_here(s);
+    let cleared = live.is_cleared();
     let badge = if core.black {
         row()
             .gap(6.0)
@@ -152,9 +161,9 @@ pub fn main_output(s: &AppState, col_w: f32) -> El {
     let on_songs = s.ui.product == Product::Songs;
     let middle = if let [name, ..] = cut_off[..] {
         text(if cut_off.len() == 1 { format!("Words cut off on {name}") } else { format!("Words cut off on {} outputs", cut_off.len()) }).color(t.warn)
-    } else if let Some(cue) = core.live_song() {
+    } else if let LiveContent::Song(cue) = &live.content {
         text(format!("{} of {}", cue.number, cue.total)).color(t.soft)
-    } else if let Some(line) = s.outputs.part_line((page, pages)) {
+    } else if let Some(line) = s.outputs.part_line((page, pages)).filter(|_| live.is_verse()) {
         text(line).color(t.soft)
     } else {
         text("")
@@ -196,7 +205,7 @@ pub fn main_output(s: &AppState, col_w: f32) -> El {
                 }),
         );
     // The big picture's own part, which stays on its last while another output goes on.
-    let own = shown.filter(|_| pages > 1).and_then(|o| s.outputs.parts.at(o.id, page)).filter(|p| p.1 > 1);
+    let own = shown.filter(|_| pages > 1 && live.is_verse()).and_then(|o| s.outputs.parts.at(o.id, page)).filter(|p| p.1 > 1);
     let mut pic = monitor("monitor-main", px, col_w, own.map(|(p, n)| format!("{}/{n}", p + 1)), over);
     if live_on_screen {
         pic = pic.outline(2.0, 0.0, t.live);
@@ -372,8 +381,9 @@ pub fn live_display(s: &AppState) -> El {
     let body = if core.black {
         state_line("Black")
     } else {
-        match &core.live.content {
-            LiveContent::Cleared(_) if core.live.rev.0 == 0 => state_line("Nothing on screen"),
+        let live = live_here(s);
+        match &live.content {
+            LiveContent::Cleared(_) if live.rev.0 == 0 => state_line("Nothing on screen"),
             LiveContent::Cleared(ClearMode::Black) => state_line("Cleared to black"),
             LiveContent::Cleared(_) => state_line("Cleared — background only"),
             LiveContent::Song(cue) => {
@@ -436,7 +446,7 @@ pub fn live_display(s: &AppState) -> El {
                                 None => el(),
                             }),
                     );
-                let split = s.outputs.split_of(core.live.rev);
+                let split = s.outputs.split_of(live.rev);
                 let page = usize::from(core.live_page().0);
                 let mut first = PartMarks::new(split.map(|e| &*e.primary), page);
                 let mut second = PartMarks::new(split.and_then(|e| e.secondary.as_deref()), page);

@@ -79,7 +79,7 @@ impl<O: OutputSink> EffectSink for Runner<O> {
             _ => None,
         });
         let new = effects.iter().rev().find_map(|e| match e {
-            Effect::Render(p) => Some(p.live.rev),
+            Effect::Render(p) => Some(p.verse().rev),
             _ => None,
         });
         for e in effects {
@@ -91,7 +91,7 @@ impl<O: OutputSink> EffectSink for Runner<O> {
             }
             match e {
                 Effect::Render(p) => {
-                    let part = begins_with.filter(|b| b.0 == p.live.rev).map(|b| b.1);
+                    let part = begins_with.filter(|b| b.0 == p.verse().rev).map(|b| b.1);
                     self.output.render(p, part);
                 }
                 Effect::Page { rev, page } if new != Some(rev) => self.output.part(rev, page),

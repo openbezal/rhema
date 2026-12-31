@@ -22,7 +22,7 @@ mod songs;
 pub use action::{Action, Effect, Input, Outcome};
 pub use resolve::verified_texts;
 pub use restore::{Preferences, SavedCard, SavedSession};
-pub use songs::{BeforeClear, CueKey, Desk, SongCue, SongDesk};
+pub use songs::{CueKey, Desk, SongCue, SongDesk};
 
 /// Read-only verse access, implemented by `rhema-bible::VerseStore`.
 pub trait VerseLookup {
@@ -143,6 +143,67 @@ pub struct ProgramState {
     /// Whose settings the outputs use: those for the Bible or those for songs. After a Clear it
     /// stays what it was, so that only the words go.
     pub desk: Desk,
+    /// What the other page put up, for the outputs that show only that (OUT-68).
+    pub other: Option<Live>,
+}
+
+impl ProgramState {
+    /// Whose words an output with these settings shows: the newest it is set for.
+    pub fn desk_for(&self, bible: bool, songs: bool) -> Desk {
+        turned_to(self.desk, self.other.is_some(), bible, songs)
+    }
+    /// What `desk` put up.
+    pub fn live_of(&self, desk: Desk) -> &Live {
+        self.other.as_ref().filter(|_| desk != self.desk).unwrap_or(&self.live)
+    }
+    /// The verse on screen, or else what was put up last. Only verses have parts.
+    pub fn verse(&self) -> &Live {
+        self.other.as_ref().filter(|o| o.is_verse()).unwrap_or(&self.live)
+    }
+}
+
+fn turned_to(front: Desk, has_other: bool, bible: bool, songs: bool) -> Desk {
+    let wants = if front == Desk::Bible { bible } else { songs };
+    if wants || !has_other { front } else { front.other() }
+}
+
+impl Live {
+    pub fn is_verse(&self) -> bool {
+        matches!(self.content, LiveContent::Scripture { .. })
+    }
+    pub fn is_song(&self) -> bool {
+        matches!(self.content, LiveContent::Song(_))
+    }
+    pub fn is_cleared(&self) -> bool {
+        matches!(self.content, LiveContent::Cleared(_))
+    }
+}
+
+/// What the outputs that are on are set to show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutputsShow {
+    /// One shows the Bible and no songs.
+    pub bible_alone: bool,
+    /// One shows songs and not the Bible.
+    pub songs_alone: bool,
+    /// One shows both, whichever is newer.
+    pub both: bool,
+}
+
+impl Default for OutputsShow {
+    fn default() -> Self {
+        Self { bible_alone: false, songs_alone: false, both: true }
+    }
+}
+
+impl OutputsShow {
+    fn alone(self, desk: Desk) -> bool {
+        if desk == Desk::Bible { self.bible_alone } else { self.songs_alone }
+    }
+    /// The Bible and songs never share an output, so neither can take the other's place.
+    pub fn apart(self) -> bool {
+        self.bible_alone && self.songs_alone && !self.both
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -150,7 +211,12 @@ pub struct Core {
     pub primary: TranslationCode,
     pub secondary: Option<TranslationCode>,
     pub preview: Option<Passage>,
+    /// What was put up last.
     pub live: Live,
+    /// What the other page has up. There is one exactly while an output shows only that page's
+    /// words (OUT-68).
+    pub other: Option<Live>,
+    pub shows: OutputsShow,
     pub on_air: bool,
     pub black: bool,
     pub clear_mode: ClearMode,
@@ -185,12 +251,12 @@ pub struct Core {
     /// See [`Seen`].
     pub preview_rev: u64,
     pub auto_epoch: u64,
-    /// Live holds an explicit operator Clear (not the empty start state).
+    /// The operator cleared the verse, or everything (not the empty start state).
     pub explicit_clear: bool,
-    /// What the last Clear took off the screen; pressing the lit Clear button brings it back (UI-30).
-    pub before_clear: Option<BeforeClear>,
-    /// The part it was at.
-    pub(crate) before_clear_page: u16,
+    /// What Clear took off the screen, and the part a verse was at; pressing the lit Clear button
+    /// brings it back (UI-30).
+    verse_before: Option<(Passage, u16)>,
+    song_before: Option<Arc<SongCue>>,
     pub songs: SongDesk,
     pub desk: Desk,
     /// What was last on screen: a verse or a song.
@@ -209,6 +275,8 @@ impl Core {
             secondary: None,
             preview: None,
             live: Live { rev: PresentRev(0), content: LiveContent::Cleared(ClearMode::default()), by_operator: true },
+            other: None,
+            shows: OutputsShow::default(),
             on_air: false,
             black: false,
             clear_mode: ClearMode::default(),
@@ -234,8 +302,8 @@ impl Core {
             preview_rev: 0,
             auto_epoch: 0,
             explicit_clear: false,
-            before_clear: None,
-            before_clear_page: 0,
+            verse_before: None,
+            song_before: None,
             songs: SongDesk::default(),
             desk: Desk::default(),
             shown: Desk::default(),
@@ -246,19 +314,63 @@ impl Core {
 
     /// The passage on screen, if any.
     pub fn live_passage(&self) -> Option<Passage> {
-        match &self.live.content {
+        match &self.verse()?.content {
             LiveContent::Scripture { passage, .. } => Some(*passage),
             LiveContent::Song(_) | LiveContent::Cleared(_) => None,
         }
     }
 
+    /// Both things that can be on screen, the newest first.
+    fn up(&self) -> impl Iterator<Item = &Live> {
+        std::iter::once(&self.live).chain(&self.other)
+    }
+    /// The verse on screen.
+    pub fn verse(&self) -> Option<&Live> {
+        self.up().find(|l| l.is_verse())
+    }
+    /// The song on screen.
+    pub fn song(&self) -> Option<&Live> {
+        self.up().find(|l| l.is_song())
+    }
+    /// What there is to see: the newest that is not cleared.
+    pub fn on_screen(&self) -> &Live {
+        self.up().find(|l| !l.is_cleared()).unwrap_or(&self.live)
+    }
+    /// The revision that parts are counted for.
+    pub fn verse_rev(&self) -> PresentRev {
+        self.verse().unwrap_or(&self.live).rev
+    }
+    /// What an output with these settings shows.
+    pub fn live_on(&self, bible: bool, songs: bool) -> &Live {
+        self.live_of(turned_to(self.shown, self.other.is_some(), bible, songs))
+    }
+    fn live_of(&self, desk: Desk) -> &Live {
+        self.other.as_ref().filter(|_| desk != self.shown).unwrap_or(&self.live)
+    }
+    fn newest_rev(&self) -> PresentRev {
+        self.up().map(|l| l.rev).max().unwrap_or(self.live.rev)
+    }
+    fn next_rev(&self) -> PresentRev {
+        PresentRev(self.newest_rev().0 + 1)
+    }
+
+    /// Keeps a place for the other page's words while an output shows only those.
+    fn outputs_show(&mut self, shows: OutputsShow) {
+        self.shows = shows;
+        if !shows.alone(self.shown.other()) {
+            self.other = None;
+        } else if self.other.is_none() {
+            self.other = Some(Live { rev: PresentRev(0), content: LiveContent::Cleared(ClearMode::default()), by_operator: true });
+        }
+    }
+
     /// Stamp for automatic work started now.
     pub fn seen(&self) -> Seen {
-        Seen { live: self.live.rev, preview: self.preview_rev, auto: self.auto_epoch }
+        Seen { live: self.newest_rev(), preview: self.preview_rev, auto: self.auto_epoch }
     }
 
     pub fn program(&self) -> Arc<ProgramState> {
-        Arc::new(ProgramState { live: self.live.clone(), on_air: self.on_air, black: self.black, desk: self.shown })
+        Arc::new(ProgramState { live: self.live.clone(), on_air: self.on_air, black: self.black, desk: self.shown, other: self.other.clone() })
     }
 
     /// `apply_at` at the time of the previous call.
@@ -282,7 +394,8 @@ impl Core {
                 source: Source::Operator(_),
             }
         );
-        let before = (self.live.clone(), self.on_air, self.black);
+        let before = (self.live.clone(), self.other.clone(), self.on_air, self.black);
+        let verse_was = self.verse().map(|v| v.rev);
         let outcome = match input {
             Input::Action { action, source } => self.action(action, source, bible, false),
             Input::Confirmed(action) => {
@@ -297,6 +410,10 @@ impl Core {
             Input::Detected { passage, kind, session, seen } => self.detected(passage, kind, session, seen, bible),
             Input::OutputsAvailable(v) => {
                 self.outputs_available = v;
+                Outcome::Applied
+            }
+            Input::OutputsShow(shows) => {
+                self.outputs_show(shows);
                 Outcome::Applied
             }
             Input::DirectCard { card, session } => {
@@ -374,7 +491,7 @@ impl Core {
                 Outcome::Applied
             }
             Input::LivePages { rev, count } => {
-                if rev != self.live.rev {
+                if rev != self.verse_rev() {
                     return (Outcome::NoOp("stale pages"), Vec::new());
                 }
                 self.count_pages(count);
@@ -405,12 +522,12 @@ impl Core {
         };
         self.feeds.note_order(self.now, own_change);
         if let Some(p) = self.live_passage()
-            && before.0.rev != self.live.rev
+            && verse_was != self.verse().map(|v| v.rev)
         {
             self.feeds.mark_presented(&p);
         }
         let mut effects = std::mem::take(&mut self.effects);
-        if before != (self.live.clone(), self.on_air, self.black) {
+        if before != (self.live.clone(), self.other.clone(), self.on_air, self.black) {
             effects.insert(0, Effect::Render(self.program()));
         }
         (outcome, effects)

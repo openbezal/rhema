@@ -38,6 +38,12 @@ pub enum Desk {
     Songs,
 }
 
+impl Desk {
+    pub fn other(self) -> Desk {
+        if self == Desk::Bible { Desk::Songs } else { Desk::Bible }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SongDesk {
     pub run: Arc<[SongCue]>,
@@ -71,17 +77,10 @@ impl SongDesk {
     }
 }
 
-/// What Clear took off the screen.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BeforeClear {
-    Passage(Passage),
-    Song(Arc<SongCue>),
-}
-
 impl Core {
     /// The song slide on screen, if any.
     pub fn live_song(&self) -> Option<&Arc<SongCue>> {
-        match &self.live.content {
+        match &self.song()?.content {
             LiveContent::Song(cue) => Some(cue),
             _ => None,
         }
@@ -89,10 +88,10 @@ impl Core {
 
     /// Where Next counts from: the slide on screen, or the last one if the screen was cleared.
     fn song_place(&self) -> Option<usize> {
-        let key = match &self.live.content {
-            LiveContent::Song(cue) => Some(&cue.key),
-            LiveContent::Cleared(_) => self.songs.last.as_ref(),
-            LiveContent::Scripture { .. } => None,
+        let key = match self.live_song() {
+            Some(cue) => Some(&cue.key),
+            None if self.live_of(Desk::Songs).is_cleared() => self.songs.last.as_ref(),
+            None => None,
         };
         key.and_then(|k| self.songs.find(k))
     }
@@ -136,8 +135,6 @@ impl Core {
             self.songs.live = self.songs.item_of(at);
         }
         self.commit(LiveContent::Song(cue), true);
-        self.explicit_clear = false;
-        self.before_clear = None;
         self.black = false;
     }
 
@@ -152,7 +149,7 @@ impl Core {
         if self.black {
             return Outcome::NoOp("nothing is being shown");
         }
-        if self.live.rev != seen {
+        if self.song().map(|l| l.rev) != Some(seen) {
             return Outcome::NoOp("the screen changed since");
         }
         if *slide == now {
@@ -168,14 +165,14 @@ impl Core {
             self.songs.preview = Some(slide.clone());
         }
         self.songs.last = Some(slide.clone());
-        self.commit(LiveContent::Song(Arc::new(cue)), false);
+        self.replace(LiveContent::Song(Arc::new(cue)), false);
         Outcome::Applied
     }
 
     /// While the singing is followed, sung words are not taken for Bible verses: not over the song,
     /// and not just after it was cleared (SONG-144).
     pub(super) fn is_singing(&self) -> bool {
-        let just_cleared = matches!(self.before_clear, Some(BeforeClear::Song(_))) && self.now.0 < self.songs.cleared_at.0 + STILL_SINGING_MS;
+        let just_cleared = self.song_before.is_some() && self.now.0 < self.songs.cleared_at.0 + STILL_SINGING_MS;
         self.songs.follow && (self.live_song().is_some() || just_cleared)
     }
 

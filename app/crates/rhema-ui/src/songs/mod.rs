@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use rhema_core::{Action, CueKey, Desk, Input, LiveContent, OperatorVia, Outcome};
+use rhema_core::{Action, CueKey, Desk, Input, OperatorVia, Outcome};
 use rhema_songs::exchange::Book;
 use rhema_songs::hymnals::Have;
 use rhema_songs::model::{ArrangementId, EntryId, LibraryId, Playlist, PlaylistId, PlaylistInfo, QuickText, Song, SongId, Template, TemplateId};
@@ -222,10 +222,7 @@ pub(crate) fn ask(s: &mut AppState, req: SongRequest) {
 
 /// The slide on screen, if a song is.
 pub fn live_key(s: &AppState) -> Option<&CueKey> {
-    match &s.core.live.content {
-        LiveContent::Song(cue) => Some(&cue.key),
-        _ => None,
-    }
+    s.core.live_song().map(|cue| &cue.key)
 }
 
 /// Whether a song is being shown, or practised with Follow while LIVE is off. Not Cleared or Black.

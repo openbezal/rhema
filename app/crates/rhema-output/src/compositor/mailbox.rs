@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex};
-use rhema_core::{Desk, LiveContent, OutputId, PresentRev, ProgramState};
+use rhema_core::{Desk, OutputId, PresentRev, ProgramState};
 use rhema_program::Theme;
 
 use super::{LookKey, PartLook, initial_state};
@@ -30,9 +30,9 @@ impl Binding {
         let [look, _] = &looks;
         Binding { id, look: look.clone(), sink, looks }
     }
-    fn turn_to(&mut self, what: Desk) {
+    fn turn_to(&mut self, state: &ProgramState) {
         let [bible, songs] = &self.looks;
-        let look = if what == Desk::Songs { songs } else { bible };
+        let look = if bible.of.1.desk(state) == Desk::Songs { songs } else { bible };
         if self.look != *look {
             self.look = look.clone();
         }
@@ -73,7 +73,7 @@ pub(crate) struct Desired {
 impl Desired {
     /// Whether no output shows words: Clear, Black, or off air.
     pub fn is_text_free(&self) -> bool {
-        self.state.black || !self.state.on_air || matches!(self.state.live.content, LiveContent::Cleared(_))
+        self.state.black || !self.state.on_air || self.state.live.is_cleared() && self.state.other.as_ref().is_none_or(|o| o.is_cleared())
     }
     pub fn looks(&self) -> Vec<LookKey> {
         let mut keys: Vec<LookKey> = Vec::new();
@@ -158,8 +158,8 @@ impl Mailbox {
     pub fn change(&self, f: impl FnOnce(&mut Desired)) {
         self.with(|g| {
             f(&mut g.want);
-            let what = g.want.state.desk;
-            g.want.bindings.iter_mut().for_each(|b| b.turn_to(what));
+            let state = g.want.state.clone();
+            g.want.bindings.iter_mut().for_each(|b| b.turn_to(&state));
             g.seq += 1;
             g.changed_at = Instant::now();
             g.pressed.get_or_insert(g.changed_at);

@@ -96,50 +96,24 @@ fn clear_mode_name(m: ClearMode) -> &'static str {
 
 impl StatusSnapshot {
     pub fn from_core(core: &Core, extras: &StatusExtras) -> Self {
-        let (live, live_verse, cleared) = match &core.live.content {
-            LiveContent::Scripture {
-                passage,
-                primary,
-                secondary,
-                verses,
-            } => {
-                let reference = passage.to_string();
-                (
-                    LiveStatus {
-                        revision: core.live.rev.0,
-                        reference: Some(reference.clone()),
-                        translation: Some(primary.to_string()),
-                        secondary: secondary.as_ref().map(ToString::to_string),
-                        verses: verses.iter().map(|v| v.verse.verse).collect(),
-                        song: None,
-                    },
-                    Some(format!("{reference} ({primary})")),
-                    false,
-                )
-            }
-            LiveContent::Song(cue) => (
-                LiveStatus {
-                    revision: core.live.rev.0,
-                    song: Some(SongStatus {
-                        title: cue.title.to_string(),
-                        part: cue.group.to_string(),
-                        slide: cue.number,
-                        slides: cue.total,
-                    }),
-                    ..LiveStatus::default()
-                },
-                None,
-                false,
-            ),
-            LiveContent::Cleared(_) => (
-                LiveStatus {
-                    revision: core.live.rev.0,
-                    ..LiveStatus::default()
-                },
-                None,
-                true,
-            ),
-        };
+        // A verse and a song can both be up, on outputs of their own.
+        let mut live = LiveStatus { revision: core.seen().live.0, ..LiveStatus::default() };
+        let mut live_verse = None;
+        if let Some(LiveContent::Scripture { passage, primary, secondary, verses }) = core.verse().map(|l| &l.content) {
+            let reference = passage.to_string();
+            live_verse = Some(format!("{reference} ({primary})"));
+            live.reference = Some(reference);
+            live.translation = Some(primary.to_string());
+            live.secondary = secondary.as_ref().map(ToString::to_string);
+            live.verses = verses.iter().map(|v| v.verse.verse).collect();
+        }
+        live.song = core.live_song().map(|cue| SongStatus {
+            title: cue.title.to_string(),
+            part: cue.group.to_string(),
+            slide: cue.number,
+            slides: cue.total,
+        });
+        let cleared = core.on_screen().is_cleared();
         let queue_active = core
             .queue_active
             .and_then(|id| core.queue.iter().position(|q| q.id == id))
