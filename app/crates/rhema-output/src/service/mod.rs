@@ -238,13 +238,13 @@ impl OutputService {
         if cfg.width == 0 || cfg.height == 0 || cfg.width > max.0 || cfg.height > max.1 {
             return Err(OutputError::BadResolution(cfg.width, cfg.height));
         }
-        if let Some(name) = cfg.ndi_name() {
+        if let Some((ndi, name)) = cfg.feed_name() {
             if name.trim().is_empty() {
                 return Err(OutputError::EmptyName);
             }
             // Every registered output counts, including one whose sender is still being
             // created: the name is reserved from the moment its configure is accepted.
-            let taken = map.iter().any(|(oid, e)| *oid != id && e.cfg.ndi_name().is_some_and(|n| n.eq_ignore_ascii_case(name)));
+            let taken = map.iter().any(|(oid, e)| *oid != id && e.cfg.feed_name().is_some_and(|(p, n)| p == ndi && n.eq_ignore_ascii_case(name)));
             if taken {
                 return Err(OutputError::DuplicateName(name.into()));
             }

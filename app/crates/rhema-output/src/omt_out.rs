@@ -1,10 +1,10 @@
-//! The Open Media Transport (OMT) transport for a paced output. A prototype: nothing in the app
-//! offers it yet, and the OMT libraries are not shipped.
+//! The Open Media Transport (OMT) transport for a paced output (OUT-42).
 
 use std::sync::Arc;
 
 use rhema_ndi::{AlphaMode, FrameRate};
-use rhema_omt::{Alpha, LoadOptions, OmtRuntime, Sender, VideoFrame};
+pub use rhema_omt::LoadOptions;
+use rhema_omt::{Alpha, OmtRuntime, Sender, VideoFrame};
 
 use crate::frame::Frame;
 use crate::paced::VideoOut;
@@ -56,15 +56,27 @@ impl VideoOut for OmtOut {
     }
 }
 
+/// Sends to an OMT source called `name`. The libraries are loaded when the output starts; if they
+/// are missing, the output reports it and nothing else is affected.
+pub fn transport(name: &str, rate: FrameRate, runtime: LoadOptions) -> OutputKind {
+    let source = name.to_owned();
+    let factory = Arc::new(move || {
+        let rt = rhema_omt::loader::load(&runtime).map_err(|e| e.to_string())?;
+        Ok(Box::new(OmtOut::create(rt, &source, rate)?) as Box<dyn VideoOut>)
+    });
+    OutputKind::Paced { name: name.into(), rate, factory }
+}
+
+/// Ends OMT for this process, once every OMT output has stopped (OUT-44). Does nothing if OMT was
+/// never used or an output is still sending.
+pub fn close() {
+    if let Some(rt) = rhema_omt::loader::get() {
+        let _ = rt.shutdown();
+    }
+}
+
 impl OutputConfig {
-    /// An OMT source called `name`. The libraries are loaded when the output starts; if they are
-    /// missing, the output reports it and nothing else is affected.
     pub fn omt(name: &str, rate: FrameRate, width: u32, height: u32, runtime: LoadOptions) -> Self {
-        let source = name.to_owned();
-        let factory = Arc::new(move || {
-            let rt = rhema_omt::loader::load(&runtime).map_err(|e| e.to_string())?;
-            Ok(Box::new(OmtOut::create(rt, &source, rate)?) as Box<dyn VideoOut>)
-        });
-        OutputConfig { kind: OutputKind::Paced { name: name.into(), rate, factory }, ..Self::ndi("", rate, width, height) }
+        OutputConfig { kind: transport(name, rate, runtime), ..Self::ndi("", rate, width, height) }
     }
 }

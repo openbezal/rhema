@@ -48,9 +48,10 @@ fn details(s: &AppState, o: &OutputSpec) -> String {
             Some((w, h)) => format!("Screen · {w} × {h}"),
             None => "Screen".into(),
         },
-        OutputKind::Ndi => {
+        OutputKind::Ndi | OutputKind::Omt => {
+            let sort = if o.kind == OutputKind::Omt { "OMT" } else { "NDI" };
             let key = if o.see_through { " · see-through" } else { "" };
-            format!("NDI · {} × {} · {} fps{key}", o.size.0, o.size.1, o.fps)
+            format!("{sort} · {} × {} · {} fps{key}", o.size.0, o.size.1, o.fps)
         }
     }
 }
@@ -82,6 +83,7 @@ fn list(s: &AppState, w: f32) -> El {
         .child(grow())
         .child(add_button("add-screen", "Add screen", &icons::SCREEN, OutputKind::Display))
         .child(add_button("add-ndi", "Add NDI feed", &icons::CAST, OutputKind::Ndi))
+        .child(add_button("add-omt", "Add OMT feed", &icons::CAST, OutputKind::Omt))
         .child(
             button(Some("Done"), None, Variant::Neutral, Size::Small).key("outputs-close").ml(sp::S2).mr(10.0).help("Back to the desk (Esc)").on_press(outputs::close),
         );

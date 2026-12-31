@@ -17,6 +17,18 @@ pub enum OutputKind {
     Display,
     /// An NDI feed on the network.
     Ndi,
+    /// An OMT (Open Media Transport) feed on the network.
+    Omt,
+}
+
+impl OutputKind {
+    /// A feed other computers receive, rather than a screen.
+    pub fn is_feed(self) -> bool {
+        match self {
+            OutputKind::Display => false,
+            OutputKind::Ndi | OutputKind::Omt => true,
+        }
+    }
 }
 
 /// How a display is recognised again after a restart or a re-plug, never by index (OUT-21).
@@ -51,12 +63,12 @@ impl DisplayKey {
 }
 
 /// One output as the operator set it up. Fields of the kind not in use are kept, so switching
-/// between display and NDI while editing loses nothing.
+/// between a display and a feed while editing loses nothing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OutputSpec {
     pub id: OutputId,
-    /// Shown in the desk; for NDI also the source name on the network.
+    /// Shown in the desk; for a feed also the source name on the network.
     pub name: String,
     pub enabled: bool,
     /// The output that "the theme" means elsewhere (gallery, voice, remote control), and the one
@@ -66,16 +78,16 @@ pub struct OutputSpec {
     /// Theme id.
     pub theme: String,
     pub display: Option<DisplayKey>,
-    /// NDI picture size.
+    /// A feed's picture size.
     pub size: (u32, u32),
     pub fps: u32,
-    /// NDI: send transparency, for laying over video (keyed).
+    /// Feeds: send transparency, for laying over video (keyed).
     pub see_through: bool,
     /// Keyed outputs: Black sends solid black instead of a fully transparent picture.
     pub solid_black: bool,
 }
 
-/// The NDI picture sizes offered (OUT-41).
+/// The feed picture sizes offered (OUT-41).
 pub const OUTPUT_SIZES: [(u32, u32); 3] = [(1280, 720), (1920, 1080), (3840, 2160)];
 pub const OUTPUT_RATES: [u32; 4] = [24, 25, 30, 60];
 /// The theme a new output starts with.
@@ -105,7 +117,7 @@ impl OutputSpec {
     pub fn needs_restart(&self, new: &OutputSpec) -> bool {
         let transport = |s: &OutputSpec| match s.kind {
             OutputKind::Display => (s.kind, None, s.display.clone(), None),
-            OutputKind::Ndi => (s.kind, Some(s.name.clone()), None, Some((s.size, s.fps, s.see_through))),
+            OutputKind::Ndi | OutputKind::Omt => (s.kind, Some(s.name.clone()), None, Some((s.size, s.fps, s.see_through))),
         };
         self.enabled != new.enabled || transport(self) != transport(new)
     }
@@ -166,6 +178,7 @@ impl OutputSettings {
         let base = match kind {
             OutputKind::Display => "Screen",
             OutputKind::Ndi => "Rhema NDI",
+            OutputKind::Omt => "Rhema OMT",
         };
         self.outputs.push(OutputSpec { id, name: self.free_name(base, id), kind, main: self.outputs.is_empty(), ..OutputSpec::default() });
         id
@@ -335,6 +348,7 @@ mod tests {
         assert!(!ndi.needs_restart(&OutputSpec { theme: "x".into(), solid_black: true, main: true, ..ndi.clone() }));
         assert!(ndi.needs_restart(&OutputSpec { fps: 60, ..ndi.clone() }));
         assert!(ndi.needs_restart(&OutputSpec { name: "Other".into(), ..ndi.clone() }), "the NDI name is the source name");
+        assert!(ndi.needs_restart(&OutputSpec { kind: OutputKind::Omt, ..ndi.clone() }));
         let screen = OutputSpec { kind: OutputKind::Display, ..ndi };
         assert!(!screen.needs_restart(&OutputSpec { name: "Other".into(), fps: 60, ..screen.clone() }));
     }

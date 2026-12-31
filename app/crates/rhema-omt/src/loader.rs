@@ -2,8 +2,9 @@
 //!
 //! OMT is two libraries that must sit in one folder: `libomt` (protocol) and `libvmx` (codec,
 //! which `libomt` opens by name on its first frame). Search order: explicit path →
-//! `RHEMA_OMT_RUNTIME` (a file, for development) → bundled dirs given by the app. There is no
-//! standard system location. A failure lists every path tried.
+//! `RHEMA_OMT_RUNTIME` (a file, for development) → bundled dirs given by the app → its checked
+//! dirs, where only the official files are accepted (OUT-43). There is no standard system
+//! location. A failure lists every path tried.
 //!
 //! Loaded at most once per process and never unloaded: the library is .NET compiled to native
 //! code, which cannot be unloaded.
@@ -14,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use libloading::Library;
+use sha2::{Digest, Sha256};
 
 use crate::OmtError;
 use crate::ffi::{self, Api};
@@ -23,8 +25,54 @@ use crate::ffi::{self, Api};
 pub struct LoadOptions {
     /// A specific `libomt` file to try first (settings override or tests).
     pub explicit: Option<PathBuf>,
-    /// Directories bundled with the app.
+    /// Directories bundled with the app, protected by its own signature.
     pub bundled_dirs: Vec<PathBuf>,
+    /// Directories other programs can write to, such as the app's data folder. Files there are
+    /// loaded only if they are exactly the official ones.
+    pub checked_dirs: Vec<PathBuf>,
+}
+
+impl LoadOptions {
+    /// The folders beside the running program: its own, and on macOS `../Resources` and
+    /// `../Frameworks` inside the `.app`.
+    pub fn with_exe_dirs(mut self) -> Self {
+        if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
+            if cfg!(target_os = "macos") {
+                self.bundled_dirs.extend([dir.join("../Resources"), dir.join("../Frameworks")]);
+            }
+            self.bundled_dirs.push(dir);
+        }
+        self
+    }
+}
+
+/// SHA-256 of `(libomt, libvmx)` in the official 1.0.0.19 release for this platform.
+const OFFICIAL: Option<(&str, &str)> = if cfg!(target_os = "macos") {
+    Some((
+        "3b215b01f354da1132c6c48870530a36b814c9149b6cbb92d114faacac9a25fc",
+        "8a69beac08f040851a88dfd1127b8a4d0141ce3864c56d66e4c08cd287883f37",
+    ))
+} else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+    Some((
+        "673b1d33222295f1c9190c54cefc89d5e322301702532e2c8fe78a16e8aa28da",
+        "effd2eb33a85689da940ab6744cf8931448445144c5d7991ac50908800af19be",
+    ))
+} else if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
+    Some((
+        "a4d51dbc2434f54cf9bcb5fa6ac85bb3d1580374ae686a113187481549d59425",
+        "ac0720078b8ff6e10eb5a6aaddc8956eb1a7720f985ed917727378a55b36c2f2",
+    ))
+} else {
+    None
+};
+
+fn is_file_with(path: &Path, sha256: &str) -> bool {
+    let hash = |b: Vec<u8>| Sha256::digest(b).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    std::fs::read(path).is_ok_and(|b| hash(b) == sha256)
+}
+
+fn is_official(omt: &Path, vmx: &Path) -> bool {
+    OFFICIAL.is_some_and(|(o, v)| is_file_with(omt, o) && is_file_with(vmx, v))
 }
 
 /// Why the runtime could not be loaded. Every candidate path is listed with its outcome.
@@ -143,21 +191,26 @@ pub const fn library_names() -> (&'static str, &'static str) {
     }
 }
 
-/// Every path that will be tried, in order. `env` is injectable for tests.
-fn candidate_paths(opts: &LoadOptions, env: &dyn Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
+/// Every path that will be tried, in order, and whether it must be the official file. `env` is
+/// injectable for tests.
+fn candidate_paths(opts: &LoadOptions, env: &dyn Fn(&str) -> Option<OsString>) -> Vec<(PathBuf, bool)> {
     let files = opts.explicit.clone().into_iter().chain(env("RHEMA_OMT_RUNTIME").map(PathBuf::from));
-    files.chain(opts.bundled_dirs.iter().map(|d| d.join(library_names().0))).collect()
+    let inside = |d: &PathBuf| d.join(library_names().0);
+    let trusted = files.chain(opts.bundled_dirs.iter().map(inside)).map(|p| (p, false));
+    trusted.chain(opts.checked_dirs.iter().map(inside).map(|p| (p, true))).collect()
 }
 
 fn load_uncached(opts: &LoadOptions, env: &dyn Fn(&str) -> Option<OsString>) -> Result<OmtRuntime, LoadError> {
     let mut tried = Vec::new();
-    for path in candidate_paths(opts, env) {
+    for (path, check) in candidate_paths(opts, env) {
         let vmx = path.with_file_name(library_names().1);
         let result = if !path.is_file() {
             Err("not found".to_owned())
         } else if !vmx.is_file() {
             // Without it the library loads, then every frame is silently lost.
             Err(format!("{} is missing beside it", library_names().1))
+        } else if check && !is_official(&path, &vmx) {
+            Err("not the official files".to_owned())
         } else {
             open(&path, &vmx)
         };
@@ -207,20 +260,21 @@ mod tests {
     use super::*;
 
     fn opts(explicit: &Path) -> LoadOptions {
-        LoadOptions { explicit: Some(explicit.into()), bundled_dirs: vec!["/app/res".into()] }
+        LoadOptions { explicit: Some(explicit.into()), bundled_dirs: vec!["/app/res".into()], checked_dirs: vec!["/data".into()] }
     }
 
     #[test]
     fn candidates_follow_the_documented_order() {
         let env = |k: &str| (k == "RHEMA_OMT_RUNTIME").then(|| OsString::from("/dev/omt.dylib"));
-        let want = [PathBuf::from("/x/omt.dylib"), "/dev/omt.dylib".into(), Path::new("/app/res").join(library_names().0)];
+        let inside = |d: &str| Path::new(d).join(library_names().0);
+        let want = [("/x/omt.dylib".into(), false), ("/dev/omt.dylib".into(), false), (inside("/app/res"), false), (inside("/data"), true)];
         assert_eq!(candidate_paths(&opts(Path::new("/x/omt.dylib")), &env), want);
     }
 
     #[test]
     fn a_missing_runtime_is_an_error_that_lists_every_path() {
         let e = load_uncached(&opts(Path::new("/definitely/not/here")), &|_| None).unwrap_err();
-        assert_eq!(e.tried.len(), 2);
+        assert_eq!(e.tried.len(), 3);
         assert!(e.to_string().contains("/definitely/not/here — not found"), "{e}");
     }
 
@@ -235,6 +289,8 @@ mod tests {
         std::fs::write(&vmx, b"not a library").unwrap();
         let e = load_uncached(&opts(&omt), &|_| None).unwrap_err();
         assert!(e.tried[0].1.contains("dlopen failed"), "{e}");
+        let e = load_uncached(&LoadOptions { checked_dirs: vec![dir.clone()], ..Default::default() }, &|_| None).unwrap_err();
+        assert_eq!(e.tried[0].1, "not the official files", "never opened");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

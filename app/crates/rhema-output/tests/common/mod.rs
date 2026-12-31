@@ -72,7 +72,9 @@ impl VideoOut for Recorder {
 impl Sent {
     pub fn output(&self, theme: &str, alpha: AlphaMode) -> OutputConfig {
         let me = self.clone();
-        let kind = OutputKind::Paced { name: "test".into(), rate: FrameRate::Fps30, factory: Arc::new(move || Ok(Box::new(Recorder(me.clone(), None)) as Box<dyn VideoOut>)) };
+        // Two feeds cannot share a name.
+        let name = format!("test {:p}", Arc::as_ptr(&self.0));
+        let kind = OutputKind::Paced { name, rate: FrameRate::Fps30, factory: Arc::new(move || Ok(Box::new(Recorder(me.clone(), None)) as Box<dyn VideoOut>)) };
         OutputConfig { kind, theme: theme.into(), ..OutputConfig::tap(320, 180, alpha) }
     }
     pub fn len(&self) -> usize {

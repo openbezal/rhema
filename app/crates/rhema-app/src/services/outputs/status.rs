@@ -91,6 +91,10 @@ pub fn plain(e: &str) -> String {
         "NDI could not start on this computer."
     } else if e.contains("NDIlib_send_create") {
         "NDI could not start this feed. Check the network and firewall, then choose Try again."
+    } else if e.contains("OMT runtime not found") {
+        "OMT is missing from this copy of Rhema. Use NDI for now."
+    } else if e.contains("OMT source") {
+        "OMT could not start this feed. Check the network and firewall, then choose Try again."
     } else if e.contains("already used by another output") {
         "Another output is still using this name."
     } else {
@@ -127,7 +131,7 @@ impl Watcher {
                 let of = |id| sinks.iter().find(|s| s.id == id);
                 let (sink, tile) = (of(o.id), of(super::desk_id(o.id)));
                 let drawn = [sink, tile].iter().all(|s| s.is_some_and(|s| s.stats.last_rev.is_some()));
-                let receivers = if o.kind == OutputKind::Ndi { sink.and_then(|s| s.stats.connections) } else { None };
+                let receivers = if o.kind.is_feed() { sink.and_then(|s| s.stats.connections) } else { None };
                 (o.id, OutputReport { state: state(o.id, o.kind, sink, drawn, self), receivers, cut_off: health.cut_off.contains(&o.id) })
             })
             .collect();

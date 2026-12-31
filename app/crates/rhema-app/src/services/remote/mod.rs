@@ -82,6 +82,7 @@ impl Remote {
                 kind: match o.kind {
                     OutputKind::Display => "display".into(),
                     OutputKind::Ndi => "ndi".into(),
+                    OutputKind::Omt => "omt".into(),
                 },
                 state: match outputs.report(o.id).state {
                     OutputState::Off => "off",
@@ -91,7 +92,7 @@ impl Remote {
                     OutputState::Error(_) => "error",
                 }
                 .into(),
-                fps: (o.kind == OutputKind::Ndi).then_some(o.fps),
+                fps: o.kind.is_feed().then_some(o.fps),
             })
             .collect();
         if list != self.outputs {

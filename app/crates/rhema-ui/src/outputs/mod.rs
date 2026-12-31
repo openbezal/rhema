@@ -36,6 +36,8 @@ pub trait OutputsControl {
     fn watched(&mut self, _outputs: bool, _preview: bool) {}
     /// A display was connected, removed or changed.
     fn displays_changed(&mut self) {}
+    /// The program is quitting: end the feeds.
+    fn close(&mut self) {}
     /// Whether everything asked for has been drawn.
     fn is_settled(&self) -> bool {
         true
@@ -67,7 +69,7 @@ pub enum OutputEvent {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OutputReport {
     pub state: OutputState,
-    /// Connected NDI receivers, if known.
+    /// Connected receivers of a feed, if known.
     pub receivers: Option<u32>,
     /// Some words of what is Live do not fit, even at the smallest size.
     pub cut_off: bool,
@@ -242,10 +244,10 @@ impl Outputs {
             OutputState::Opening => "Starting…".into(),
             OutputState::Live => match (o.kind, r.receivers) {
                 (OutputKind::Display, _) => format!("Showing on {}", self.display_name(o)),
-                (OutputKind::Ndi, Some(0)) => "Sending · nobody is receiving".into(),
-                (OutputKind::Ndi, Some(1)) => "Sending · 1 receiver".into(),
-                (OutputKind::Ndi, Some(n)) => format!("Sending · {n} receivers"),
-                (OutputKind::Ndi, None) => "Sending".into(),
+                (_, Some(0)) => "Sending · nobody is receiving".into(),
+                (_, Some(1)) => "Sending · 1 receiver".into(),
+                (_, Some(n)) => format!("Sending · {n} receivers"),
+                (_, None) => "Sending".into(),
             },
             OutputState::WaitingForDisplay if o.display.is_none() => "Choose a display".into(),
             OutputState::WaitingForDisplay => format!("Waiting for {}", self.display_name(o)),

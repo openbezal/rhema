@@ -90,9 +90,11 @@ impl OutputConfig {
             stamp: self.stamp,
         }
     }
-    pub(super) fn ndi_name(&self) -> Option<&str> {
+    /// The name on the network, and whether it is NDI's: each protocol has names of its own.
+    pub(super) fn feed_name(&self) -> Option<(bool, &str)> {
         match &self.kind {
-            OutputKind::Ndi { source_name, .. } => Some(source_name),
+            OutputKind::Ndi { source_name, .. } => Some((true, source_name)),
+            OutputKind::Paced { name, .. } => Some((false, name)),
             _ => None,
         }
     }
@@ -102,9 +104,9 @@ impl OutputConfig {
 pub enum OutputError {
     #[error("resolution {0}x{1} is not supported")]
     BadResolution(u32, u32),
-    #[error("NDI source name {0:?} is already used by another output")]
+    #[error("source name {0:?} is already used by another output")]
     DuplicateName(String),
-    #[error("NDI source name must not be empty")]
+    #[error("source name must not be empty")]
     EmptyName,
     #[error("could not start the output thread: {0}")]
     Spawn(String),

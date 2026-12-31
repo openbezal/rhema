@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use rhema_core::{OutputId, OutputKind, OutputSettings, OutputSpec, PresentRev, ProgramState};
-use rhema_output::{SinkState, AlphaMode, FrameRate, KeyedBlack, LoadOptions, OutputConfig, OutputKind as Transport, OutputService, PacedFactory, PartLook, ServiceOptions, ThemeAssets, Videos};
+use rhema_output::{omt_out, SinkState, AlphaMode, FrameRate, KeyedBlack, LoadOptions, OutputConfig, OutputKind as Transport, OutputService, PacedFactory, PartLook, ServiceOptions, ThemeAssets, Videos};
 use rhema_ui::outputs::{DisplayChoice, OutputEvent, OutputsControl, Parts, WordEnds};
 use rhema_ui::themes::ThemesChanged;
 use rune::Pixels;
@@ -32,13 +32,14 @@ use status::Status;
 
 /// Wakes the desk so it collects news. Called from any thread.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
-/// Makes the sender of an NDI output in tests and the demo, instead of the NDI runtime.
-pub type FakeNdi = Arc<dyn Fn(&str) -> PacedFactory + Send + Sync>;
+/// Makes the sender of a feed in tests and the demo, instead of NDI or OMT.
+pub type FakeFeed = Arc<dyn Fn(&str) -> PacedFactory + Send + Sync>;
 
 pub struct Options {
     pub ndi: LoadOptions,
+    pub omt: omt_out::LoadOptions,
     /// `Some` = nothing is ever sent to the network.
-    pub fake_ndi: Option<FakeNdi>,
+    pub fake_feed: Option<FakeFeed>,
     /// What to start with, until the saved settings arrive.
     pub settings: OutputSettings,
     /// Shared with the theme builder.
@@ -51,6 +52,9 @@ const DESK_BASE: u32 = 1 << 30;
 const PREVIEW: OutputId = OutputId(DESK_BASE);
 /// How soon to look again at a window that is opening.
 const WINDOW_STEP: Duration = Duration::from_millis(16);
+
+/// The longest quitting waits for the feeds to end.
+const CLOSING: Duration = Duration::from_secs(2);
 
 /// How often to check which display the desk is on.
 const DESK_CHECK: Duration = Duration::from_millis(500);
@@ -76,7 +80,8 @@ pub struct OutputsHandle {
     desk: Lane,
     live: Arc<OutputService>,
     preview: Arc<OutputService>,
-    fake_ndi: Option<FakeNdi>,
+    omt: omt_out::LoadOptions,
+    fake_feed: Option<FakeFeed>,
     initial: OutputSettings,
     wake: Wake,
     settings: OutputSettings,
@@ -142,7 +147,8 @@ impl OutputsHandle {
             desk,
             live,
             preview,
-            fake_ndi: options.fake_ndi,
+            omt: options.omt,
+            fake_feed: options.fake_feed,
             initial: options.settings,
             wake: options.wake,
             settings: OutputSettings { outputs: vec![], monitor: None },
@@ -167,10 +173,10 @@ impl OutputsHandle {
         &self.live
     }
 
-    /// The size an output draws at: its display's own pixels (OUT-22), or the NDI size.
+    /// The size an output draws at: its display's own pixels (OUT-22), or the feed's size.
     fn size(&self, o: &OutputSpec) -> (u32, u32) {
         let size = match o.kind {
-            OutputKind::Ndi => o.size,
+            OutputKind::Ndi | OutputKind::Omt => o.size,
             OutputKind::Display => self.screens.find(o.display.as_ref()).or(o.display.as_ref()).map_or((1920, 1080), |d| d.size),
         };
         if size.0 == 0 || size.1 == 0 { (1920, 1080) } else { size }
@@ -179,7 +185,7 @@ impl OutputsHandle {
     /// How an output looks, with nowhere to send it yet.
     fn look(&self, o: &OutputSpec, kind: Transport) -> OutputConfig {
         let (width, height) = self.size(o);
-        let see_through = o.kind == OutputKind::Ndi && o.see_through;
+        let see_through = o.kind.is_feed() && o.see_through;
         OutputConfig {
             kind,
             width,
@@ -192,13 +198,14 @@ impl OutputsHandle {
     }
 
     fn transport(&mut self, o: &OutputSpec) -> Transport {
-        match (o.kind, &self.fake_ndi) {
+        match (o.kind, &self.fake_feed) {
             (OutputKind::Display, _) => {
                 let (pixels, on_display) = self.screens.target(o.id);
                 Transport::Projector { pixels, on_display }
             }
             (OutputKind::Ndi, None) => Transport::Ndi { source_name: o.name.clone(), rate: rate(o.fps) },
-            (OutputKind::Ndi, Some(f)) => Transport::Paced { name: o.name.clone(), rate: rate(o.fps), factory: f(&o.name) },
+            (OutputKind::Omt, None) => omt_out::transport(&o.name, rate(o.fps), self.omt.clone()),
+            (OutputKind::Ndi | OutputKind::Omt, Some(f)) => Transport::Paced { name: o.name.clone(), rate: rate(o.fps), factory: f(&o.name) },
         }
     }
 
@@ -391,12 +398,25 @@ impl OutputsControl for OutputsHandle {
         self.status.displays_flag().store(true, Ordering::Relaxed);
     }
 
+    fn close(&mut self) {
+        for o in self.settings.outputs.iter().filter(|o| o.enabled && o.kind.is_feed()) {
+            if let Some(l) = self.lanes.get(&o.id) {
+                l.want(o.id, Want::Off);
+            }
+        }
+        let end = Instant::now() + CLOSING;
+        while Instant::now() < end && !self.lanes.values().all(Lane::is_idle) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        omt_out::close();
+    }
+
     fn is_settled(&self) -> bool {
         let lanes = self.lanes.values().all(Lane::is_idle) && self.desk.is_idle();
         let drawn = self.live.wait_idle(Duration::ZERO) && self.preview.wait_idle(Duration::ZERO);
         let sending = self.live.status().iter().all(|s| {
-            let ndi = self.settings.get(s.id).is_some_and(|o| o.enabled && o.kind == OutputKind::Ndi);
-            !ndi || s.state != SinkState::Live || (s.stats.sent > 0 && self.status.knows_receivers(s.id, s.stats.connections))
+            let feed = self.settings.get(s.id).is_some_and(|o| o.enabled && o.kind.is_feed());
+            !feed || s.state != SinkState::Live || (s.stats.sent > 0 && self.status.knows_receivers(s.id, s.stats.connections))
         });
         lanes && sending && !self.screens.is_busy() && drawn && self.waiting.is_empty() && self.status.is_heard()
     }

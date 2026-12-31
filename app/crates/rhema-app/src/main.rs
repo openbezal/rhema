@@ -199,13 +199,18 @@ pub fn app(setup: Setup, listen: impl FnOnce(AppHandle<AppState>) -> Option<List
             }
         })
         .on_key_capture(keymap::on_key)
-        .on_quit(|s: &mut AppState, _: &mut Tx| s.services.effects.closing())
+        .on_quit(|s: &mut AppState, _: &mut Tx| {
+            s.services.effects.closing();
+            if let Some(o) = &mut s.outputs.control {
+                o.close();
+            }
+        })
         .on_close_request(themes::on_close_request)
         .on_quit_request(themes::on_quit_request)
         .titlebar(Titlebar::new(56.0))
 }
 
-/// The app with its outputs. The demo's displays and NDI feeds are not real, so it never covers
+/// The app with its outputs. The demo's displays and feeds are not real, so it never covers
 /// a screen or sends anything to the network.
 fn with_outputs(setup: Setup, demo_outputs: bool, listen: impl FnOnce(AppHandle<AppState>) -> Option<Listen>) -> App<AppState> {
     let slot: outputs::rune_screens::AppSlot = Arc::new(OnceLock::new());
@@ -223,12 +228,14 @@ fn with_outputs(setup: Setup, demo_outputs: bool, listen: impl FnOnce(AppHandle<
                 }
             }
         });
-        let (fake_ndi, settings, host): (_, _, Box<dyn outputs::ScreenHost>) = if demo_outputs {
-            (Some(outputs::fake::quiet_ndi()), outputs::fake::demo_settings(), Box::new(outputs::fake::demo_screens()))
+        let (fake_feed, settings, host): (_, _, Box<dyn outputs::ScreenHost>) = if demo_outputs {
+            (Some(outputs::fake::quiet_feed()), outputs::fake::demo_settings(), Box::new(outputs::fake::demo_screens()))
         } else {
             (None, OutputSettings::default(), Box::new(RuneScreens::new(app_slot, desk_slot)))
         };
-        let options = outputs::Options { ndi: rhema_output::LoadOptions::default().with_exe_dirs(), fake_ndi, settings, videos, wake };
+        let own = AppDirs::new(APP_ID).map(|d| d.data().join("omt"));
+        let omt = rhema_output::omt_out::LoadOptions { checked_dirs: own.into_iter().collect(), ..Default::default() }.with_exe_dirs();
+        let options = outputs::Options { ndi: rhema_output::LoadOptions::default().with_exe_dirs(), omt, fake_feed, settings, videos, wake };
         match OutputsHandle::start(options, host) {
             Ok(o) => {
                 *displays_slot.borrow_mut() = Some(Box::new(o.display_listener()));

@@ -2,7 +2,7 @@
 //! `rhema --scene recovery --snap recovery.png --size 1512x945`.
 
 use crate::services::themes::demo as demo_themes;
-use rhema_core::{Action, OperatorVia, OutputId, Passage};
+use rhema_core::{Action, OperatorVia, OutputId, OutputKind, Passage};
 use rhema_ui::AppState;
 use rhema_ui::data::{
     self, Dialog, NewSession, RemoteCommand, RemoteSettings, RemoteState, Secret, SessionCounts, SessionFormat,
@@ -29,6 +29,12 @@ pub const SCENES: &[Scene] = &[
         demo::seed(s);
         rhema_ui::present(s, Passage { book: 43, chapter: 3, start: 16, end: 16 });
         rhema_ui::outputs::open(s, Some(OutputId(2)));
+    }),
+    ("outputs-omt", |s| {
+        demo::seed(s);
+        rhema_ui::present(s, Passage { book: 43, chapter: 3, start: 16, end: 16 });
+        rhema_ui::outputs::open(s, None);
+        rhema_ui::outputs::add(s, OutputKind::Omt);
     }),
     // Esther 8:9: whole on the projector, in parts on the lower thirds.
     ("long-verse", |s| {

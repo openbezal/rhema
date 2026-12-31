@@ -10,6 +10,7 @@ use crate::theme::{NAVE, h, r, sp, ty};
 use crate::AppState;
 
 const NAME_KEY: &str = "output-name";
+const KINDS: [OutputKind; 3] = [OutputKind::Display, OutputKind::Ndi, OutputKind::Omt];
 
 /// A labelled setting.
 fn field(label: &str, control: El) -> El {
@@ -52,12 +53,14 @@ pub fn panel(s: &AppState, w: f32) -> El {
                 tx.blur();
             }),
     );
-    let kind = segments("output-kind", "Send to", &["Full screen", "NDI"], Some((e.kind == OutputKind::Ndi) as usize), |s, i| edit(s, |e| e.kind = if i == 0 { OutputKind::Display } else { OutputKind::Ndi }));
+    let at = KINDS.iter().position(|k| *k == e.kind);
+    let kind = segments("output-kind", "Send to", &["Full screen", "NDI", "OMT"], at, |s, i| edit(s, |e| e.kind = KINDS.get(i).copied().unwrap_or(e.kind)));
+    let kind = if e.kind == OutputKind::Omt { col().gap(6.0).child(kind).child(note("Works with vMix 29, and with OBS once its OMT plugin is installed.")) } else { kind };
 
     let mut form = col().px(sp::S4).pb(sp::S4).gap(sp::S4).child(field("Name", name)).child(field("Send to", kind));
     form = match e.kind {
         OutputKind::Display => form.child(field("Display", displays(s, e))),
-        OutputKind::Ndi => ndi(form, e),
+        OutputKind::Ndi | OutputKind::Omt => feed(form, e),
     };
     form = form.child(field("Theme", themes(s, e)));
     let main_switch = row()
@@ -111,7 +114,7 @@ fn displays(s: &AppState, e: &OutputSpec) -> El {
     if s.outputs.displays.len() <= 1 { col().gap(6.0).child(list).child(note("Connect a projector or TV and it appears here.")) } else { list }
 }
 
-fn ndi(form: El, e: &OutputSpec) -> El {
+fn feed(form: El, e: &OutputSpec) -> El {
     let size = OUTPUT_SIZES.iter().position(|z| *z == e.size);
     let rate = OUTPUT_RATES.iter().position(|r| *r == e.fps);
     let mut form = form

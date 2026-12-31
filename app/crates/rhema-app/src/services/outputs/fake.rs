@@ -8,7 +8,7 @@ use std::sync::Arc;
 use rhema_core::{DisplayKey, OutputId, OutputKind, OutputSettings, OutputSpec};
 use rhema_output::{Frame, VideoOut};
 
-use super::{FakeNdi, ScreenHost, ScreenWindow, WindowState};
+use super::{FakeFeed, ScreenHost, ScreenWindow, WindowState};
 
 #[derive(Default)]
 pub struct FakeWindow {
@@ -95,8 +95,8 @@ impl VideoOut for Nowhere {
     }
 }
 
-/// An NDI feed that sends nothing.
-pub fn quiet_ndi() -> FakeNdi {
+/// A feed that sends nothing.
+pub fn quiet_feed() -> FakeFeed {
     Arc::new(|_| Arc::new(|| Ok(Box::new(Nowhere) as Box<dyn VideoOut>)))
 }
 

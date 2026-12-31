@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 thiserror = { workspace = true }
 libloading = "0.8"
+sha2 = "0.10"
 
 # FFI crate: unsafe is denied by default and allowed only with #[allow(unsafe_code)] at the call site.
 [lints.rust]

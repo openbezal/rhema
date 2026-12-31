@@ -166,7 +166,7 @@ impl Room {
     }
     fn see(&self, o: &OutputSpec, r: &Reference) -> Seen {
         match o.kind {
-            OutputKind::Ndi => self.d.net.last(&o.name).map_or(Seen::Unknown, |s| r.read(&s.pixels)),
+            OutputKind::Ndi | OutputKind::Omt => self.d.net.last(&o.name).map_or(Seen::Unknown, |s| r.read(&s.pixels)),
             OutputKind::Display => {
                 let px = self.d.rt.state.outputs.screens.get(&o.id);
                 px.and_then(|p| p.with_rgba(|_, _, px| r.read(px))).unwrap_or(Seen::Unknown)
