@@ -14,6 +14,8 @@ publish = false
 rune = { git = "https://github.com/anomalyco/rune.git", rev = "df5f7f73", features = ["native-file-dialog"] }
 # Its GIF reader (MIT, part of the same repository).
 rune-codecs = { git = "https://github.com/anomalyco/rune.git", rev = "df5f7f73" }
+# Replaces the app with a newer one (part of the same repository).
+rune-update = { git = "https://github.com/anomalyco/rune.git", rev = "df5f7f73" }
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -52,6 +54,12 @@ lto = "fat"
 codegen-units = 1
 strip = true
 debug = false
+
+# To try updates from a library on this computer: only then is an address without https allowed.
+[profile.trial]
+inherits = "ship"
+[profile.trial.package.rune-update]
+debug-assertions = true
 
 # Comparing a sentence with every verse is far too slow without optimisation, even while developing.
 [profile.dev.package.rhema-meaning]

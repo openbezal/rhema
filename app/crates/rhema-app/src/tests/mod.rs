@@ -15,8 +15,10 @@ pub(crate) mod remote;
 mod saving;
 mod settings;
 mod setup;
+mod shortcuts;
 mod songs;
 mod themes;
+mod updates;
 
 fn v(book: u8, chapter: u16, verse: u16) -> Passage {
     Passage::verse(PassageRef::new(book, chapter, verse).unwrap())

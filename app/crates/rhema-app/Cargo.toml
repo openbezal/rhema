@@ -29,6 +29,7 @@ rhema-store = { workspace = true }
 rhema-stt = { workspace = true }
 rhema-ui = { workspace = true }
 rune = { workspace = true }
+rune-update = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.10"

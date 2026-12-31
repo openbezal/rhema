@@ -10,6 +10,7 @@ use rhema_ui::outputs::Outputs;
 use rhema_ui::settings::KeyRequest;
 use rhema_ui::songs::SongRequest;
 use rhema_ui::themes::ThemesChanged;
+use rhema_ui::update::UpdateRequest;
 
 use crate::services::keys::Keyring;
 use crate::services::listen::Listen;
@@ -17,6 +18,7 @@ use crate::services::persist::Persist;
 use crate::services::remote::Remote;
 use crate::services::setup::Setup;
 use crate::services::songs::Songs;
+use crate::services::update::Update;
 
 /// Where program snapshots go to be composed and sent to every output (04-outputs).
 pub trait OutputSink {
@@ -68,6 +70,8 @@ pub struct Runner<O: OutputSink> {
     pub songs: Option<Songs>,
     /// Gets the Bibles, hymnals and updates; `None` without anywhere to get them from.
     pub setup: Option<Setup>,
+    /// Brings in newer versions of Rhema; `None` when this one can't update itself.
+    pub update: Option<Update>,
 }
 
 impl<O: OutputSink> EffectSink for Runner<O> {
@@ -148,6 +152,12 @@ impl<O: OutputSink> EffectSink for Runner<O> {
     fn update_library(&mut self) {
         if let Some(s) = &self.setup {
             s.update();
+        }
+    }
+
+    fn update_app(&mut self, req: UpdateRequest) {
+        if let Some(u) = &self.update {
+            u.ask(req);
         }
     }
 

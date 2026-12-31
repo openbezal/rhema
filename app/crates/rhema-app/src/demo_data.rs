@@ -10,6 +10,7 @@ use rhema_ui::data::{
 };
 use rhema_ui::listening::Bar;
 use rhema_ui::setup::{Amount, Part, Stage};
+use rhema_ui::update::Stage as Update;
 use rhema_ui::settings::{self, KeyCheck, KeyState, MicChoice, MicInfo, MicOptions, MicTest, Section};
 
 use crate::demo;
@@ -124,7 +125,22 @@ pub const SCENES: &[Scene] = &[
     }),
     ("settings-data", |s| settings(s, Section::Data)),
     ("settings-shortcuts", |s| settings(s, Section::Shortcuts)),
-    ("settings-about", |s| settings(s, Section::About)),
+    ("settings-about", |s| {
+        settings(s, Section::About);
+        s.update.stage = Update::Latest;
+    }),
+    ("update-getting", |s| {
+        settings(s, Section::About);
+        s.update.stage = Update::Getting { version: "0.5.0".into(), have: 12_400_000, all: 27_900_000 };
+    }),
+    ("update-ready", |s| {
+        demo::seed(s);
+        s.core.on_air = false;
+        s.core.listening = false;
+        s.core.run = None;
+        s.listening.bar = Bar::Stopped { ms: 1_452_000 };
+        s.update.stage = Update::Ready("0.5.0".into());
+    }),
     ("import", |s| {
         open(
             s,
@@ -194,7 +210,7 @@ fn settings(s: &mut AppState, section: Section) {
         (9, "HTTP", "show", "applied"),
         (21, "OSC", "next", "applied"),
         (30, "OSC", "next", "applied"),
-        (38, "HTTP", "previous", "rejected: nothing before this verse"),
+        (38, "HTTP", "prev", "applied"),
         (52, "HTTP", "clear", "applied"),
     ] {
         s.ui.data.received(RemoteCommand {

@@ -246,6 +246,7 @@ fn top_bar(s: &AppState, lead: f32) -> El {
         .child(text("Rhema").font(ty::BRAND).color(t.ink).mr(12.0))
         .child(products)
         .child(grow())
+        .children(update_button(s))
         .child(state)
         .child(
             button(Some("New session"), Some(&icons::NEW), Variant::Quiet, Size::Regular)
@@ -285,6 +286,17 @@ fn top_bar(s: &AppState, lead: f32) -> El {
             .help("Settings (⌘,)")
             .on_press(settings::toggle),
         )
+}
+
+/// Only there when a newer Rhema is ready and no service is going on.
+fn update_button(s: &AppState) -> Option<El> {
+    let v = crate::update::offered(s)?;
+    let tip = match s.update.stage {
+        crate::update::Stage::ByHand(_) => format!("Download Rhema {v}"),
+        _ => format!("Restart with Rhema {v}. It takes a few seconds."),
+    };
+    let b = button(Some("Update"), Some(&icons::REFRESH), Variant::Primary, Size::Regular);
+    Some(b.key("app-update").help(tip).on_press(crate::update::install))
 }
 
 fn outputs_button(s: &AppState) -> El {

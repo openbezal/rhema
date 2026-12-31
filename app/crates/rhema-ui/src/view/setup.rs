@@ -9,7 +9,7 @@ use crate::{AppState, icons};
 
 const WIDTH: f32 = 480.0;
 
-fn mb(bytes: u64) -> u64 {
+pub fn mb(bytes: u64) -> u64 {
     bytes.div_ceil(1_000_000)
 }
 

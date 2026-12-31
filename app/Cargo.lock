@@ -387,7 +387,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -914,7 +914,7 @@ dependencies = [
  "proc-macro-crate",
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1178,6 +1178,7 @@ dependencies = [
  "rhema-stt",
  "rhema-ui",
  "rune",
+ "rune-update",
  "serde",
  "serde_json",
  "sha2",
@@ -1531,6 +1532,11 @@ version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune.git?rev=df5f7f73#df5f7f734fbabf99317b7f2aa89dce05981a22e4"
 
 [[package]]
+name = "rune-base64"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune.git?rev=df5f7f73#df5f7f734fbabf99317b7f2aa89dce05981a22e4"
+
+[[package]]
 name = "rune-codecs"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune.git?rev=df5f7f73#df5f7f734fbabf99317b7f2aa89dce05981a22e4"
@@ -1712,6 +1718,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-http"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune.git?rev=df5f7f73#df5f7f734fbabf99317b7f2aa89dce05981a22e4"
+
+[[package]]
 name = "rune-hunspell"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune.git?rev=df5f7f73#df5f7f734fbabf99317b7f2aa89dce05981a22e4"
@@ -1816,6 +1827,11 @@ dependencies = [
  "rune-core",
  "rune-motion",
 ]
+
+[[package]]
+name = "rune-patch"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune.git?rev=df5f7f73#df5f7f734fbabf99317b7f2aa89dce05981a22e4"
 
 [[package]]
 name = "rune-present"
@@ -1946,6 +1962,11 @@ dependencies = [
  "rune-svg",
  "rune-text",
 ]
+
+[[package]]
+name = "rune-sha"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune.git?rev=df5f7f73#df5f7f734fbabf99317b7f2aa89dce05981a22e4"
 
 [[package]]
 name = "rune-shape"
@@ -2132,6 +2153,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-update"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune.git?rev=df5f7f73#df5f7f734fbabf99317b7f2aa89dce05981a22e4"
+dependencies = [
+ "libc",
+ "rune-base64",
+ "rune-core",
+ "rune-http",
+ "rune-json",
+ "rune-objc",
+ "rune-patch",
+ "rune-sha",
+ "rune-unicode",
+ "rune-win32",
+ "rune-zstd",
+]
+
+[[package]]
 name = "rune-vector"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune.git?rev=df5f7f73#df5f7f734fbabf99317b7f2aa89dce05981a22e4"
@@ -2229,6 +2268,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-zstd"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune.git?rev=df5f7f73#df5f7f734fbabf99317b7f2aa89dce05981a22e4"
+
+[[package]]
 name = "rusqlite"
 version = "0.32.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2318,7 +2362,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2561,7 +2605,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

@@ -31,7 +31,7 @@ use services::keys::{KeyStore, Keyring};
 use services::listen::{Deps, Listen, key};
 use services::outputs::{self, OutputsHandle, rune_screens::RuneScreens};
 use services::remote::Remote;
-use services::setup;
+use services::{setup, update};
 use services::songs::Songs;
 use services::themes::disk::{DiskStore, Shelf};
 use services::themes::{Library, MemoryStore};
@@ -91,6 +91,8 @@ pub struct Setup {
     pub bible: Option<Arc<dyn BibleView + Send + Sync>>,
     /// The Bible that came with the app, and where the rest comes from.
     pub library: setup::Source,
+    /// Where newer versions of Rhema come from.
+    pub updates: Option<update::Config>,
     /// Starts the outputs; without it nothing is shown outside the desk.
     pub outputs: Option<StartOutputs>,
     /// The videos behind themes, for the outputs and the theme builder.
@@ -100,7 +102,7 @@ pub struct Setup {
 type StartOutputs = Box<dyn FnOnce() -> Option<OutputsHandle>>;
 
 fn state(setup: Setup, services: Option<(AppHandle<AppState>, Option<Listen>)>) -> AppState {
-    let Setup { with_demo, data, bible, library, outputs, videos } = setup;
+    let Setup { with_demo, data, bible, library, updates, outputs, videos } = setup;
     let no_outputs = outputs.is_some();
     let outputs = outputs.and_then(|start| start());
     let no_outputs = no_outputs && outputs.is_none();
@@ -123,8 +125,12 @@ fn state(setup: Setup, services: Option<(AppHandle<AppState>, Option<Listen>)>) 
         keys: None,
         songs: None,
         setup: None,
+        update: None,
     };
     if let Some((desk, listen)) = services {
+        if let Some(cfg) = updates {
+            runner.update = update::Update::start(cfg, desk.clone()).inspect_err(|e| tracing::error!(target: "update", "{e}")).ok();
+        }
         if let Some(l) = &listen {
             l.open(bible.clone(), search);
         }
@@ -315,6 +321,7 @@ fn settled(mut args: Vec<String>) -> Vec<String> {
 }
 
 fn main() {
+    update::swap_if_asked();
     rhema_program::avoid_shader_cache_crash();
     let with_demo = std::env::args().any(|a| a == "--demo");
     // A scene is a picture of made-up state: no saved data over it, no ports, no microphone, and
@@ -334,7 +341,8 @@ fn main() {
         None => key::from_environment(),
     };
     let deps = Deps { key, ..Deps::real() };
-    let setup = Setup { with_demo, data, library: setup::Source::real(), ..Setup::default() };
+    let updates = data.as_ref().filter(|_| !rune::is_headless()).and_then(|_| update::Config::built_in(AppDirs::new(APP_ID)?.cache().join("updates")));
+    let setup = Setup { with_demo, data, library: setup::Source::real(), updates, ..Setup::default() };
     with_outputs(setup, with_demo || scene, |desk| (!scene).then(|| Listen::new(desk, deps))).args(settled(std::env::args().skip(1).collect())).run();
 }
 

@@ -2,9 +2,12 @@
 
 use rune::{El, col, row, text};
 
-use super::super::widgets::{grow, header_sub, zone, zone_header};
-use super::parts::{body, choice, choices, group};
+use super::super::setup::{bar, mb};
+use super::super::widgets::{Size, Variant, button, disabled, grow, header_sub, zone, zone_header};
+use super::parts::{body, choice, choices, group, note, setting};
 use crate::AppState;
+use crate::setup::Amount;
+use crate::update::{self, Stage};
 use crate::theme::{NAVE, sp, ty};
 
 const LIST_W: f32 = 360.0;
@@ -62,7 +65,11 @@ pub fn view(s: &AppState, room: f32, hgt: f32) -> El {
         choice(format!("licence-{i}"), name, about, None, i == at)
             .on_press(move |s: &mut AppState| s.ui.settings.licence = i)
     });
-    let os = format!("{} {}", system(), std::env::consts::ARCH);
+    let os = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "Macs with an Apple chip".to_owned(),
+        ("macos", _) => "Macs with an Intel chip".to_owned(),
+        (_, arch) => format!("{} {arch}", system()),
+    };
     let left = zone("settings-about")
         .w(LIST_W)
         .h(hgt)
@@ -80,6 +87,7 @@ pub fn view(s: &AppState, room: f32, hgt: f32) -> El {
                         )
                         .child(text(format!("For {os}")).font(ty::META).color(t.mute)),
                 )
+                .children(updates(s))
                 .child(group("Made with", [choices(rows)])),
         );
     let (name, _, what) = &LICENCES[at];
@@ -113,6 +121,37 @@ pub fn view(s: &AppState, room: f32, hgt: f32) -> El {
                 .children(paras),
         );
     row().gap(sp::S2).child(left).child(right)
+}
+
+/// A newer Rhema, if this one can update itself.
+fn updates(s: &AppState) -> Option<El> {
+    let stage = &s.update.stage;
+    let (about, label) = match stage {
+        Stage::Off => return None,
+        Stage::Rest => ("Rhema looks for new versions by itself.".into(), "Check now"),
+        Stage::Looking => ("Looking for a new version\u{2026}".into(), "Check now"),
+        Stage::Latest => ("You have the latest version.".into(), "Check now"),
+        Stage::Getting { version, .. } => (format!("Getting Rhema {version}. You can keep working."), "Update"),
+        Stage::Ready(v) => (format!("Rhema {v} is ready. Rhema closes and opens again."), "Update"),
+        Stage::Restarting => ("Restarting\u{2026}".into(), "Update"),
+        Stage::ByHand(v) => (format!("Rhema {v} is out. Move Rhema to Applications to update with one click, or download it."), "Download"),
+        Stage::Failed(why) => (why.clone(), "Try again"),
+    };
+    let go = matches!(stage, Stage::Ready(_) | Stage::ByHand(_));
+    let b = button(Some(label), None, if go { Variant::Primary } else { Variant::Neutral }, Size::Small).key("app-update-settings");
+    let b = match stage {
+        Stage::Looking | Stage::Getting { .. } | Stage::Restarting => disabled(b),
+        _ if go => b.on_press(update::install),
+        _ => b.on_press(update::look),
+    };
+    let mut rows = vec![setting("Rhema itself", &about, b)];
+    if let Stage::Getting { have, all, .. } = stage
+        && *all > 0
+    {
+        rows.push(bar(Amount { have: *have, all: *all }, LIST_W - 2.0 * sp::S4));
+        rows.push(note(format!("{} of {} MB", mb(*have), mb(*all))));
+    }
+    Some(group("Updates", rows))
 }
 
 fn system() -> &'static str {

@@ -15,6 +15,7 @@ pub mod listening;
 pub mod outputs;
 pub mod settings;
 pub mod setup;
+pub mod update;
 pub mod songs;
 pub mod theme;
 mod view;
@@ -41,6 +42,8 @@ pub trait EffectSink {
     fn songs(&mut self, _req: songs::SongRequest) {}
     /// Look for new Bibles, hymnals and corrections.
     fn update_library(&mut self) {}
+    /// Work for the service that keeps Rhema itself up to date.
+    fn update_app(&mut self, _req: update::UpdateRequest) {}
     /// The app is quitting: finish writing. Must return within a couple of seconds.
     fn closing(&mut self) {}
     /// The saved themes changed (at start-up, and after every save, rename, import or delete).
@@ -65,6 +68,7 @@ pub struct AppState {
     pub outputs: outputs::Outputs,
     pub songs: songs::SongsUi,
     pub setup: setup::SetupUi,
+    pub update: update::UpdateUi,
     /// The feed clock (the app clock while running; fixed in snapshots). Every `Core` input is
     /// stamped with it.
     pub now: Millis,
@@ -155,6 +159,7 @@ impl AppState {
             outputs: outputs::Outputs::default(),
             songs: songs::SongsUi::default(),
             setup: setup::SetupUi::default(),
+            update: update::UpdateUi::default(),
             now: Millis(0),
             services,
         }
@@ -445,6 +450,7 @@ pub fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
     songs::show_desk(s);
     changed |= songs::poll(s, tx);
     changed |= outputs::poll(s);
+    changed |= update::poll(s);
     // A computer that falls asleep takes the screens down with it.
     let awake = s.listening.bar.is_running() || s.outputs.settings.outputs.iter().any(|o| o.enabled);
     if s.ui.awake != awake {
