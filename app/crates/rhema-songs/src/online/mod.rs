@@ -1,15 +1,18 @@
-//! Find online (SONG-121 – SONG-126): words from LRCLIB, asked directly.
+//! Find online (SONG-121 – SONG-126): words from LRCLIB, asked directly, and for one song picked
+//! from a singer's list also from its page on CeeNaija or AfricanGospelLyrics.
 //!
 //! [`Finder`] holds the rules (one request at a time, 8 s, `Retry-After`, a newer search cancels
 //! an older one) and [`Fetch`] is the network, so tests never need one. Everything is async and
 //! must run on a tokio runtime with time enabled. Nothing is logged: a search is the operator's
 //! business.
 
+mod html;
 mod http;
+mod page;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -35,8 +38,156 @@ pub const MAX_ANSWER: usize = 2 * 1024 * 1024;
 const DEFAULT_WAIT: Duration = Duration::from_secs(30);
 const LONGEST_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_QUERY_CHARS: usize = 200;
+/// Pages opened for one picked song at most. A song has one or two.
+const MAX_PAGES: usize = 4;
+const MAX_PATH: usize = 500;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Where words came from. Shown to the operator.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Site {
+    #[default]
+    LrcLib,
+    CeeNaija,
+    AfricanGospelLyrics,
+}
+
+impl Site {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::LrcLib => "LRCLIB",
+            Self::CeeNaija => "CeeNaija",
+            Self::AfricanGospelLyrics => "AfricanGospelLyrics",
+        }
+    }
+
+    /// The only hosts ever asked, always over https.
+    fn host(self) -> &'static str {
+        match self {
+            Self::LrcLib => "lrclib.net",
+            Self::CeeNaija => "www.ceenaija.com",
+            Self::AfricanGospelLyrics => "africangospellyrics.com",
+        }
+    }
+
+    /// First folders the site's robots.txt asks programs to leave alone (read on 2026-12-31).
+    /// Everything starting with `wp-` is refused as well.
+    fn closed(self) -> &'static [&'static str] {
+        match self {
+            Self::LrcLib => &[],
+            Self::CeeNaija => &["readme.html", "search", "xmlrpc.php"],
+            Self::AfricanGospelLyrics => &[
+                "activate",
+                "cgi-bin",
+                "mshots",
+                "next",
+                "press-this.php",
+                "public.api",
+                "remote-login.php",
+                "search",
+                "xmlrpc.php",
+            ],
+        }
+    }
+}
+
+/// One song picked from a singer's list.
+#[derive(Clone, Debug)]
+pub struct Wanted {
+    pub title: String,
+    pub singer: String,
+    /// Tried in order when LRCLIB has no words for this title.
+    pub pages: Vec<Page>,
+}
+
+/// One song's page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Page {
+    pub site: Site,
+    /// Without a leading slash, such as `singer-song-title/`.
+    pub path: String,
+}
+
+/// One request, always a GET.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask<'a> {
+    /// LRCLIB's search.
+    Words(&'a str),
+    /// One page of a site.
+    Page(Site, &'a str),
+}
+
+impl Ask<'_> {
+    fn site(self) -> Site {
+        match self {
+            Self::Words(_) => Site::LrcLib,
+            Self::Page(site, _) => site,
+        }
+    }
+
+    /// The path and query to ask for, or `None` when it must not be asked.
+    fn target(self) -> Option<String> {
+        match self {
+            Self::Words(query) => Some(format!("/api/search?q={}", encode(query))),
+            Self::Page(site, path) => page_target(site, path),
+        }
+    }
+}
+
+/// Checks a page's path. Only plain folders and names pass: no query, no way out of the site and
+/// nothing its robots.txt closes.
+fn page_target(site: Site, path: &str) -> Option<String> {
+    if site == Site::LrcLib || path.is_empty() || path.len() > MAX_PATH || path.starts_with('/') {
+        return None;
+    }
+    let mut out = String::from("/");
+    let mut rest = path;
+    while let Some(c) = rest.chars().next() {
+        let (one, tail) = rest.split_at(c.len_utf8());
+        rest = tail;
+        match c {
+            '/' | '-' | '_' | '.' | '~' => out.push(c),
+            _ if c.is_ascii_alphanumeric() => out.push(c),
+            // Only letters beyond ASCII may come encoded, so that nothing hides: %2e%2e, %3F, %00.
+            '%' => {
+                let hex = rest
+                    .get(..2)
+                    .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+                if u8::from_str_radix(hex, 16).ok()?.is_ascii() {
+                    return None;
+                }
+                out.push('%');
+                out.push_str(hex);
+                rest = rest.get(2..)?;
+            }
+            _ if c.is_alphanumeric() || unicode_normalization::char::is_combining_mark(c) => {
+                out.push_str(&encode(one));
+            }
+            _ => return None,
+        }
+    }
+    let first = path.split('/').next()?.to_ascii_lowercase();
+    let bad = out.contains("..")
+        || out.contains("//")
+        || path.split('/').any(|p| p == ".")
+        || first.starts_with("wp-")
+        || site.closed().contains(&first.as_str());
+    (!bad).then_some(out)
+}
+
+/// Percent-encodes everything but unreserved characters.
+fn encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
 
 /// An HTTP answer, whatever its status.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -44,6 +195,8 @@ pub struct Reply {
     pub status: u16,
     /// The `Retry-After` header as sent.
     pub retry_after: Option<String>,
+    /// The `Location` header as sent.
+    pub location: Option<String>,
     pub body: Vec<u8>,
 }
 
@@ -57,9 +210,9 @@ pub enum FetchError {
     BadReply,
 }
 
-/// One search request. Dropping the future must abandon the request.
+/// One request, without following redirects. Dropping the future must abandon the request.
 pub trait Fetch: Send + Sync {
-    fn get<'a>(&'a self, query: &'a str) -> BoxFuture<'a, Result<Reply, FetchError>>;
+    fn get<'a>(&'a self, ask: Ask<'a>) -> BoxFuture<'a, Result<Reply, FetchError>>;
 }
 
 /// What the screen turns into one plain line and "Try again".
@@ -85,7 +238,9 @@ pub enum FindError {
 /// One result with words. Whether it is "In your songs" is `SongStore::songs_with_title`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
+    /// The site's own number, or one made from the page's address.
     pub id: u64,
+    pub site: Site,
     pub title: String,
     pub artist: String,
     pub album: Option<String>,
@@ -112,8 +267,8 @@ impl Found {
 
 #[derive(Default)]
 struct Turn {
-    /// No request before this moment.
-    wait_until: Option<Instant>,
+    /// No request to that site before this moment.
+    wait_until: HashMap<Site, Instant>,
 }
 
 pub struct Finder {
@@ -141,52 +296,200 @@ impl Finder {
     /// Searches, cancelling any older search first: its connection is closed and its caller gets
     /// [`FindError::Cancelled`].
     pub async fn search(&self, text: &str) -> Result<Vec<Found>, FindError> {
+        self.newest(async {
+            let query = query(text);
+            if fold(&query).is_empty() {
+                return Err(FindError::EmptySearch);
+            }
+            self.words(&query).await
+        })
+        .await
+    }
+
+    /// Finds the words of one song picked from a singer's list. LRCLIB is asked first; only when
+    /// it has none for that title by that singer are the song's own pages opened, one at a time,
+    /// until one gives words. Cancels and is cancelled like [`Finder::search`].
+    pub async fn song(&self, wanted: &Wanted) -> Result<Vec<Found>, FindError> {
+        self.newest(self.pick(wanted)).await
+    }
+
+    /// Runs `work` as the newest search.
+    async fn newest<T>(
+        &self,
+        work: impl Future<Output = Result<T, FindError>>,
+    ) -> Result<T, FindError> {
         let mut me = 0;
         self.newest.send_modify(|n| {
             *n += 1;
             me = *n;
         });
-        let query: String = normalise(text).chars().take(MAX_QUERY_CHARS).collect();
-        if fold(&query).is_empty() {
-            return Err(FindError::EmptySearch);
-        }
         let mut newest = self.newest.subscribe();
         tokio::select! {
             biased;
             _ = newest.wait_for(|n| *n != me) => Err(FindError::Cancelled),
-            r = self.ask(&query) => r,
+            r = work => r,
         }
     }
 
-    async fn ask(&self, query: &str) -> Result<Vec<Found>, FindError> {
+    async fn pick(&self, wanted: &Wanted) -> Result<Vec<Found>, FindError> {
+        let title = fold(&wanted.title);
+        if title.is_empty() {
+            return Err(FindError::EmptySearch);
+        }
+        let mut failed = None;
+        let listed = self
+            .words(&query(&format!("{} {}", wanted.title, wanted.singer)))
+            .await
+            .unwrap_or_else(|e| {
+                failed = Some(e);
+                Vec::new()
+            });
+        let singer = name_words(&wanted.singer);
+        let (mut found, others): (Vec<_>, Vec<_>) = listed
+            .into_iter()
+            .partition(|f| fold(&f.title) == title && !singer.is_disjoint(&name_words(&f.artist)));
+        if found.is_empty() {
+            for page in wanted.pages.iter().take(MAX_PAGES) {
+                match self.page(wanted, page).await {
+                    Ok(Some(f)) => {
+                        found.push(f);
+                        break;
+                    }
+                    Ok(None) => {}
+                    Err(e) => failed = failed.or(Some(e)),
+                }
+            }
+        }
+        found.extend(others);
+        match failed {
+            Some(e) if found.is_empty() => Err(e),
+            _ => Ok(found),
+        }
+    }
+
+    async fn words(&self, query: &str) -> Result<Vec<Found>, FindError> {
+        read(&self.ask(Ask::Words(query)).await?.body)
+    }
+
+    /// One song's page. The page's own title is not trusted: the song keeps the name it was
+    /// picked by.
+    async fn page(&self, wanted: &Wanted, page: &Page) -> Result<Option<Found>, FindError> {
+        let reply = self.ask(Ask::Page(page.site, &page.path)).await?;
+        let html = String::from_utf8_lossy(&reply.body);
+        let words = page::words(page.site, &html).map_err(|e| match e {
+            page::Problem::BotCheck => FindError::Refused {
+                status: reply.status,
+            },
+            page::Problem::Unreadable => FindError::BadAnswer,
+        })?;
+        let Some(words) = words else {
+            return Ok(None);
+        };
+        let mut found = Found {
+            id: number(page),
+            site: page.site,
+            title: normalise(&wanted.title),
+            artist: normalise(&wanted.singer),
+            album: None,
+            words,
+            parts: 0,
+        };
+        found.parts = found.draft(2).groups.len();
+        Ok((found.parts > 0).then_some(found))
+    }
+
+    /// One answer with status 200. A page may send us on once, to the same site.
+    async fn ask(&self, ask: Ask<'_>) -> Result<Reply, FindError> {
+        let reply = self.request(ask).await?;
+        let moved = matches!(reply.status, 301 | 302 | 303 | 307 | 308);
+        let reply = match (ask, reply.location.as_deref().filter(|_| moved)) {
+            (Ask::Page(site, _), Some(to)) => {
+                let path = same_site(site, to).ok_or(FindError::Refused {
+                    status: reply.status,
+                })?;
+                self.request(Ask::Page(site, path)).await?
+            }
+            _ => reply,
+        };
+        match reply.status {
+            200 => Ok(reply),
+            status => Err(FindError::Refused { status }),
+        }
+    }
+
+    /// One request, once every other has ended.
+    async fn request(&self, ask: Ask<'_>) -> Result<Reply, FindError> {
+        // Checked before anything leaves the computer.
+        if ask.target().is_none() {
+            return Err(FindError::BadAnswer);
+        }
+        let site = ask.site();
         let mut turn = self.turn.lock().await;
-        if let Some(until) = turn.wait_until {
+        if let Some(until) = turn.wait_until.get(&site) {
             let left = until.saturating_duration_since(Instant::now());
             if !left.is_zero() {
                 return Err(FindError::Wait { retry_in: left });
             }
-            turn.wait_until = None;
+            turn.wait_until.remove(&site);
         }
-        let reply = tokio::time::timeout(TIMEOUT, self.fetch.get(query))
+        let reply = tokio::time::timeout(TIMEOUT, self.fetch.get(ask))
             .await
             .map_err(|_| FindError::TooSlow)?
             .map_err(|e| match e {
                 FetchError::NoConnection | FetchError::NotSecure => FindError::Offline,
                 FetchError::TooLarge | FetchError::BadReply => FindError::BadAnswer,
             })?;
-        match reply.status {
-            200 => read(&reply.body),
-            status => {
-                let asked = reply.retry_after.as_deref().and_then(wait_time);
-                if status == 429 || asked.is_some() {
-                    let wait = asked.unwrap_or(DEFAULT_WAIT).min(LONGEST_WAIT);
-                    turn.wait_until = Some(Instant::now() + wait);
-                    return Err(FindError::Wait { retry_in: wait });
-                }
-                Err(FindError::Refused { status })
-            }
+        let asked = reply.retry_after.as_deref().and_then(wait_time);
+        if reply.status != 200 && (reply.status == 429 || asked.is_some()) {
+            let wait = asked.unwrap_or(DEFAULT_WAIT).min(LONGEST_WAIT);
+            turn.wait_until.insert(site, Instant::now() + wait);
+            return Err(FindError::Wait { retry_in: wait });
         }
+        Ok(reply)
     }
+}
+
+fn query(text: &str) -> String {
+    normalise(text).chars().take(MAX_QUERY_CHARS).collect()
+}
+
+/// The words of a singer's name that can tell two singers apart.
+fn name_words(name: &str) -> HashSet<String> {
+    const COMMON: &[&str] = &[
+        "a",
+        "and",
+        "feat",
+        "featuring",
+        "ft",
+        "of",
+        "the",
+        "with",
+        "x",
+    ];
+    let folded = fold(name);
+    let all = || folded.split(' ').filter(|w| !w.is_empty());
+    let telling: HashSet<String> = all()
+        .filter(|w| !COMMON.contains(w))
+        .map(str::to_owned)
+        .collect();
+    if telling.is_empty() {
+        return all().map(str::to_owned).collect();
+    }
+    telling
+}
+
+/// The path of a `Location` that stays on the same host over https.
+fn same_site(site: Site, to: &str) -> Option<&str> {
+    match to.strip_prefix("https://") {
+        Some(rest) => rest.strip_prefix(site.host())?.strip_prefix('/'),
+        None => to.strip_prefix('/'),
+    }
+}
+
+/// A steady number for a page, which has none of its own.
+fn number(page: &Page) -> u64 {
+    let mark = crate::fold::mark(format!("{}/{}", page.site.host(), page.path).as_bytes());
+    u64::from_str_radix(&mark, 16).unwrap_or(0)
 }
 
 /// `Retry-After`: seconds, or an HTTP date.
@@ -262,6 +565,7 @@ fn read(body: &[u8]) -> Result<Vec<Found>, FindError> {
         }
         let mut found = Found {
             id: r.id.unwrap_or(0),
+            site: Site::LrcLib,
             title,
             artist,
             album: r

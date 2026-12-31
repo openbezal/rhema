@@ -350,7 +350,7 @@ fn a_song_found_online_keeps_its_singer_so_it_can_be_told_apart() {
     add_song(&mut rt, "River Song", WORDS);
     click(&mut rt, "find-online-open");
     let words = "The river runs beside the road\nAnd never asks its way".to_owned();
-    let found = rhema_songs::online::Found { id: 1, title: "River Song".into(), artist: "Harbour Choir".into(), album: None, words, parts: 1 };
+    let found = rhema_songs::online::Found { id: 1, title: "River Song".into(), artist: "Harbour Choir".into(), album: None, site: Default::default(), words, parts: 1 };
     rt.update(|s, _| songs::receive(s, SongEvent::Found(Ok(vec![found]))));
     settle(&mut rt);
     click(&mut rt, "find-add");

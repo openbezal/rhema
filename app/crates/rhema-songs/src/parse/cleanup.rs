@@ -2,7 +2,7 @@
 //! operator, never dropped silently (SONG-28).
 
 /// `(x2)`, `[Repeat]`, `x3`, `2x`, `Repeat x2`. "Repeat after me" is not one.
-pub(super) fn is_repeat_mark(s: &str, in_brackets: bool) -> bool {
+pub(crate) fn is_repeat_mark(s: &str, in_brackets: bool) -> bool {
     let s = s.trim();
     for (o, c) in [('(', ')'), ('[', ']')] {
         if let Some(inner) = s.strip_prefix(o).and_then(|r| r.strip_suffix(c)) {

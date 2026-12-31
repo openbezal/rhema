@@ -6,7 +6,7 @@
 
 mod assemble;
 pub(crate) mod cleanup;
-mod credits;
+pub(crate) mod credits;
 pub(crate) mod heading;
 mod numbers;
 mod parts;

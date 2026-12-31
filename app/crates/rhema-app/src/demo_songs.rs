@@ -116,7 +116,7 @@ pub fn find(s: &mut AppState) {
     f.search = TextEdit::new("mercy at the dawn");
     f.state = FindState::Searching;
     s.songs.mode = Mode::Find(Box::new(f));
-    let found = |id, title: &str, artist: &str, words: &str, parts| Found { id, title: title.into(), artist: artist.into(), album: None, words: words.replace("[Chorus]\n\n", ""), parts };
+    let found = |id, title: &str, artist: &str, words: &str, parts| Found { id, title: title.into(), artist: artist.into(), album: None, site: Default::default(), words: words.replace("[Chorus]\n\n", ""), parts };
     let plain: String = MERCY.lines().filter(|l| !l.starts_with('[')).collect::<Vec<_>>().join("\n");
     let all = vec![
         found(1, "Mercy at the Dawn", "Grace City Choir", &plain, 6),

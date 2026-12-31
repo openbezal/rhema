@@ -51,6 +51,11 @@ pub(super) enum CreditLine {
     Notice,
 }
 
+/// A line about the song's makers or licence, which nobody sings.
+pub(crate) fn is_credit(line: &str) -> bool {
+    credit_line(line).is_some()
+}
+
 fn after<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
     let head = line.get(..prefix.len())?;
     head.eq_ignore_ascii_case(prefix)
