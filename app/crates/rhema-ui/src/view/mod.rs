@@ -8,6 +8,7 @@ mod hearing;
 mod outputs;
 pub use outputs::screen_window;
 mod screens;
+mod setup;
 mod songs;
 pub use screens::{LIVE_LIST_KEY, ON_AIR_PART_KEY};
 pub(crate) mod settings;
@@ -116,6 +117,9 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
     if let Some(a) = &s.outputs.ask {
         root = root.child(outputs::ask_dialog(a));
+    }
+    if s.setup.open {
+        root = root.child(setup::screen(s));
     }
     if let Some(msg) = &s.ui.toast {
         root = root.child(toast(msg, w, hgt));

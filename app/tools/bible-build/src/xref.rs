@@ -2,19 +2,11 @@
 //! as `Gen.1.1` and ranges such as `John.1.1-John.1.3` or `Matt.5.1-Matt.7.29`.
 
 use rhema_bible::schema::book_by_osis;
+use rhema_bible::write::XrefRow;
 use rhema_core::canon;
 
 use crate::BuildError;
 use crate::validate::MAX_VERSE;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct XrefRow {
-    pub from: (u8, u16, u16),
-    pub to_book: u8,
-    pub to_start: (u16, u16),
-    pub to_end: (u16, u16),
-    pub votes: i64,
-}
 
 fn verse_ref(s: &str) -> Result<(u8, u16, u16), String> {
     let mut parts = s.split('.');

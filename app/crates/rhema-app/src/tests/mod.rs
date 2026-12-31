@@ -14,6 +14,7 @@ mod recovery;
 pub(crate) mod remote;
 mod saving;
 mod settings;
+mod setup;
 mod songs;
 mod themes;
 

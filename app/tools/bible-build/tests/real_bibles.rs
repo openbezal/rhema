@@ -43,6 +43,7 @@ fn builds_the_whole_database() {
         spec_text: BUNDLED,
         cross_references: xrefs.clone(),
         out: out.to_owned(),
+        packs: None,
         force: false,
     };
 

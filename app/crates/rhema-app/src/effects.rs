@@ -15,6 +15,7 @@ use crate::services::keys::Keyring;
 use crate::services::listen::Listen;
 use crate::services::persist::Persist;
 use crate::services::remote::Remote;
+use crate::services::setup::Setup;
 use crate::services::songs::Songs;
 
 /// Where program snapshots go to be composed and sent to every output (04-outputs).
@@ -65,6 +66,8 @@ pub struct Runner<O: OutputSink> {
     pub keys: Option<Keyring>,
     /// The song library; `None` for demos and snapshots.
     pub songs: Option<Songs>,
+    /// Gets the Bibles, hymnals and updates; `None` without anywhere to get them from.
+    pub setup: Option<Setup>,
 }
 
 impl<O: OutputSink> EffectSink for Runner<O> {
@@ -139,6 +142,12 @@ impl<O: OutputSink> EffectSink for Runner<O> {
                 let status = remote.as_ref().map(|r| serde_json::to_value(&*r.status()));
                 status.and_then(Result::ok).unwrap_or_default()
             });
+        }
+    }
+
+    fn update_library(&mut self) {
+        if let Some(s) = &self.setup {
+            s.update();
         }
     }
 

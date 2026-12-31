@@ -40,6 +40,8 @@ struct Actor {
     offered_later: Option<LegacyFiles>,
     /// The operator has yet to pick a translation; what the desk shows is only a stand-in.
     choosing: bool,
+    /// The saved translation has not arrived yet.
+    waiting: bool,
     saved: Option<Prefs>,
     /// Loading changed something (a translation is gone): save what the desk settled on.
     save_first: bool,
@@ -69,6 +71,7 @@ pub fn run(cfg: Config, bible: Arc<dyn BibleView + Send + Sync>, emit: Emit, rx:
         offered: None,
         offered_later: None,
         choosing: false,
+        waiting: false,
         saved: None,
         save_first: false,
         latest: None,
@@ -101,7 +104,13 @@ pub fn run(cfg: Config, bible: Arc<dyn BibleView + Send + Sync>, emit: Emit, rx:
             Ok(Msg::Journal { rev, items }) => a.sessions.push(rev, items),
             Ok(Msg::Themes) => a.save(),
             Ok(Msg::Reset(rev)) => a.sessions.reset(rev),
-            Ok(Msg::Request(r)) => a.request(r),
+            Ok(Msg::Request(r)) => {
+                // More may have come in since Rhema was opened.
+                if a.cfg.real_bible {
+                    a.installed = bible.translations();
+                }
+                a.request(r);
+            }
             Ok(Msg::Diagnostics { path, status }) => a.diagnostics(path, status),
             Ok(Msg::Quit(done)) => {
                 a.save();
@@ -269,8 +278,13 @@ impl Actor {
             prefs::load(&snap, installed).map(|l| (l, network, outputs)).map_err(|e| e.to_string())
         });
         match loaded {
-            Ok((l, network, outputs)) => {
-                self.choosing = l.choose.is_some();
+            Ok((mut l, network, outputs)) => {
+                if self.cfg.more_coming {
+                    // Not a question yet: what was chosen may be here in a minute. Until then the
+                    // choice stays saved as it is, and the desk shows what it has.
+                    self.waiting = l.choose.take().is_some() || l.missing.take().is_some();
+                }
+                self.choosing = l.choose.is_some() || self.waiting;
                 if let Some(o) = outputs {
                     (self.emit)(DataEvent::Outputs(o));
                 }
@@ -293,6 +307,24 @@ impl Actor {
                 (self.emit)(DataEvent::SettingsUnreadable { dir: self.cfg.dir.clone() });
                 (self.emit)(DataEvent::Preferences(Preferences::default()));
             }
+        }
+    }
+
+    /// Brings up the saved translation that could not be shown before. Nothing else is loaded again,
+    /// and nobody is asked anything: this can be in the middle of a service.
+    fn bibles_arrived(&mut self) {
+        self.cfg.more_coming = false;
+        if !std::mem::take(&mut self.waiting) {
+            return;
+        }
+        self.choosing = false;
+        let read = self.profile.as_ref().and_then(|p| p.read().ok());
+        match read.map(|snap| prefs::load(&snap, Some(&self.installed))) {
+            Some(Ok(l)) if l.choose.is_none() => {
+                let (primary, secondary) = (l.prefs.primary, l.prefs.secondary);
+                (self.emit)(DataEvent::Preferences(Preferences { primary, secondary, ..Default::default() }));
+            }
+            _ => self.tell("Your Bibles are here. Pick yours beside the verses."),
         }
     }
 
@@ -359,6 +391,7 @@ impl Actor {
 
     fn request(&mut self, r: DataRequest) {
         match r {
+            DataRequest::BiblesArrived => self.bibles_arrived(),
             DataRequest::TranslationChosen => {
                 self.choosing = false;
                 if let (Some(p), Some(new)) = (&mut self.profile, &self.latest) {
@@ -473,6 +506,7 @@ impl Actor {
                 files,
                 &mut side,
                 &self.installed,
+                self.cfg.more_coming,
                 &mics,
                 &self.cfg.keys.store,
                 move_key,
@@ -522,6 +556,7 @@ impl Actor {
             files,
             profile,
             &self.installed,
+            self.cfg.more_coming,
             &mics,
             &self.cfg.keys.store,
             move_key,

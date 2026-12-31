@@ -45,6 +45,8 @@ pub struct Config {
     pub microphones: fn() -> Vec<String>,
     /// False on the built-in sample Bible: its one translation says nothing about the saved choice.
     pub real_bible: bool,
+    /// First start: the other translations are still being fetched.
+    pub more_coming: bool,
 }
 
 enum Msg {

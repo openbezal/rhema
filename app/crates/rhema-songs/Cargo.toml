@@ -33,7 +33,7 @@ hyper = { version = "1.13.1", default-features = false, features = ["client", "h
 tokio = { version = "1.55.1", features = ["rt", "time", "net", "io-util", "macros", "sync"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "tls12", "std", "logging"] }
-rustls-platform-verifier = "0.7.1"
+rhema-web = { workspace = true }
 
 [dev-dependencies]
 tokio = { version = "1.55.1", features = ["rt", "time", "macros", "test-util"] }

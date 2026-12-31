@@ -39,8 +39,8 @@ const WITH_MEANING: Bar = Bar { words: 9, run: 3, shared: 12.0, score: 26.5, sha
 /// Without the model, words have to say it all.
 const WORDS_ONLY: Bar = Bar { words: 9, run: 3, shared: 12.0, score: 26.0, shared_part: 0.5 };
 /// Closeness in meaning counts from here, and this much.
-const MEANING_FROM: f32 = 0.35;
-const MEANING_PART: f32 = 60.0;
+const MEANING_FROM: f32 = 0.416;
+const MEANING_PART: f32 = 62.0;
 /// A whole verse needs no more than this for each of its words: "Jesus wept" counts, "and the LORD
 /// said to Moses" does not.
 const WHOLE_VERSE_PER_WORD: f32 = 2.5;

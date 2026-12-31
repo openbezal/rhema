@@ -43,7 +43,7 @@ impl Section {
         match self {
             Section::Listening => "Listening",
             Section::Verses => "Verses",
-            Section::Hymnals => "Hymnals",
+            Section::Hymnals => "Bibles and hymnals",
             Section::Remote => "Remote control",
             Section::Data => "Saved data",
             Section::Shortcuts => "Shortcuts",

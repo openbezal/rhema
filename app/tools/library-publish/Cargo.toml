@@ -1,0 +1,17 @@
+[package]
+name = "library-publish"
+description = "Puts together what Rhema downloads after it is installed (06-data §6)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rhema-bible = { workspace = true }
+rhema-library = { workspace = true }
+rhema-songs = { workspace = true }
+serde_json = { workspace = true }
+time = { version = "0.3.55", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

@@ -9,9 +9,19 @@ use rhema_ui::data::{
     SummaryKind, SummaryLine,
 };
 use rhema_ui::listening::Bar;
+use rhema_ui::setup::{Amount, Part, Stage};
 use rhema_ui::settings::{self, KeyCheck, KeyState, MicChoice, MicInfo, MicOptions, MicTest, Section};
 
 use crate::demo;
+
+/// The first start, with this much of the suggestions here.
+fn setup_part(s: &mut AppState, stage: Stage, suggestions: u64) {
+    demo::seed(s);
+    let first = |all| Amount { have: if stage == Stage::Offline { 0 } else { all }, all };
+    s.setup.parts = [first(12_300_000), first(2_000_000), Amount { have: suggestions, all: 40_000_000 }];
+    s.setup.stage = stage;
+    s.setup.open = true;
+}
 
 pub type Scene = (&'static str, fn(&mut AppState));
 
@@ -25,6 +35,14 @@ pub const SCENES: &[Scene] = &[
     ("theme-video", demo_themes::builder_video),
     ("themes-video", demo_themes::gallery_video),
     ("desk-video", demo_themes::desk_video),
+    ("setup", |s| setup_part(s, Stage::Getting(Part::Suggestions), 21_000_000)),
+    ("setup-offline", |s| setup_part(s, Stage::Offline, 0)),
+    ("setup-ready", |s| setup_part(s, Stage::Rest, 40_000_000)),
+    ("settings-library", |s| {
+        setup_part(s, Stage::Getting(Part::Suggestions), 21_000_000);
+        s.setup.open = false;
+        settings::open(s, Section::Hymnals);
+    }),
     ("outputs", |s| {
         demo::seed(s);
         rhema_ui::present(s, Passage { book: 43, chapter: 3, start: 16, end: 16 });

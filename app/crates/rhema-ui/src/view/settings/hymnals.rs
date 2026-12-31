@@ -1,50 +1,84 @@
-//! Hymnals: the books Rhema provides, and the button that gets them and keeps them up to date.
+//! Bibles and hymnals: what is on this computer, and the button that keeps it up to date.
 
 use rune::{El, Tx, col, row, text};
 
+use super::super::setup::{bar, line as progress};
 use super::super::widgets::{Size, Variant, button, disabled, zone, zone_header};
 use super::parts::{body, group, half, note, setting};
 use crate::AppState;
+use crate::setup::{self, Stage};
 use crate::songs;
 use crate::theme::{NAVE, h, sp, ty};
 
 pub fn view(s: &AppState, room: f32, hgt: f32) -> El {
     let w = half(room);
-    row().gap(sp::S2).child(books(s).w(w).h(hgt)).child(updates(s).w(w).h(hgt))
+    row().gap(sp::S2).child(books(s).w(w).h(hgt)).child(updates(s, w).w(w).h(hgt))
+}
+
+fn line(key: String, name: &str, about: String, code: String) -> El {
+    let t = &*NAVE;
+    row()
+        .key(key)
+        .role("listitem")
+        .label(name.to_owned())
+        .min_h(h::STATE_ITEM)
+        .gap(sp::S4)
+        .items_center()
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(text(name.to_owned()).font(ty::BASE_MEDIUM).color(t.ink).truncate())
+                .child(note(about)),
+        )
+        .child(text(code).font(ty::META).color(t.mute))
 }
 
 fn books(s: &AppState) -> El {
-    let t = &*NAVE;
+    let bibles = s.bible().translations().into_iter().map(|c| {
+        let about = s.bible().about(&c);
+        let name = about.as_ref().map_or_else(|| c.as_str().to_owned(), |a| a.title.clone());
+        line(format!("bible-{c}"), &name, about.map(|a| a.licence).unwrap_or_default(), c.as_str().to_owned())
+    });
     let all = &s.songs.library.books;
-    let mut list = body("hymnal-books").gap(sp::S3);
+    let mut hymnals: Vec<El> = all
+        .iter()
+        .map(|b| {
+            let code = b.code.clone().unwrap_or_default();
+            line(format!("hymnal-{code}"), &b.name, format!("{} hymns", b.songs), code)
+        })
+        .collect();
     if all.is_empty() {
-        list = list.child(note("No hymnals yet."));
+        hymnals.push(note("No hymnals yet."));
     }
-    for b in all {
-        let code = b.code.clone().unwrap_or_default();
-        list = list.child(
-            row()
-                .key(format!("hymnal-{code}"))
-                .role("listitem")
-                .label(b.name.clone())
-                .min_h(h::STATE_ITEM)
-                .gap(sp::S4)
-                .items_center()
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(2.0)
-                        .child(text(b.name.clone()).font(ty::BASE_MEDIUM).color(t.ink).truncate())
-                        .child(note(format!("{} hymns", b.songs))),
-                )
-                .child(text(code).font(ty::META).color(t.mute)),
-        );
-    }
-    zone("settings-hymnals").child(zone_header("Hymnals", Some(all.len()))).child(list)
+    zone("settings-hymnals")
+        .child(zone_header("On this computer", None))
+        .child(body("hymnal-books").child(group("Bibles", bibles)).child(group("Hymnals", hymnals)))
 }
 
-fn updates(s: &AppState) -> El {
+/// Everything Rhema provides, with one button.
+fn from_rhema(s: &AppState, w: f32) -> El {
+    let u = &s.setup;
+    let mut get = button(Some(if u.busy() { "Updating…" } else { "Update" }), None, Variant::Neutral, Size::Small).key("library-update");
+    get = if u.busy() { disabled(get) } else { get.on_press(setup::update) };
+    let have = match &u.version {
+        Some((v, date)) => format!("You have version {v}, from {}.", day(date)),
+        None => "Not everything is here yet.".into(),
+    };
+    let mut rows = vec![setting("Bibles and hymnals", &have, get)];
+    if u.stage != Stage::Rest {
+        if u.total().all > 0 {
+            rows.push(bar(u.total(), w - 2.0 * sp::S4));
+        }
+        rows.push(note(progress(u)));
+    }
+    rows.push(note("Brings in new Bibles, new hymns and corrections. Hymns you edited, your songs and your playlists stay as they are."));
+    group("From Rhema", rows)
+}
+
+/// The hymnals alone, from a folder, when this Rhema has no library on the internet.
+fn from_folder(s: &AppState) -> El {
     let u = &s.songs;
     let none = u.library.books.is_empty();
     let label = match (u.pulling, none) {
@@ -58,18 +92,21 @@ fn updates(s: &AppState) -> El {
         Some(v) => format!("You have version {}, from {}.", v.version, day(&v.date)),
         None => "You have not got them yet.".into(),
     };
-    let import = button(Some("Import…"), None, Variant::Neutral, Size::Small).key("hymnals-import").on_press(|_: &mut AppState, tx: &mut Tx| songs::choose_files(tx));
-    zone("settings-hymnal-updates").child(zone_header("Updates", None)).child(
-        body("hymnal-updates")
-            .child(group(
-                "From Rhema",
-                [
-                    setting("Latest hymnals", &have, get),
-                    note("Brings in new hymnals, new hymns and corrections. Hymns you edited, your songs and your playlists stay as they are."),
-                ],
-            ))
-            .child(group("Your own", [setting("A hymn book from a file", "For a book that Rhema does not have.", import)])),
+    group(
+        "From Rhema",
+        [
+            setting("Latest hymnals", &have, get),
+            note("Brings in new hymnals, new hymns and corrections. Hymns you edited, your songs and your playlists stay as they are."),
+        ],
     )
+}
+
+fn updates(s: &AppState, w: f32) -> El {
+    let import = button(Some("Import…"), None, Variant::Neutral, Size::Small).key("hymnals-import").on_press(|_: &mut AppState, tx: &mut Tx| songs::choose_files(tx));
+    let rhema = if s.setup.stage == Stage::Off { from_folder(s) } else { from_rhema(s, w) };
+    zone("settings-hymnal-updates")
+        .child(zone_header("Updates", None))
+        .child(body("hymnal-updates").child(rhema).child(group("Your own", [setting("A hymn book from a file", "For a book that Rhema does not have.", import)])))
 }
 
 /// "2026-12-31" as "31 December 2026".

@@ -62,4 +62,5 @@ bench-results/
 data/bible.sqlite3
 data/bible.sqlite3.manifest.json
 data/bible-meaning.bin
+data/leaf.bin
 data/bible-meaning.bin.partial

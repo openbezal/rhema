@@ -1,7 +1,10 @@
-//! The index file: what it was made from, the verse of each row, then one byte per number.
+//! The index file: what it was made from, the verse of each row, then half a byte per number.
 //!
-//! `RHMEANG1`, the model's sha256, the number of sources and rows; per source its code, its text's
-//! sha256 and its rows; per row book, chapter, verse; then the numbers. Little-endian throughout.
+//! `RHMEANG2`, the model's sha256, how many numbers a row keeps, the number of sources and rows; per
+//! source its code, its text's sha256 and its rows; per row book, chapter, verse; then the numbers,
+//! two to a byte. Little-endian throughout.
+//!
+//! The model puts what matters most in its first numbers, so a row keeps only the first few.
 
 use std::collections::HashMap;
 use std::io::{BufWriter, Write};
@@ -12,10 +15,11 @@ use rhema_core::PassageRef;
 use crate::model::DIM;
 use crate::{MeaningError, Near};
 
-const MAGIC: &[u8; 8] = b"RHMEANG1";
-/// A number between -1 and 1 kept in one byte. The numbers are small, so a sentence's largest one
-/// is well inside this range.
-const SCALE: f32 = 127.0 / 0.4;
+const MAGIC: &[u8; 8] = b"RHMEANG2";
+/// How many of the model's numbers a verse keeps.
+pub const KEPT: usize = 256;
+/// The largest number half a byte holds.
+const TOP: f32 = 7.0;
 
 /// One translation in the index.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,25 +33,41 @@ pub struct Index {
     pub model: [u8; 32],
     pub sources: Vec<Source>,
     refs: Vec<PassageRef>,
-    /// `DIM` per row.
+    kept: usize,
+    /// `kept` per row, each between -7 and 7.
     numbers: Vec<i8>,
+    /// How long each row is, to compare directions only.
+    lengths: Vec<f32>,
 }
 
-fn pack(v: &[f32]) -> impl Iterator<Item = i8> {
-    // Clamped to ±127 first, so the cast is exact.
-    v.iter().map(|x| (x * SCALE).round().clamp(-127.0, 127.0) as i8)
+/// Small whole numbers in the direction of `v`. A few of the largest are cut, so the rest are finer.
+fn pack(v: &[f32]) -> Vec<i8> {
+    let usual = (v.iter().map(|x| x * x).sum::<f32>() / v.len() as f32).sqrt().max(f32::MIN_POSITIVE);
+    let scale = TOP / (2.5 * usual);
+    // Clamped first, so the cast is exact.
+    v.iter().map(|x| (x * scale).round().clamp(-TOP, TOP) as i8).collect()
+}
+
+fn length(v: &[i8]) -> f32 {
+    (v.iter().map(|x| i32::from(*x) * i32::from(*x)).sum::<i32>() as f32).sqrt().max(1.0)
 }
 
 impl Index {
     pub fn new(model: [u8; 32], sources: Vec<Source>) -> Self {
-        Self { model, sources, refs: Vec::new(), numbers: Vec::new() }
+        Self::keeping(KEPT, model, sources)
+    }
+
+    pub fn keeping(kept: usize, model: [u8; 32], sources: Vec<Source>) -> Self {
+        Self { model, sources, refs: Vec::new(), kept, numbers: Vec::new(), lengths: Vec::new() }
     }
 
     /// `v` holds the model's numbers for `verse`.
     pub fn push(&mut self, verse: PassageRef, v: &[f32]) {
         assert_eq!(v.len(), DIM);
+        let row = pack(&v[..self.kept]);
         self.refs.push(verse);
-        self.numbers.extend(pack(v));
+        self.lengths.push(length(&row));
+        self.numbers.extend(row);
     }
 
     pub fn len(&self) -> usize {
@@ -60,28 +80,30 @@ impl Index {
 
     /// The `k` closest verses, best first. A verse in several translations counts at its closest.
     pub fn nearest(&self, v: &[f32], k: usize) -> Vec<Near> {
-        let q: Vec<i8> = pack(v).collect();
-        let mut best: HashMap<PassageRef, i32> = HashMap::new();
+        let q = pack(&v[..self.kept]);
+        let long = length(&q);
+        let mut best: HashMap<PassageRef, f32> = HashMap::new();
         // Only rows that can still make the list are kept, so the map stays small.
-        let mut floor = i32::MIN;
-        for (row, verse) in self.numbers.as_chunks::<DIM>().0.iter().zip(&self.refs) {
+        let mut floor = f32::MIN;
+        for ((row, verse), length) in self.numbers.chunks_exact(self.kept).zip(&self.refs).zip(&self.lengths) {
             let dot: i32 = row.iter().zip(&q).map(|(a, b)| i32::from(*a) * i32::from(*b)).sum();
-            if dot <= floor {
+            let cosine = dot as f32 / (length * long);
+            if cosine <= floor {
                 continue;
             }
-            let e = best.entry(*verse).or_insert(dot);
-            *e = dot.max(*e);
+            let e = best.entry(*verse).or_insert(cosine);
+            *e = cosine.max(*e);
             if best.len() >= (4 * k).max(64) {
-                let mut all: Vec<i32> = best.values().copied().collect();
-                all.sort_unstable_by(|a, b| b.cmp(a));
+                let mut all: Vec<f32> = best.values().copied().collect();
+                all.sort_unstable_by(|a, b| b.total_cmp(a));
                 floor = all[k.max(1) - 1];
-                best.retain(|_, d| *d >= floor);
+                best.retain(|_, c| *c >= floor);
             }
         }
-        let mut out: Vec<(PassageRef, i32)> = best.into_iter().collect();
-        out.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        let mut out: Vec<Near> = best.into_iter().map(|(verse, cosine)| Near { verse, cosine }).collect();
+        out.sort_unstable_by(|a, b| b.cosine.total_cmp(&a.cosine).then(a.verse.cmp(&b.verse)));
         out.truncate(k);
-        out.into_iter().map(|(verse, d)| Near { verse, cosine: d as f32 / (SCALE * SCALE) }).collect()
+        out
     }
 
     /// Written beside `path` first, so a failed build never leaves half an index.
@@ -91,6 +113,7 @@ impl Index {
             let mut f = BufWriter::new(std::fs::File::create(&partial)?);
             f.write_all(MAGIC)?;
             f.write_all(&self.model)?;
+            f.write_all(&(self.kept as u32).to_le_bytes())?;
             f.write_all(&(self.sources.len() as u32).to_le_bytes())?;
             f.write_all(&(self.refs.len() as u32).to_le_bytes())?;
             for s in &self.sources {
@@ -104,7 +127,8 @@ impl Index {
                 f.write_all(&r.chapter.to_le_bytes())?;
                 f.write_all(&r.verse.to_le_bytes())?;
             }
-            let bytes: Vec<u8> = self.numbers.iter().map(|n| n.to_le_bytes()[0]).collect();
+            let half = |n: &i8| (n + 8).to_le_bytes()[0];
+            let bytes: Vec<u8> = self.numbers.as_chunks::<2>().0.iter().map(|[a, b]| half(a) << 4 | half(b)).collect();
             f.write_all(&bytes)?;
             f.into_inner().map_err(|e| e.into_error())?.sync_all()?;
             std::fs::rename(&partial, path)
@@ -134,12 +158,15 @@ fn parse(bytes: &[u8]) -> Option<Index> {
     let mut rest = bytes.strip_prefix(MAGIC)?;
     let (model, tail) = rest.split_first_chunk::<32>()?;
     rest = tail;
-    let (sources, rows) = (number(&mut rest)?, number(&mut rest)?);
+    let (kept, sources, rows) = (number(&mut rest)?, number(&mut rest)?, number(&mut rest)?);
+    if kept == 0 || kept > DIM || kept % 2 == 1 {
+        return None;
+    }
     let sources = (0..sources)
         .map(|_| Some(Source { code: text(&mut rest)?, text_sha256: text(&mut rest)? }))
         .collect::<Option<Vec<_>>>()?;
     let (refs, numbers) = rest.split_at_checked(rows.checked_mul(5)?)?;
-    if numbers.len() != rows.checked_mul(DIM)? {
+    if numbers.len() != rows.checked_mul(kept / 2)? {
         return None;
     }
     let refs = refs
@@ -152,8 +179,10 @@ fn parse(bytes: &[u8]) -> Option<Index> {
             verse: u16::from_le_bytes([r[3], r[4]]),
         })
         .collect();
-    let numbers = numbers.iter().map(|b| i8::from_le_bytes([*b])).collect();
-    Some(Index { model: *model, sources, refs, numbers })
+    let half = |b: u8| i8::from_le_bytes([b]) - 8;
+    let numbers: Vec<i8> = numbers.iter().flat_map(|b| [half(b >> 4), half(b & 15)]).collect();
+    let lengths = numbers.chunks_exact(kept).map(length).collect();
+    Some(Index { model: *model, sources, refs, kept, numbers, lengths })
 }
 
 #[cfg(test)]
@@ -169,7 +198,7 @@ mod tests {
         let mut v = vec![0.0; DIM];
         // Spread over several numbers, as the model's are.
         for i in 0..16 {
-            v[(n * 16 + i) % DIM] += 0.25;
+            v[(n * 8 + i) % KEPT] += 0.25;
         }
         v
     }
@@ -191,7 +220,7 @@ mod tests {
         assert_eq!(near.len(), 5);
         assert_eq!(near[0].verse, verse(4));
         assert!((near[0].cosine - 1.0).abs() < 0.01, "{}", near[0].cosine);
-        assert!(near[1..].iter().all(|n| n.verse != verse(4) && n.cosine < 0.1));
+        assert!(near[1..].iter().all(|n| n.verse != verse(4) && n.cosine < 0.6));
     }
 
     #[test]
@@ -222,7 +251,7 @@ mod tests {
             assert!(parse(&bytes[..cut]).is_none(), "cut at {cut}");
         }
         let mut huge = bytes.clone();
-        huge[44..48].fill(0xff);
+        huge[48..52].fill(0xff);
         assert!(parse(&huge).is_none());
     }
 }

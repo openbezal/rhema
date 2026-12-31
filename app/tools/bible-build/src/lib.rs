@@ -3,23 +3,23 @@
 //! Pipeline: each translation the spec names is read from its file ([`source`]) and validated
 //! ([`validate`]) → the manifest is computed → if the existing output carries the same manifest
 //! the build is skipped → otherwise the DB is written to a temp file, checked, closed, fsynced
-//! and renamed over the output ([`write`]).
+//! and renamed over the output ([`rhema_bible::write`]).
 
 #![forbid(unsafe_code)]
 
 pub mod source;
 pub mod spec;
 pub mod validate;
-pub mod write;
 pub mod xref;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use rhema_bible::schema::{MANIFEST_KEY, MANIFEST_VERSION, Manifest, ManifestTranslation, SCHEMA_SQL};
+use rhema_bible::pack;
+use rhema_bible::schema::{MANIFEST_KEY, Manifest};
+use rhema_bible::write::{self, TranslationText, WriteError, sha256_hex};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
-use sha2::{Digest, Sha256};
 
 pub use spec::Spec;
 
@@ -30,8 +30,6 @@ pub const TOOL: &str = concat!("bible-build ", env!("CARGO_PKG_VERSION"));
 pub enum BuildError {
     #[error("I/O: {0}")]
     Io(#[from] std::io::Error),
-    #[error("SQLite: {0}")]
-    Sql(#[from] rusqlite::Error),
     #[error("spec: {0}")]
     Spec(String),
     #[error("input: {0}")]
@@ -42,16 +40,8 @@ pub enum BuildError {
     CrossReference { line: usize, msg: String },
     #[error("{file} changed: spec pins sha256 {expected}, file has {actual}")]
     HashMismatch { file: String, expected: String, actual: String },
-    #[error("check failed: {0}")]
-    Check(String),
-}
-
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    hex(&Sha256::digest(bytes))
-}
-
-fn hex(d: &[u8]) -> String {
-    d.iter().map(|b| format!("{b:02x}")).collect()
+    #[error(transparent)]
+    Write(#[from] WriteError),
 }
 
 /// What to build.
@@ -62,6 +52,8 @@ pub struct BuildOptions<'a> {
     pub spec_text: &'a str,
     pub cross_references: Option<PathBuf>,
     pub out: PathBuf,
+    /// Also writes each translation as a pack into this folder.
+    pub packs: Option<PathBuf>,
     /// Rebuild even when the output is up to date.
     pub force: bool,
 }
@@ -82,14 +74,6 @@ pub struct BuildReport {
     pub load: Duration,
     pub validate: Duration,
     pub write: Duration,
-}
-
-fn text_sha256(t: &validate::ValidTranslation) -> String {
-    let mut h = Sha256::new();
-    for (b, c, v, text) in &t.verses {
-        h.update(format!("{b}\t{c}\t{v}\t{text}\n").as_bytes());
-    }
-    hex(&h.finalize())
 }
 
 /// The manifest stored in an existing output, if it is readable.
@@ -147,7 +131,7 @@ pub fn build(opts: &BuildOptions<'_>) -> Result<BuildReport, BuildError> {
             // maximised over translations (as `chapter_max_verse`).
             let mut last: BTreeMap<u8, (u16, u16)> = BTreeMap::new();
             for t in &valid {
-                for &(b, c, v, _) in &t.verses {
+                for &(b, c, v, _) in &t.text.verses {
                     let e = last.entry(b).or_insert((c, v));
                     *e = (*e).max((c, v));
                 }
@@ -158,23 +142,10 @@ pub fn build(opts: &BuildOptions<'_>) -> Result<BuildReport, BuildError> {
     };
     let validate = t1.elapsed();
 
-    let manifest = Manifest {
-        version: MANIFEST_VERSION,
-        tool: TOOL.to_owned(),
-        schema_sha256: sha256_hex(SCHEMA_SQL.as_bytes()),
-        spec_sha256: sha256_hex(opts.spec_text.as_bytes()),
-        translations: valid
-            .iter()
-            .map(|t| ManifestTranslation {
-                code: t.code.as_str().to_owned(),
-                inputs: t.inputs.clone(),
-                verses: u32::try_from(t.verses.len()).unwrap_or(u32::MAX),
-                text_sha256: text_sha256(t),
-            })
-            .collect(),
-        cross_references_sha256: xref_input.as_ref().map(|(h, _)| h.clone()),
-    };
-    let normalized = valid.iter().map(|t| (t.code.as_str().to_owned(), t.normalized)).collect();
+    let normalized = valid.iter().map(|t| (t.text.code.as_str().to_owned(), t.normalized)).collect();
+    let valid: Vec<TranslationText> = valid.into_iter().map(|t| t.text).collect();
+    let xref_sha256 = xref_input.as_ref().map(|(h, _)| h.clone());
+    let manifest = write::manifest(TOOL, sha256_hex(opts.spec_text.as_bytes()), &valid, xref_sha256);
 
     let t2 = Instant::now();
     let outcome = if !opts.force && existing_manifest(&opts.out).as_ref() == Some(&manifest) {
@@ -183,6 +154,13 @@ pub fn build(opts: &BuildOptions<'_>) -> Result<BuildReport, BuildError> {
         write::write_db(&opts.out, &valid, &xrefs, &manifest)?;
         Outcome::Built
     };
+    if let Some(dir) = &opts.packs {
+        std::fs::create_dir_all(dir)?;
+        for t in &valid {
+            let bytes = pack::pack(t).map_err(|e| BuildError::Input(format!("{}: {e}", t.code)))?;
+            std::fs::write(dir.join(format!("{}.rhbible", t.code)), bytes)?;
+        }
+    }
     Ok(BuildReport { outcome, manifest, normalized, cross_references: xrefs.len(), load, validate, write: t2.elapsed() })
 }
 

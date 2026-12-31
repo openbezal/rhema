@@ -161,6 +161,8 @@ pub enum DataRequest {
     PreferencesArrived,
     /// The operator picked a translation in the blocking question.
     TranslationChosen,
+    /// More translations came in while Rhema is open.
+    BiblesArrived,
     ImportOldApp { move_key: bool },
     StartFresh,
     ContinueSession,

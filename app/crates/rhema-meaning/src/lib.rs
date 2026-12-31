@@ -3,7 +3,8 @@
 //! puts the two together after checking that they belong to each other and to the Bible in use.
 
 mod index;
-mod model;
+pub mod model;
+mod words;
 
 use std::path::{Path, PathBuf};
 
@@ -12,10 +13,8 @@ use rhema_core::PassageRef;
 pub use index::{Index, Source};
 pub use model::Model;
 
-/// Files inside the model's folder.
-pub const MODEL_FILE: &str = "model_quantized.onnx";
-pub const MODEL_DATA_FILE: &str = "model_quantized.onnx_data";
-pub const TOKENIZER_FILE: &str = "tokenizer.json";
+/// The model's file.
+pub const MODEL_FILE: &str = "leaf.bin";
 /// The index, beside the Bible database.
 pub const INDEX_FILE: &str = "bible-meaning.bin";
 /// The translations indexed: different wordings of a verse find it from different retellings.
@@ -25,8 +24,8 @@ pub const TRANSLATIONS: [&str; 4] = ["KJV", "NIV", "NLT", "ESV"];
 pub enum MeaningError {
     #[error("{0}: {1}")]
     File(PathBuf, std::io::Error),
-    #[error("the sentence model failed: {0}")]
-    Model(String),
+    #[error("{0} is not a sentence model this version can read")]
+    NotAModel(PathBuf),
     #[error("{0} is not a verse index this version can read")]
     NotAnIndex(PathBuf),
     #[error("the verse index was made with another model")]
@@ -59,7 +58,8 @@ impl Meaning {
     /// Opens both and refuses an index made with another model or from other Bible text.
     pub fn open(model: &Path, index: &Path, bible: &rhema_bible::schema::Manifest) -> Result<Self, MeaningError> {
         let index = Index::read(index)?;
-        if index.model != Model::fingerprint(model)? {
+        let (model, fingerprint) = Model::load(model)?;
+        if index.model != fingerprint {
             return Err(MeaningError::OtherModel);
         }
         for s in &index.sources {
@@ -68,12 +68,12 @@ impl Meaning {
                 return Err(MeaningError::OtherBible(s.code.clone()));
             }
         }
-        Ok(Self { model: Model::load(model)?, index })
+        Ok(Self { model, index })
     }
 
     /// John 3:16 as stored must come back first when its own text is looked up.
-    pub fn check(&mut self, john_3_16: &str) -> Result<(), MeaningError> {
-        let v = self.model.verses(&[john_3_16])?.remove(0);
+    pub fn check(&self, john_3_16: &str) -> Result<(), MeaningError> {
+        let v = self.model.verse(john_3_16);
         let john = PassageRef { book: 43, chapter: 3, verse: 16 };
         match self.index.nearest(&v, 1).first() {
             Some(n) if n.verse == john && n.cosine >= SELF_CHECK => Ok(()),
@@ -82,8 +82,7 @@ impl Meaning {
     }
 
     /// The `k` verses closest to what was said, best first.
-    pub fn nearest(&mut self, said: &str, k: usize) -> Result<Vec<Near>, MeaningError> {
-        let v = self.model.said(said)?;
-        Ok(self.index.nearest(&v, k))
+    pub fn nearest(&self, said: &str, k: usize) -> Vec<Near> {
+        self.index.nearest(&self.model.said(said), k)
     }
 }

@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Packs are xz: half the size of gzip on Bible text.
+lzma-rust2 = { version = "0.15.8", default-features = false, features = ["std", "encoder", "xz"] }
+sha2 = "0.10"
 rhema-core = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true }

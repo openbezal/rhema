@@ -50,6 +50,7 @@ fn make_plan(dir: &Path, devices: &[String]) -> LegacyPlan {
         &LegacyContext {
             input_devices: devices,
             installed: &installed,
+            more_coming: false,
             convert_theme: &convert,
         },
     )
@@ -255,6 +256,7 @@ fn missing_and_broken_files() {
         &LegacyContext {
             input_devices: &[],
             installed: &installed,
+            more_coming: false,
             convert_theme: &convert,
         },
     );
@@ -273,6 +275,7 @@ fn missing_and_broken_files() {
         &LegacyContext {
             input_devices: &[],
             installed: &installed,
+            more_coming: false,
             convert_theme: &convert,
         },
     );
@@ -294,6 +297,7 @@ fn missing_and_broken_files() {
         &LegacyContext {
             input_devices: &[],
             installed: &installed,
+            more_coming: false,
             convert_theme: &convert,
         },
     );

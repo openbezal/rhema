@@ -1,16 +1,90 @@
 //! Writing the DB: temp file in the output dir, one transaction, checks, close, fsync, rename
-//! (DATA-05, DATA-54).
+//! (DATA-05, DATA-54). `bible-build` does it from the publishers' files, the app from [`crate::pack`]s.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rhema_bible::schema::{MANIFEST_KEY, Manifest, OSIS, SCHEMA_SQL, SCHEMA_VERSION};
+use rhema_core::TranslationCode;
 use rhema_core::canon::{self, Testament};
 use rusqlite::{Connection, params};
+use sha2::{Digest, Sha256};
 
-use crate::BuildError;
-use crate::validate::ValidTranslation;
-use crate::xref::XrefRow;
+use crate::schema::{MANIFEST_KEY, MANIFEST_VERSION, Manifest, ManifestTranslation, OSIS, SCHEMA_SQL, SCHEMA_VERSION};
+
+#[derive(Debug, thiserror::Error)]
+pub enum WriteError {
+    #[error("I/O: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("SQLite: {0}")]
+    Sql(#[from] rusqlite::Error),
+    #[error("check failed: {0}")]
+    Check(String),
+}
+
+/// A whole translation, already checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TranslationText {
+    pub code: TranslationCode,
+    pub title: String,
+    pub native_title: Option<String>,
+    pub language: String,
+    pub license: String,
+    pub public_domain: bool,
+    /// `(name, abbreviation)` indexed by book number − 1.
+    pub books: Vec<(String, String)>,
+    /// `(book, chapter, verse, text)` in canonical order.
+    pub verses: Vec<(u8, u16, u16, String)>,
+    /// Input file name → sha256.
+    pub inputs: BTreeMap<String, String>,
+}
+
+/// One cross reference, both ends in canonical numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct XrefRow {
+    pub from: (u8, u16, u16),
+    pub to_book: u8,
+    pub to_start: (u16, u16),
+    pub to_end: (u16, u16),
+    pub votes: i64,
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
+fn hex(d: &[u8]) -> String {
+    d.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+impl TranslationText {
+    /// sha256 over `book\tchapter\tverse\ttext\n` in canonical order.
+    pub fn sha256(&self) -> String {
+        let mut h = Sha256::new();
+        for (b, c, v, text) in &self.verses {
+            h.update(format!("{b}\t{c}\t{v}\t{text}\n").as_bytes());
+        }
+        hex(&h.finalize())
+    }
+}
+
+/// What a database of `translations` says about itself.
+pub fn manifest(tool: &str, spec_sha256: String, translations: &[TranslationText], cross_references_sha256: Option<String>) -> Manifest {
+    let translations = translations.iter().map(|t| ManifestTranslation {
+        code: t.code.as_str().to_owned(),
+        inputs: t.inputs.clone(),
+        verses: u32::try_from(t.verses.len()).unwrap_or(u32::MAX),
+        text_sha256: t.sha256(),
+    });
+    Manifest {
+        version: MANIFEST_VERSION,
+        tool: tool.to_owned(),
+        schema_sha256: sha256_hex(SCHEMA_SQL.as_bytes()),
+        spec_sha256,
+        translations: translations.collect(),
+        cross_references_sha256,
+    }
+}
 
 const TEMP_PREFIX: &str = ".rhema-build-";
 
@@ -47,7 +121,7 @@ fn temp_path(dir: &Path) -> PathBuf {
     dir.join(format!("{TEMP_PREFIX}{}-{nanos:x}.db", std::process::id()))
 }
 
-fn populate(conn: &mut Connection, translations: &[ValidTranslation], xrefs: &[XrefRow], manifest: &Manifest) -> Result<(), BuildError> {
+fn populate(conn: &mut Connection, translations: &[TranslationText], xrefs: &[XrefRow], manifest: &Manifest) -> Result<(), WriteError> {
     conn.execute_batch(
         "PRAGMA page_size = 4096; PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; PRAGMA foreign_keys = ON;",
     )?;
@@ -112,21 +186,21 @@ fn populate(conn: &mut Connection, translations: &[ValidTranslation], xrefs: &[X
          INSERT INTO verses_fts(verses_fts) VALUES ('rebuild');
          INSERT INTO verses_fts(verses_fts) VALUES ('optimize');",
     )?;
-    let json = serde_json::to_string(manifest).map_err(|e| BuildError::Input(e.to_string()))?;
+    let json = serde_json::to_string(manifest).map_err(|e| WriteError::Check(e.to_string()))?;
     tx.execute("INSERT INTO rhema_metadata (key, value) VALUES (?1, ?2)", params![MANIFEST_KEY, json])?;
     tx.commit()?;
 
     let integrity: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
     if integrity != "ok" {
-        return Err(BuildError::Check(format!("integrity_check: {integrity}")));
+        return Err(WriteError::Check(format!("integrity_check: {integrity}")));
     }
     let fk_violations: i64 = conn.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| r.get(0))?;
     if fk_violations != 0 {
-        return Err(BuildError::Check(format!("foreign_key_check: {fk_violations} violations")));
+        return Err(WriteError::Check(format!("foreign_key_check: {fk_violations} violations")));
     }
     // FTS5 index against its content table (rank = 1 compares with the external content).
     conn.execute("INSERT INTO verses_fts(verses_fts, rank) VALUES ('integrity-check', 1)", [])
-        .map_err(|e| BuildError::Check(format!("FTS integrity-check: {e}")))?;
+        .map_err(|e| WriteError::Check(format!("FTS integrity-check: {e}")))?;
     conn.execute_batch("ANALYZE; PRAGMA optimize;")?;
     Ok(())
 }
@@ -150,12 +224,12 @@ fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// Flushes `path` to disk. The handle is opened for writing: Windows refuses `FlushFileBuffers`
 /// on a read-only handle with "Access is denied".
-pub(crate) fn fsync_file(path: &Path) -> std::io::Result<()> {
+pub fn fsync_file(path: &Path) -> std::io::Result<()> {
     std::fs::OpenOptions::new().write(true).open(path)?.sync_all()
 }
 
 /// Builds the DB at `out` atomically. On any failure `out` is untouched and the temp file is gone.
-pub fn write_db(out: &Path, translations: &[ValidTranslation], xrefs: &[XrefRow], manifest: &Manifest) -> Result<(), BuildError> {
+pub fn write_db(out: &Path, translations: &[TranslationText], xrefs: &[XrefRow], manifest: &Manifest) -> Result<(), WriteError> {
     let dir = match out.parent() {
         Some(d) if !d.as_os_str().is_empty() => d.to_owned(),
         _ => PathBuf::from("."),

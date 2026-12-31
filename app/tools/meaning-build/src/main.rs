@@ -3,29 +3,28 @@
 
 #![forbid(unsafe_code)]
 
+mod pack;
+
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
 use rhema_bible::BibleDb;
 use rhema_core::{PassageRef, TranslationCode};
-use rhema_meaning::{INDEX_FILE, Index, Meaning, MeaningError, Model, Source, TRANSLATIONS};
+use rhema_meaning::{INDEX_FILE, Index, MODEL_FILE, Meaning, MeaningError, Model, Source, TRANSLATIONS};
 
 const USAGE: &str = "\
 usage: meaning-build [options]
 
-Makes data/bible-meaning.bin, which finds verses by what they mean. Run it from the repository's
+Makes data/leaf.bin and data/bible-meaning.bin, which find verses by what they mean. Run it from the repository's
 root, after bible-build, in release mode.
 
   --bible <path>   the Bible database (default: data/bible.sqlite3)
-  --model <dir>    folder with the sentence model (default: models/leaf-ir)
+  --model <dir>    folder with the published model (default: models/leaf-ir)
   --out <path>     the index (default: bible-meaning.bin beside the Bible)
 ";
 
-/// Sentences given to the model at once.
-const BATCH: usize = 32;
-
-fn build(bible: &Path, model_dir: &Path, out: &Path) -> Result<usize, MeaningError> {
+fn build(bible: &Path, model: &Path, out: &Path) -> Result<usize, MeaningError> {
     let db = BibleDb::open(bible)?;
     let mut verses: Vec<(PassageRef, String)> = Vec::new();
     let mut sources = Vec::new();
@@ -48,21 +47,26 @@ fn build(bible: &Path, model_dir: &Path, out: &Path) -> Result<usize, MeaningErr
         }
         john = john.or_else(|| text.text(PassageRef { book: 43, chapter: 3, verse: 16 }));
     }
-    let mut model = Model::load(model_dir)?;
-    // Verses of about the same length together, so little of a batch is padding.
-    verses.sort_by_key(|(r, t)| (t.len(), *r));
-    let mut index = Index::new(Model::fingerprint(model_dir)?, sources);
-    for (n, batch) in verses.chunks(BATCH).enumerate() {
-        let texts: Vec<&str> = batch.iter().map(|(_, t)| t.as_str()).collect();
-        for ((verse, _), v) in batch.iter().zip(model.verses(&texts)?) {
-            index.push(*verse, &v);
+    let model_file = model;
+    let (model, fingerprint) = Model::load(model_file)?;
+    // Long and short verses spread evenly over the threads.
+    let threads = std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).max(1));
+    let mut found: Vec<Vec<f32>> = vec![Vec::new(); verses.len()];
+    std::thread::scope(|s| {
+        let mut parts: Vec<Vec<(&str, &mut Vec<f32>)>> = (0..threads).map(|_| Vec::new()).collect();
+        for (n, ((_, t), v)) in verses.iter().zip(&mut found).enumerate() {
+            parts[n % threads].push((t, v));
         }
-        if n % 500 == 0 {
-            println!("  {} of {} verses", n * BATCH, verses.len());
+        for part in parts {
+            s.spawn(|| part.into_iter().for_each(|(t, v)| *v = model.verse(t)));
         }
+    });
+    let mut index = Index::new(fingerprint, sources);
+    for ((verse, _), v) in verses.iter().zip(&found) {
+        index.push(*verse, v);
     }
     index.write(out)?;
-    Meaning::open(model_dir, out, db.manifest())?.check(john.as_deref().unwrap_or_default())?;
+    Meaning::open(model_file, out, db.manifest())?.check(john.as_deref().unwrap_or_default())?;
     Ok(index.len())
 }
 
@@ -83,7 +87,15 @@ fn main() -> ExitCode {
     }
     let out = out.unwrap_or_else(|| bible.with_file_name(INDEX_FILE));
     let start = Instant::now();
-    match build(&bible, &model, &out) {
+    let packed = out.with_file_name(MODEL_FILE);
+    match pack::pack(&model).and_then(|bytes| Ok(std::fs::write(&packed, bytes)?)) {
+        Ok(()) => println!("{}", packed.display()),
+        Err(e) => {
+            eprintln!("meaning-build: {e}");
+            return ExitCode::FAILURE;
+        }
+    }
+    match build(&bible, &packed, &out) {
         Ok(n) => {
             println!("{}: {n} verses in {:.0} s", out.display(), start.elapsed().as_secs_f32());
             ExitCode::SUCCESS

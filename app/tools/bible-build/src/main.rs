@@ -19,6 +19,7 @@ Makes data/bible.sqlite3 from the Bibles in data/sources. Run it from the reposi
   --out <path>                output database; replaced atomically on success (default: data/bible.sqlite3)
   --cross-references <path>   openbible.info file (default: data/cross-refs/cross_references.txt)
   --spec <path>               which Bibles, and what each must hold (default: the bundled one)
+  --packs <dir>               also write each Bible as the small file churches download
   --force                     rebuild even when the output is up to date
 ";
 
@@ -27,6 +28,7 @@ struct Args {
     out: PathBuf,
     xrefs: PathBuf,
     spec: Option<PathBuf>,
+    packs: Option<PathBuf>,
     force: bool,
 }
 
@@ -36,6 +38,7 @@ fn parse() -> Result<Args, String> {
         out: "data/bible.sqlite3".into(),
         xrefs: "data/cross-refs/cross_references.txt".into(),
         spec: None,
+        packs: None,
         force: false,
     };
     let mut it = std::env::args_os().skip(1);
@@ -46,6 +49,7 @@ fn parse() -> Result<Args, String> {
             Some("--out") => args.out = value("--out")?,
             Some("--cross-references") => args.xrefs = value("--cross-references")?,
             Some("--spec") => args.spec = Some(value("--spec")?),
+            Some("--packs") => args.packs = Some(value("--packs")?),
             Some("--force") => args.force = true,
             Some("-h" | "--help") => return Err(String::new()),
             _ => return Err(format!("unknown argument {a:?}")),
@@ -76,7 +80,7 @@ fn main() -> ExitCode {
         None => BUNDLED.to_owned(),
     };
     let start = Instant::now();
-    let opts = BuildOptions { sources: args.sources, spec_text: &spec_text, cross_references: Some(args.xrefs), out: args.out.clone(), force: args.force };
+    let opts = BuildOptions { sources: args.sources, spec_text: &spec_text, cross_references: Some(args.xrefs), out: args.out.clone(), packs: args.packs, force: args.force };
     match build(&opts) {
         Ok(r) => {
             for t in &r.manifest.translations {

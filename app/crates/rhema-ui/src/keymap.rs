@@ -90,6 +90,13 @@ pub const SEARCH_KEY: &str = "bible-search";
 ///
 /// Rune keeps keys that belong to an input-method composition away from this hook.
 pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // The first-time screen covers the desk, so no key may change what is behind it.
+    if s.setup.open {
+        if matches!(ev.key, Key::Enter | Key::Escape) && !tx.key_repeat() {
+            crate::setup::close(s);
+        }
+        return true;
+    }
     // A question about songs or hymnals is asked over every page, and nothing gets past it.
     if s.songs.ask.is_some() {
         if matches!(ev.key, Key::Escape) {

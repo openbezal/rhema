@@ -79,6 +79,7 @@ impl Home {
             themes: Shelf::default(),
             microphones: || vec!["MacBook Pro Microphone".into()],
             real_bible: true,
+            more_coming: false,
         }
     }
 

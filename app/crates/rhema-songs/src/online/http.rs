@@ -4,14 +4,14 @@
 //! cancelled search really stops.
 
 use std::future::poll_fn;
-use std::pin::{Pin, pin};
+use std::pin::pin;
 use std::sync::{Arc, OnceLock};
-use std::task::{Context, Poll, ready};
 
 use hyper::body::Body;
 use hyper::header::{ACCEPT, CONNECTION, HOST, HeaderValue, LOCATION, RETRY_AFTER, USER_AGENT};
-use hyper::{Request, rt};
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use hyper::Request;
+use rhema_web::{Stream, tls_config};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 
 use super::{Ask, BoxFuture, Fetch, FetchError, MAX_ANSWER, Reply, Site};
@@ -83,20 +83,6 @@ impl Fetch for LrcLib {
     }
 }
 
-fn tls_config() -> Option<Arc<rustls::ClientConfig>> {
-    use rustls_platform_verifier::BuilderVerifierExt;
-    // The same provider rhema-stt uses.
-    #[allow(deprecated)]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let c = rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .ok()?
-        .with_platform_verifier()
-        .ok()?
-        .with_no_client_auth();
-    Some(Arc::new(c))
-}
-
 /// One request and its whole answer on one connection.
 async fn exchange<S>(stream: S, request: Request<String>) -> Result<Reply, FetchError>
 where
@@ -146,42 +132,6 @@ where
     }
     // The connection is finished; what it delivered may still be waiting to be read.
     answer.await
-}
-
-/// A tokio stream as hyper reads it.
-struct Stream<S>(S);
-
-impl<S: AsyncRead + Unpin> rt::Read for Stream<S> {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        mut to: rt::ReadBufCursor<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        let mut space = [0_u8; 8 * 1024];
-        let n = to.remaining().min(space.len());
-        let mut buf = ReadBuf::new(space.get_mut(..n).unwrap_or_default());
-        ready!(Pin::new(&mut self.0).poll_read(cx, &mut buf))?;
-        to.put_slice(buf.filled());
-        Poll::Ready(Ok(()))
-    }
-}
-
-impl<S: AsyncWrite + Unpin> rt::Write for Stream<S> {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<std::io::Result<usize>> {
-        Pin::new(&mut self.0).poll_write(cx, buf)
-    }
-
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.0).poll_flush(cx)
-    }
-
-    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.0).poll_shutdown(cx)
-    }
 }
 
 #[cfg(test)]

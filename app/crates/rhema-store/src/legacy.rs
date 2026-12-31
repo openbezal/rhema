@@ -151,6 +151,8 @@ pub struct LegacyContext<'a> {
     /// Current input device names (for the exact-unique-name match).
     pub input_devices: &'a [String],
     pub installed: &'a [TranslationCode],
+    /// The other translations are still on their way: keep the old choice for when they are here.
+    pub more_coming: bool,
     pub convert_theme: &'a ThemeConverter,
 }
 
@@ -346,7 +348,7 @@ pub fn plan(files: &LegacyFiles, ctx: &LegacyContext<'_>) -> LegacyPlan {
             .and_then(Value::as_str)
             .and_then(|c| TranslationCode::new(c).ok());
         match code {
-            Some(c) if ctx.installed.contains(&c) => {
+            Some(c) if ctx.more_coming || ctx.installed.contains(&c) => {
                 bible = Some(BibleSection {
                     translation_selection: Some(TranslationSelection {
                         version: 1,
@@ -355,7 +357,9 @@ pub fn plan(files: &LegacyFiles, ctx: &LegacyContext<'_>) -> LegacyPlan {
                     }),
                     ..Default::default()
                 });
-                p.add("translation", ItemStatus::Imported, c.to_string());
+                let here = ctx.installed.contains(&c);
+                let note = if here { c.to_string() } else { format!("{c}, as soon as it is on this computer") };
+                p.add("translation", ItemStatus::Imported, note);
             }
             Some(c) => {
                 bible = Some(BibleSection::default());

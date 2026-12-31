@@ -15,10 +15,12 @@ mod effects;
 mod services;
 
 use std::cell::RefCell;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use bible::LiveBible;
 use rhema_core::{Core, OutputSettings, TranslationCode};
 use rhema_detect::PassageSearch;
 use rhema_ui::{AppState, BibleView, Services, keymap, theme, themes};
@@ -29,6 +31,7 @@ use services::keys::{KeyStore, Keyring};
 use services::listen::{Deps, Listen, key};
 use services::outputs::{self, OutputsHandle, rune_screens::RuneScreens};
 use services::remote::Remote;
+use services::setup;
 use services::songs::Songs;
 use services::themes::disk::{DiskStore, Shelf};
 use services::themes::{Library, MemoryStore};
@@ -37,6 +40,8 @@ use services::{Emit, persist};
 /// The Bible the desk opens on.
 struct Opened {
     bible: Arc<dyn BibleView + Send + Sync>,
+    /// The same, when it is the real one and can be replaced by a fuller one.
+    live: Option<Arc<LiveBible>>,
     primary: TranslationCode,
     /// Finds quoted verses; the sample has no search index.
     search: Option<Box<dyn PassageSearch>>,
@@ -45,19 +50,19 @@ struct Opened {
 
 impl Opened {
     fn sample(problem: Option<String>) -> Self {
-        Self { bible: Arc::new(demo::DemoBible::kjv()), primary: demo::kjv_code(), search: None, problem }
+        Self { bible: Arc::new(demo::DemoBible::kjv()), live: None, primary: demo::kjv_code(), search: None, problem }
     }
 }
 
 /// The real Bible if it can be found and opened, else the built-in sample and the reason.
-fn load_bible() -> Opened {
-    let Some(path) = bible::locate() else {
+fn load_bible(library: Option<&Path>, pack: Option<&Path>) -> Opened {
+    let Some(found) = bible::locate(library, pack) else {
         return Opened::sample(Some("Bible not found: using a small KJV sample. Run bible-build.".into()));
     };
-    let real = match bible::RealBible::open(&path) {
+    let real = match bible::RealBible::open(&found.bible, found.meaning) {
         Ok(real) => real,
         Err(e) => {
-            tracing::error!(target: "rhema", "cannot open {}: {e}", path.display());
+            tracing::error!(target: "rhema", "cannot open {}: {e}", found.bible.display());
             let why = format!("{}: using a small KJV sample.", rhema_bible::DAMAGED_MESSAGE);
             return Opened::sample(Some(why));
         }
@@ -72,7 +77,8 @@ fn load_bible() -> Opened {
             None
         }
     };
-    Opened { bible: Arc::new(real), primary, search, problem: None }
+    let live = Arc::new(LiveBible::new(real));
+    Opened { bible: live.clone(), live: Some(live), primary, search, problem: None }
 }
 
 /// How to start. The default touches nothing outside the process.
@@ -83,6 +89,8 @@ pub struct Setup {
     pub data: Option<persist::Config>,
     /// Instead of the installed Bible (tests).
     pub bible: Option<Arc<dyn BibleView + Send + Sync>>,
+    /// The Bible that came with the app, and where the rest comes from.
+    pub library: setup::Source,
     /// Starts the outputs; without it nothing is shown outside the desk.
     pub outputs: Option<StartOutputs>,
     /// The videos behind themes, for the outputs and the theme builder.
@@ -92,15 +100,15 @@ pub struct Setup {
 type StartOutputs = Box<dyn FnOnce() -> Option<OutputsHandle>>;
 
 fn state(setup: Setup, services: Option<(AppHandle<AppState>, Option<Listen>)>) -> AppState {
-    let Setup { with_demo, data, bible, outputs, videos } = setup;
+    let Setup { with_demo, data, bible, library, outputs, videos } = setup;
     let no_outputs = outputs.is_some();
     let outputs = outputs.and_then(|start| start());
     let no_outputs = no_outputs && outputs.is_none();
     let sample = bible.is_none() && std::env::var_os("RHEMA_SAMPLE_BIBLE").is_some();
-    let Opened { bible, primary, search, mut problem } = match bible {
+    let Opened { bible, live, primary, search, mut problem } = match bible {
         Some(bible) => Opened { bible, ..Opened::sample(None) },
         None if sample => Opened::sample(None),
-        None => load_bible(),
+        None => load_bible(data.as_ref().map(|d| d.dir.join(setup::FOLDER)).as_deref(), library.pack.as_deref()),
     };
     let themes: Box<dyn themes::ThemeLibrary> = match (&data, &services) {
         (Some(d), Some(_)) => Box::new(Library::new(DiskStore(d.themes.clone()), videos)),
@@ -114,6 +122,7 @@ fn state(setup: Setup, services: Option<(AppHandle<AppState>, Option<Listen>)>) 
         remote: None,
         keys: None,
         songs: None,
+        setup: None,
     };
     if let Some((desk, listen)) = services {
         if let Some(l) = &listen {
@@ -122,9 +131,13 @@ fn state(setup: Setup, services: Option<(AppHandle<AppState>, Option<Listen>)>) 
         runner.listen = listen;
         if let Some(mut cfg) = data {
             cfg.real_bible &= !sample && problem.is_none();
+            cfg.more_coming = library.site.is_some() && setup::is_first(&cfg.dir.join(setup::FOLDER));
+            let get = live.zip(library.site).map(|(bible, site)| setup::Config { data: cfg.dir.clone(), site, bible, listen: runner.listen.clone() });
             if let Err(e) = start_saving(&mut runner, cfg, bible.clone(), &desk) {
                 tracing::error!(target: "rhema", "services did not start: {e}");
                 problem = Some("Rhema could not start saving. Restart it before the service.".into());
+            } else if let Some(get) = get {
+                runner.setup = setup::Setup::start(get, desk).inspect_err(|e| tracing::error!(target: "setup", "{e}")).ok();
             }
         }
     }
@@ -260,8 +273,8 @@ fn with_outputs(setup: Setup, demo_outputs: bool, listen: impl FnOnce(AppHandle<
     app
 }
 
-/// This build's folders. They stay apart from the installed Rhema's (`com.openbezal.rhema`), whose
-/// files are only read for the import.
+/// Names the data folders. The app itself is `com.openbezal.rhema`, so that it takes the place of the
+/// previous Rhema; its data stays apart from that one's, whose files are only read for the import.
 const APP_ID: &str = "com.openbezal.rhema.live";
 
 fn microphones() -> Vec<String> {
@@ -287,6 +300,7 @@ fn data_config(with_demo: bool) -> Option<persist::Config> {
         themes: Shelf::default(),
         microphones,
         real_bible: true,
+        more_coming: false,
     })
 }
 
@@ -320,7 +334,7 @@ fn main() {
         None => key::from_environment(),
     };
     let deps = Deps { key, ..Deps::real() };
-    let setup = Setup { with_demo, data, ..Setup::default() };
+    let setup = Setup { with_demo, data, library: setup::Source::real(), ..Setup::default() };
     with_outputs(setup, with_demo || scene, |desk| (!scene).then(|| Listen::new(desk, deps))).args(settled(std::env::args().skip(1).collect())).run();
 }
 

@@ -34,7 +34,7 @@ pub struct BibleSearch {
     files: Option<MeaningFiles>,
     rarity: OnceLock<Rarity>,
     /// `None` inside when it is missing or did not fit: words alone still work.
-    meaning: OnceLock<Option<Mutex<Meaning>>>,
+    meaning: OnceLock<Option<Meaning>>,
 }
 
 impl BibleSearch {
@@ -67,14 +67,14 @@ impl BibleSearch {
         Rarity::new(verses)
     }
 
-    fn load_meaning(&self) -> Option<Mutex<Meaning>> {
+    fn load_meaning(&self) -> Option<Meaning> {
         let Some(files) = &self.files else {
             tracing::warn!(target: "detect", "verses are found by words only: the model or its index is not here");
             return None;
         };
         let start = Instant::now();
         let db = self.db.lock().unwrap_or_else(PoisonError::into_inner);
-        let opened = Meaning::open(&files.model, &files.index, db.manifest()).and_then(|mut m| {
+        let opened = Meaning::open(&files.model, &files.index, db.manifest()).and_then(|m| {
             let kjv = db.load_translation(&TranslationCode::new("KJV").expect("a valid code"))?;
             let john = kjv.text(PassageRef { book: 43, chapter: 3, verse: 16 });
             m.check(john.as_deref().unwrap_or_default())?;
@@ -83,7 +83,7 @@ impl BibleSearch {
         match opened {
             Ok(m) => {
                 tracing::info!(target: "detect", "search by meaning is ready ({} ms)", start.elapsed().as_millis());
-                Some(Mutex::new(m))
+                Some(m)
             }
             Err(e) => {
                 tracing::error!(target: "detect", "verses are found by words only: {e}");
@@ -115,13 +115,8 @@ impl PassageSearch for BibleSearch {
 
     fn nearest(&self, text: &str, k: usize) -> Option<Vec<VectorHit>> {
         let meaning = self.meaning.get_or_init(|| self.load_meaning()).as_ref()?;
-        match meaning.lock().unwrap_or_else(PoisonError::into_inner).nearest(text, k) {
-            Ok(near) => Some(near.into_iter().map(|n| VectorHit { verse: n.verse, cosine: n.cosine }).collect()),
-            Err(e) => {
-                tracing::warn!(target: "detect", "search by meaning failed: {e}");
-                None
-            }
-        }
+        let near = meaning.nearest(text, k);
+        Some(near.into_iter().map(|n| VectorHit { verse: n.verse, cosine: n.cosine }).collect())
     }
 
     fn translations(&self) -> &[TranslationCode] {
@@ -138,13 +133,40 @@ impl PassageSearch for BibleSearch {
     }
 }
 
-pub fn spawn(search: Box<dyn PassageSearch>, bible: Bible, handle: Desk) -> flume::Sender<ParaphraseJob> {
+pub type Search = Box<dyn PassageSearch>;
+
+/// `newer` brings a search to use from then on.
+pub fn spawn(mut search: Search, newer: flume::Receiver<Search>, bible: Bible, handle: Desk) -> flume::Sender<ParaphraseJob> {
     let (tx, rx) = flume::bounded::<ParaphraseJob>(QUEUE);
     let spawned = std::thread::Builder::new().name("rhema-search".into()).spawn(move || {
-        if catch_unwind(AssertUnwindSafe(|| search.prepare())).is_err() {
-            tracing::error!(target: "detect", "the verse search could not get ready");
+        let prepare = |search: &Search| {
+            if catch_unwind(AssertUnwindSafe(|| search.prepare())).is_err() {
+                tracing::error!(target: "detect", "the verse search could not get ready");
+            }
+        };
+        prepare(&search);
+        enum Next {
+            Job(Option<ParaphraseJob>),
+            Use(Search),
+            Alone,
         }
-        for job in rx {
+        let mut alone = false;
+        loop {
+            let jobs = flume::Selector::new().recv(&rx, |j| Next::Job(j.ok()));
+            let next = if alone { jobs.wait() } else { jobs.recv(&newer, |n| n.map_or(Next::Alone, Next::Use)).wait() };
+            let job = match next {
+                Next::Job(Some(job)) => job,
+                Next::Job(None) => return,
+                Next::Alone => {
+                    alone = true;
+                    continue;
+                }
+                Next::Use(s) => {
+                    search = s;
+                    prepare(&search);
+                    continue;
+                }
+            };
             let found = catch_unwind(AssertUnwindSafe(|| paraphrase::run(&job, &*search, &*bible)));
             let Ok(found) = found else {
                 tracing::error!(target: "detect", "paraphrase search failed on one sentence");

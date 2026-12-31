@@ -1,0 +1,23 @@
+[package]
+name = "rhema-web"
+description = "Small HTTPS client pieces shared by Find online and the library downloads."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# HTTP/1.1 over the TLS stack rhema-stt already uses. Dropping the future closes the connection,
+# which is what makes a search or a download really cancellable.
+hyper = { version = "1.13.1", default-features = false, features = ["client", "http1"] }
+tokio = { version = "1.55.1", features = ["time", "net", "io-util", "macros"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "tls12", "std", "logging"] }
+rustls-platform-verifier = "0.7.1"
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tokio = { version = "1.55.1", features = ["rt", "time", "macros", "net", "io-util"] }
+
+[lints]
+workspace = true

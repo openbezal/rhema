@@ -14,6 +14,7 @@ pub mod keymap;
 pub mod listening;
 pub mod outputs;
 pub mod settings;
+pub mod setup;
 pub mod songs;
 pub mod theme;
 mod view;
@@ -38,6 +39,8 @@ pub trait EffectSink {
     fn data(&mut self, _req: data::DataRequest) {}
     /// Work for the song library.
     fn songs(&mut self, _req: songs::SongRequest) {}
+    /// Look for new Bibles, hymnals and corrections.
+    fn update_library(&mut self) {}
     /// The app is quitting: finish writing. Must return within a couple of seconds.
     fn closing(&mut self) {}
     /// The saved themes changed (at start-up, and after every save, rename, import or delete).
@@ -61,6 +64,7 @@ pub struct AppState {
     pub listening: Listening,
     pub outputs: outputs::Outputs,
     pub songs: songs::SongsUi,
+    pub setup: setup::SetupUi,
     /// The feed clock (the app clock while running; fixed in snapshots). Every `Core` input is
     /// stamped with it.
     pub now: Millis,
@@ -131,6 +135,8 @@ pub struct UiState {
     pub clock_offset: Millis,
     /// Settings › Display › One-click live (UI-12), default off.
     pub one_click_live: bool,
+    /// Whether the computer is being kept from sleeping.
+    pub awake: bool,
     /// The microphone listening uses.
     pub mic: settings::MicOptions,
     /// The Settings screen.
@@ -148,6 +154,7 @@ impl AppState {
             listening: Listening::default(),
             outputs: outputs::Outputs::default(),
             songs: songs::SongsUi::default(),
+            setup: setup::SetupUi::default(),
             now: Millis(0),
             services,
         }
@@ -438,6 +445,12 @@ pub fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
     songs::show_desk(s);
     changed |= songs::poll(s, tx);
     changed |= outputs::poll(s);
+    // A computer that falls asleep takes the screens down with it.
+    let awake = s.listening.bar.is_running() || s.outputs.settings.outputs.iter().any(|o| o.enabled);
+    if s.ui.awake != awake {
+        s.ui.awake = awake;
+        tx.set_keep_awake(awake);
+    }
     let (themes_changed, look_again) = view::themes::poll(s);
     changed |= themes_changed;
     if s.ui.toast.as_ref().is_some_and(|m| s.now >= m.until) {

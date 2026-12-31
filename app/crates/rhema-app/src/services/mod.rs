@@ -5,6 +5,7 @@ pub mod listen;
 pub mod outputs;
 pub mod persist;
 pub mod remote;
+pub mod setup;
 pub mod songs;
 pub mod themes;
 

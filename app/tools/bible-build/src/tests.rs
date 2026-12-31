@@ -91,7 +91,7 @@ impl Fixture {
         self.dir.path().join("out").join(name)
     }
     fn build(&self, spec: &str, out: &Path, xrefs: Option<PathBuf>, force: bool) -> Result<crate::BuildReport, BuildError> {
-        build(&BuildOptions { sources: self.dir.path().to_owned(), spec_text: spec, cross_references: xrefs, out: out.to_owned(), force })
+        build(&BuildOptions { packs: None, sources: self.dir.path().to_owned(), spec_text: spec, cross_references: xrefs, out: out.to_owned(), force })
     }
 }
 
@@ -286,5 +286,5 @@ fn the_finished_file_can_be_fsynced() {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path().join("x.db");
     std::fs::write(&p, b"x").unwrap();
-    crate::write::fsync_file(&p).unwrap();
+    rhema_bible::write::fsync_file(&p).unwrap();
 }

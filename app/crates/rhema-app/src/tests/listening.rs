@@ -427,7 +427,7 @@ fn replayed_text_is_listed_but_never_presents() {
 
 #[test]
 fn a_quotation_finds_its_verse_in_the_real_bible() {
-    if crate::bible::locate().is_none() {
+    if crate::bible::locate(None, None).is_none() {
         eprintln!("skipped: data/bible.sqlite3 not found");
         return;
     }
@@ -563,4 +563,16 @@ fn checking_the_key_tells_what_deepgram_said() {
         assert_eq!(r.rt.state.ui.settings.key_check, want);
         assert_eq!(r.mic.open_count("a"), 0);
     }
+}
+
+#[test]
+fn the_computer_stays_awake_while_rhema_listens_or_an_output_is_on() {
+    let mut rt = super::desk(false);
+    assert!(!rt.state.ui.awake);
+    rt.update(|s, _| s.listening.bar = Bar::Connecting);
+    settle(&mut rt);
+    assert!(rt.state.ui.awake);
+    rt.update(|s, _| s.listening.bar = Bar::Idle);
+    settle(&mut rt);
+    assert!(!rt.state.ui.awake);
 }

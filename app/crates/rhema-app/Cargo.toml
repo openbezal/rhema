@@ -11,13 +11,14 @@ name = "rhema"
 path = "src/main.rs"
 
 [dependencies]
-flume = { version = "0.12.0", default-features = false, features = ["async"] }
+flume = { version = "0.12.0", default-features = false, features = ["async", "select"] }
 parking_lot = "0.12"
 rhema-audio = { workspace = true }
 rhema-bible = { workspace = true }
 rhema-core = { workspace = true }
 rhema-detect = { workspace = true }
 rhema-diag = { workspace = true }
+rhema-library = { workspace = true }
 rhema-meaning = { workspace = true }
 rhema-output = { workspace = true }
 rhema-program = { workspace = true }
@@ -42,3 +43,18 @@ tempfile = "3.27.0"
 
 [lints]
 workspace = true
+
+# Read by `rune bundle`; packaging/mac.sh adds the files.
+[package.metadata.rune.bundle]
+name = "Rhema"
+bin = "rhema"
+id = "com.openbezal.rhema"
+icon = "../../packaging/Rhema.icns"
+category = "public.app-category.productivity"
+min_macos = "13.0"
+entitlements = "../../packaging/entitlements.plist"
+formats = ["app", "dmg"]
+
+[package.metadata.rune.bundle.usage]
+NSMicrophoneUsageDescription = "Rhema listens to the message so it can follow along and put the scripture being read on screen."
+NSLocalNetworkUsageDescription = "Rhema sends the screen to other computers in the building, such as vMix or OBS, over the local network."

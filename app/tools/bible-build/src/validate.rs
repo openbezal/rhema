@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use rhema_bible::write::TranslationText;
 use rhema_core::{TranslationCode, canon};
 use unicode_normalization::UnicodeNormalization;
 
@@ -16,17 +17,7 @@ pub const MAX_VERSE: i64 = 176;
 /// A translation that passed validation: books 1–66 in order, verses sorted canonically, text NFC.
 #[derive(Clone, Debug)]
 pub struct ValidTranslation {
-    pub code: TranslationCode,
-    pub title: String,
-    pub native_title: Option<String>,
-    pub language: String,
-    pub license: String,
-    pub public_domain: bool,
-    /// `(name, abbreviation)` indexed by book number − 1.
-    pub books: Vec<(String, String)>,
-    /// `(book, chapter, verse, text)` in canonical order.
-    pub verses: Vec<(u8, u16, u16, String)>,
-    pub inputs: BTreeMap<String, String>,
+    pub text: TranslationText,
     /// How many verses NFC normalisation changed.
     pub normalized: usize,
 }
@@ -143,7 +134,7 @@ pub fn validate(spec: &TranslationSpec, t: SourceTranslation) -> Result<ValidTra
         return Err(BuildError::Validation(e.list));
     }
     verses.sort_by_key(|a| (a.0, a.1, a.2));
-    Ok(ValidTranslation {
+    let text = TranslationText {
         code: code.ok_or_else(|| BuildError::Validation(vec![format!("{}: invalid code", spec.code)]))?,
         title: spec.title.nfc().collect(),
         native_title: spec.native_title.as_ref().map(|s| s.nfc().collect()),
@@ -153,6 +144,6 @@ pub fn validate(spec: &TranslationSpec, t: SourceTranslation) -> Result<ValidTra
         books: books.into_iter().flatten().collect(),
         verses,
         inputs: BTreeMap::from([(spec.file.clone(), spec.sha256.to_ascii_lowercase())]),
-        normalized,
-    })
+    };
+    Ok(ValidTranslation { text, normalized })
 }

@@ -4,7 +4,8 @@
 //! - [`BibleDb::load_translation`] reads a translation into a [`Translation`]; a [`VerseStore`]
 //!   holds the resident ones and implements [`rhema_core::VerseLookup`] for Core.
 //! - [`BibleDb::search_typed`] and [`BibleDb::search_transcript`] never pass raw input to FTS5.
-//! - [`schema`] is the DB format shared with `bible-build`.
+//! - [`pack`] is one translation as churches download it; [`write`] makes a DB of several.
+//! - [`schema`] is the DB format.
 //!
 //! Verse identity is always translation code + canonical book/chapter/verse; row ids never leave
 //! this crate.
@@ -12,10 +13,12 @@
 #![forbid(unsafe_code)]
 
 mod db;
+pub mod pack;
 pub mod query;
 pub mod schema;
 mod search;
 mod store;
+pub mod write;
 
 pub use db::{BibleDb, CrossRef, immutable_uri};
 pub use search::{ScoreKind, SearchHit, Tier};

@@ -223,7 +223,7 @@ pub fn songs(s: &AppState) -> El {
     let list = if songs::shows_books(s) && !u.library.books.is_empty() {
         col().key("book-list").grow(1.0).min_h(0.0).px(sp::S2).scroll(ScrollSpec::default()).children(u.library.books.iter().map(book))
     } else if hymnals && count == 0 {
-        let words = if u.loaded { "Get every hymnal Rhema has with one click. Updates are in Settings, under Hymnals." } else { "Opening your hymnals…" };
+        let words = if u.loaded { "Get every hymnal Rhema has with one click. Updates are in Settings, under Bibles and hymnals." } else { "Opening your hymnals…" };
         col().grow(1.0).px(sp::S4).child(note(words))
     } else if count == 0 && u.search.text.trim().is_empty() {
         let words = if u.loaded { "Find a song online, paste its words, or import files to start your library." } else { "Opening your songs…" };

@@ -13,6 +13,7 @@ pub fn import(
     files: &LegacyFiles,
     profile: &mut Profile,
     installed: &[TranslationCode],
+    more_coming: bool,
     microphones: &[String],
     store: &Credentials,
     move_key: bool,
@@ -20,6 +21,7 @@ pub fn import(
     let ctx = legacy::LegacyContext {
         input_devices: microphones,
         installed,
+        more_coming,
         convert_theme: &|_| Err("themes from the previous Rhema cannot be brought over yet".into()),
     };
     let mut applied = legacy::apply(legacy::plan(files, &ctx), profile, move_key)?;
@@ -39,10 +41,10 @@ pub fn import(
             }
         }
     }
-    Ok(applied.summary.iter().map(line).collect())
+    Ok(applied.summary.iter().map(|i| line(i, more_coming)).collect())
 }
 
-fn line(i: &SummaryItem) -> SummaryLine {
+fn line(i: &SummaryItem, more_coming: bool) -> SummaryLine {
     let what = match i.field.as_str() {
         "gain" => "Microphone level",
         "autoMode" => "Auto",
@@ -62,6 +64,7 @@ fn line(i: &SummaryItem) -> SummaryLine {
         other => other,
     };
     let note = match i.field.as_str() {
+        "activeTranslationId" if more_coming => "Choose it when your other Bibles are here".to_owned(),
         "activeTranslationId" => "Choose it in the next step".to_owned(),
         "deepgramApiKey" if i.status == ItemStatus::Skipped && i.note.starts_with("not moved") => {
             "Not moved. Enter it in Settings.".to_owned()

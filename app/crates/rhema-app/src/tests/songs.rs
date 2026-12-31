@@ -367,6 +367,10 @@ fn a_song_found_online_keeps_its_singer_so_it_can_be_told_apart() {
 
 /// Two made-up hymnals where Rhema looks for them. `words` is hymn 1 of the first book.
 fn put_hymnals(home: &Home, words: &str) {
+    publish_hymnals(&home.data().join(crate::services::songs::HYMNALS_FOLDER), words);
+}
+
+pub(super) fn publish_hymnals(to: &std::path::Path, words: &str) {
     use rhema_songs::exchange::{Book, ReadOptions, SourceFile, Sources, read_files};
     let book = |code: &str, name: &str, hymns: &[(u32, &str)]| {
         let list: Vec<_> = hymns.iter().map(|(n, w)| serde_json::json!({"id": n, "title": format!("{name} {n}"), "verses": [[w]]})).collect();
@@ -378,7 +382,7 @@ fn put_hymnals(home: &Home, words: &str) {
         book("HB", "Harbour Hymns", &[(1, words), (2, "Lanterns along the quay"), (10, "Home before the rain")]),
         book("VB", "Valley Hymns", &[(1, "Barley in the wind")]),
     ];
-    rhema_songs::hymnals::publish(&home.data().join(crate::services::songs::HYMNALS_FOLDER), "2026-12-31", &books).unwrap();
+    rhema_songs::hymnals::publish(to, "2026-12-31", &books).unwrap();
 }
 
 #[test]

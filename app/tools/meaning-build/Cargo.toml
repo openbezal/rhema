@@ -10,6 +10,7 @@ publish.workspace = true
 rhema-bible = { workspace = true }
 rhema-core = { workspace = true }
 rhema-meaning = { workspace = true }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true
