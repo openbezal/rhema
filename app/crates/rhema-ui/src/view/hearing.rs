@@ -20,14 +20,7 @@ pub fn transcript(s: &AppState, width: f32, col_h: f32) -> El {
     };
     let header = zone_header("Live transcript", None)
         .child(grow())
-        .child(header_sub(sub))
-        .child(
-            button(None, Some(&icons::POP), Variant::Quiet, Size::Small)
-                .key("transcript-pop")
-                .label("Open transcript in its own window")
-                .help("Open transcript in its own window")
-                .on_press(|s: &mut AppState| s.toast("The transcript window is not built yet")),
-        );
+        .child(header_sub(sub));
     let hint = "Rhema listens to the preacher and marks every Bible reference it hears. Press Start or S to begin.";
     let heard = &s.core.feeds.transcript;
     let marks = |seg: &Segment| f.marks.get(&seg.utterance).map_or(&[][..], Vec::as_slice);
