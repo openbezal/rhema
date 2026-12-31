@@ -10,7 +10,8 @@ publish = false
 
 [workspace.dependencies]
 # One Rune git URL and one rev for every rune* dependency (ARCH §2).
-rune = { git = "https://github.com/anomalyco/rune.git", rev = "df5f7f73" }
+# native-file-dialog: without it every "choose a file" and "save as" window fails, only when clicked.
+rune = { git = "https://github.com/anomalyco/rune.git", rev = "df5f7f73", features = ["native-file-dialog"] }
 # Its GIF reader (MIT, part of the same repository).
 rune-codecs = { git = "https://github.com/anomalyco/rune.git", rev = "df5f7f73" }
 rusqlite = { version = "0.32", features = ["bundled"] }
