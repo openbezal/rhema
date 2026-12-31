@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Weak};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use rhema_core::{ClearMode, Live, LiveContent, OutputId, PresentRev, ProgramState};
@@ -19,9 +19,10 @@ use rhema_program::theme;
 use rhema_program::{KeyedBlack, LookSpec, Pagination, ProgramScene, RuneMeasurer, Stage, Theme};
 use rune::Gpu;
 
-use crate::frame::{Frame, FrameRev, LookId};
-use crate::video::{Videos, Viewer};
+use crate::frame::{Frame, FrameRev, LookId, Motion};
+use crate::video::{FULL_RATE, Videos, Viewer};
 
+mod fade;
 mod films;
 mod health;
 mod mailbox;
@@ -32,6 +33,7 @@ pub use health::{Health, Parts, Problem, WordEnds};
 pub use mailbox::Fault;
 pub use watchdog::Limits;
 pub(crate) use mailbox::{Binding, Desired, Mailbox};
+use fade::Fade;
 use mailbox::Job;
 
 /// Everything that distinguishes one composite from another.
@@ -87,10 +89,12 @@ pub(crate) struct Shared {
     on_change: Option<OnChange>,
     /// The videos behind the outputs' themes.
     films: Viewer,
+    /// Never fade.
+    cuts_only: bool,
 }
 
 impl Shared {
-    pub fn new(on_change: Option<OnChange>, videos: &Videos) -> Arc<Shared> {
+    pub fn new(on_change: Option<OnChange>, videos: &Videos, cuts_only: bool) -> Arc<Shared> {
         Arc::new_cyclic(|me: &Weak<Shared>| Shared {
             films: videos.viewer({
                 let me = me.clone();
@@ -106,6 +110,7 @@ impl Shared {
             info: Mutex::new((None, Vec::new(), Parts::default())),
             splits: Mutex::default(),
             on_change,
+            cuts_only,
         })
     }
 
@@ -190,16 +195,14 @@ impl Shared {
     }
 
     /// Wait for the drawing threads to end, but not for one that is stuck: it may never.
-    pub fn wait_stopped(&self, timeout: std::time::Duration) {
+    pub fn wait_stopped(&self, timeout: Duration) {
         let end = Instant::now() + timeout;
         self.mail.watch(|g| if g.threads == 0 || Instant::now() >= end { mailbox::Watch::Act(()) } else { mailbox::Watch::Wait(Some(end)) });
     }
 
-    /// Finish straight-alpha pixels into a frame for `key`.
+    /// A frame of finished pixels for `key`.
     #[allow(clippy::too_many_arguments)]
-    fn frame(&self, want: &Desired, key: &LookKey, look: LookId, rev: u64, (page, pages): (u16, u16), mut px: Vec<u8>, started: Instant, only_video: bool) -> Arc<Frame> {
-        picture::fade(&mut px, want.fade);
-        rhema_ndi::alpha::from_straight_in_place(&mut px, key.alpha);
+    fn frame(&self, want: &Desired, key: &LookKey, look: LookId, rev: u64, (page, pages): (u16, u16), pixels: Arc<[u8]>, started: Instant, motion: Motion) -> Arc<Frame> {
         let render_us = started.elapsed().as_micros() as u32;
         self.stats.renders.fetch_add(1, Relaxed);
         self.stats.last_render_us.store(render_us as u64, Relaxed);
@@ -211,12 +214,12 @@ impl Shared {
             present_rev,
             page,
             pages,
-            only_video,
+            motion,
             trace: want.trace,
             width: key.width,
             height: key.height,
             alpha: key.alpha,
-            pixels: Arc::from(px),
+            pixels,
             accepted_at: want.accepted_at,
             ready_at: Instant::now(),
             accepted_epoch_ms: want.epoch_ms,
@@ -254,15 +257,32 @@ struct LookState {
     id: LookId,
     stage: Option<Stage>,
     last: Option<Shown>,
+    /// The outputs it is drawn for.
+    outputs: Vec<OutputId>,
+    /// How often they can show a step of a fade.
+    gap: Duration,
 }
 
 /// What a Look's outputs show now.
 struct Shown {
     scene: ProgramScene,
-    fade: u16,
+    /// Master opacity.
+    opacity: u16,
     frame: Arc<Frame>,
     /// Set when this is not quite what was asked for.
     problem: Option<Problem>,
+    /// On the way to `scene`.
+    fade: Option<Fade>,
+    /// The watchdog has sent something else since.
+    overtaken: bool,
+}
+
+/// Something that may need the graphics device.
+enum Todo {
+    /// A new picture.
+    Draw,
+    /// The next one of a fade.
+    Step,
 }
 
 /// What a split depends on: the content, by its revision, and the theme and size.
@@ -276,7 +296,7 @@ struct SplitKey {
 }
 
 /// How long after a picture failed completely to try it again.
-const RETRY: std::time::Duration = std::time::Duration::from_secs(1);
+const RETRY: Duration = Duration::from_secs(1);
 
 struct Compositor {
     shared: Arc<Shared>,
@@ -289,7 +309,12 @@ struct Compositor {
     /// Health and parts as the desk was last told.
     told: (Health, Parts),
     films: films::Films,
-    only_video: bool,
+    /// This turn is for a video or a fade only.
+    only_moving: bool,
+    /// When this turn's change was asked for. `None` = no fade may start in this turn.
+    pressed: Option<Instant>,
+    /// Pictures the watchdog had sent when last looked.
+    pushes: u64,
 }
 
 /// After a restart nothing is on air: outputs open in Clear (OUT-65).
@@ -309,22 +334,20 @@ enum DrawError {
 
 impl Compositor {
     fn new(shared: Arc<Shared>, epoch: u64) -> Self {
-        Compositor { shared, epoch, looks: HashMap::new(), next_look: 1, gpu: None, first_picture: false, told: Default::default(), films: films::Films::default(), only_video: false }
+        Compositor { shared, epoch, looks: HashMap::new(), next_look: 1, gpu: None, first_picture: false, told: Default::default(), films: films::Films::default(), only_moving: false, pressed: None, pushes: 0 }
     }
 
     fn run(mut self) {
         let mut seen = (0, 0);
-        let mut retry = None;
-        while let Some(job) = self.shared.mail.take(self.epoch, seen, retry) {
+        let (mut retry, mut step) = (None, None);
+        while let Some(job) = self.shared.mail.take(self.epoch, seen, retry, step) {
             seen = (job.seq, job.tick);
-            self.only_video = job.only_video;
             let mut turn = catch_unwind(AssertUnwindSafe(|| self.turn(&job)));
             if turn.is_err() {
                 // Something outside a draw crashed. Start clean, once.
                 self.drop_gpu();
                 self.shared.splits.lock().clear();
-                let again = Job { want: job.want.clone(), seq: job.seq, force: true, tick: job.tick, only_video: false };
-                self.only_video = false;
+                let again = Job { want: job.want.clone(), seq: job.seq, force: true, tick: job.tick, only_moving: false, pressed: None };
                 turn = catch_unwind(AssertUnwindSafe(|| self.turn(&again)));
             }
             if !self.shared.mail.is_current(self.epoch) {
@@ -333,9 +356,10 @@ impl Compositor {
             let problem = turn.unwrap_or(Some(Problem::HoldingLastPicture));
             // A verse that could not be drawn is tried again until it can, or something newer is
             // wanted. Looks that did draw are not drawn again.
-            retry = (problem == Some(Problem::HoldingLastPicture)).then_some(RETRY);
+            let again = Instant::now() + RETRY;
+            retry = (problem == Some(Problem::HoldingLastPicture)).then(|| retry.filter(|_| job.only_moving).unwrap_or(again));
             self.shared.set_problem(problem);
-            if !job.only_video {
+            if !job.only_moving {
                 let _ = catch_unwind(AssertUnwindSafe(|| self.check_text(&job)));
             }
             // Told first, so that whoever finds nothing left to draw has also been told.
@@ -345,7 +369,9 @@ impl Compositor {
                 self.told = now;
                 self.shared.changed();
             }
-            self.shared.mail.finish(self.epoch, seen.0);
+            let fades = || self.looks.values().filter_map(|l| l.last.as_ref()?.fade.as_ref());
+            step = fades().map(|f| f.next).min();
+            self.shared.mail.finish(self.epoch, seen.0, fades().map(Fade::ends).max());
         }
     }
 
@@ -355,13 +381,65 @@ impl Compositor {
         want.bindings.iter().map(|b| (b.id, look(&b.look))).chain(want.count.iter().cloned()).collect()
     }
 
+    /// A revision for a picture about to be made.
+    fn next_rev(&mut self) -> Option<u64> {
+        let (rev, pushes) = self.shared.mail.next_rev(self.epoch)?;
+        if pushes != self.pushes {
+            // Outputs may show a Clear or Black that did not come from here. Fading from what
+            // was here before it would bring the old words back.
+            self.pushes = pushes;
+            self.overtaken();
+        }
+        Some(rev)
+    }
+
+    fn overtaken(&mut self) {
+        for l in self.looks.values_mut().filter_map(|l| l.last.as_mut()) {
+            l.overtaken = true;
+            l.fade = None;
+        }
+    }
+
+    /// Make a place for each new Look. When outputs only change theme, theirs starts with what
+    /// they show now, so that a new theme can fade in (OUT-55).
+    fn open_looks(&mut self, want: &Desired) {
+        let (mut new, mut known) = (Vec::new(), Vec::new());
+        for key in want.looks() {
+            let theirs: Vec<&Binding> = want.bindings.iter().filter(|b| b.look == key).collect();
+            let outputs: Vec<OutputId> = theirs.iter().map(|b| b.id).collect();
+            let gap = theirs.iter().map(|b| b.sink.gap()).min().unwrap_or(FULL_RATE);
+            if self.looks.contains_key(&key) {
+                known.push((key, outputs, gap));
+                continue;
+            }
+            let was = |k: &LookKey, l: &LookState| (k.width, k.height, k.alpha, k.stamp) == (key.width, key.height, key.alpha, key.stamp) && outputs.iter().all(|o| l.outputs.contains(o));
+            let last = self.looks.iter().find(|(k, l)| was(k, l)).and_then(|(_, l)| l.last.as_ref());
+            let last = last.filter(|_| theirs.iter().all(|b| b.sink.snapshot().last_rev.is_some()));
+            let last = last.map(|l| Shown { scene: l.scene.clone(), opacity: l.opacity, frame: l.frame.clone(), problem: l.problem, fade: None, overtaken: l.overtaken });
+            new.push((key, LookState { id: LookId(self.next_look), stage: None, last, outputs, gap }));
+            self.next_look += 1;
+        }
+        for (key, outputs, gap) in known {
+            if let Some(l) = self.looks.get_mut(&key) {
+                (l.outputs, l.gap) = (outputs, gap);
+            }
+        }
+        self.looks.extend(new);
+        self.looks.retain(|k, _| want.bindings.iter().any(|b| b.look == *k));
+    }
+
     /// Bring every output up to date with `job`. Returns what the operator must know.
     fn turn(&mut self, job: &Job) -> Option<Problem> {
         let want = &job.want;
-        self.looks.retain(|k, _| want.bindings.iter().any(|b| b.look == *k));
+        self.only_moving = job.only_moving;
+        self.pressed = job.pressed.filter(|_| !job.force && !self.shared.cuts_only);
+        if job.force {
+            self.overtaken();
+        }
+        self.open_looks(want);
         self.films.update(&self.shared, want);
         let mut problem = None;
-        let mut todo: Vec<(LookKey, ProgramScene)> = Vec::new();
+        let mut todo: Vec<(LookKey, ProgramScene, Todo)> = Vec::new();
         let text_free = want.is_text_free();
         // Every output shows the same step; one with fewer parts stays on its last (OUT-08).
         let step = if want.page.0 == want.state.live.rev { want.page.1 } else { 0 };
@@ -373,38 +451,53 @@ impl Compositor {
             let parts = if text_free { None } else { self.shared.split(&want.state, &theme, key.width, key.height) };
             let mut scene = ProgramScene::derive(&want.state, &theme, &key.spec(), parts.as_deref(), step);
             scene.image = self.films.background(&self.shared, want, &scene);
-            let next_look = &mut self.next_look;
-            let ls = self.looks.entry(key.clone()).or_insert_with(|| {
-                let id = LookId(*next_look);
-                *next_look += 1;
-                LookState { id, ..LookState::default() }
-            });
-            let unchanged = ls.last.as_ref().filter(|l| !job.force && l.scene == scene && l.fade == want.fade);
-            if let Some((frame, p)) = unchanged.map(|l| (l.frame.clone(), l.problem)) {
-                self.shared.stats.skipped.fetch_add(1, Relaxed);
-                problem = p.or(problem);
+            let last = self.looks.get(&key).and_then(|l| l.last.as_ref());
+            let same = last.is_some_and(|l| l.scene.same_apart_from_video(&scene));
+            if job.only_moving && !same {
+                // It could not be drawn, and is tried again before long. A fade to what came
+                // before it still goes on.
+                problem = Some(Problem::HoldingLastPicture);
+                match last {
+                    Some(l) if l.fade.as_ref().is_some_and(|f| f.next <= Instant::now()) => scene = l.scene.clone(),
+                    _ => continue,
+                }
+            }
+            if let Some(l) = last.filter(|l| !l.overtaken && l.opacity == want.fade && (l.scene == scene || l.fade.is_some() && same)) {
+                problem = l.problem.or(problem);
+                let frame = l.frame.clone();
+                // Whether a fade is due its next picture, and whether that needs drawing.
+                let step = l.fade.as_ref().filter(|f| f.next <= Instant::now()).map(|f| f.over.is_some() || l.scene != scene);
                 self.publish(want, &key, &frame); // for an output that just joined
+                match step {
+                    None => _ = self.shared.stats.skipped.fetch_add(1, Relaxed),
+                    Some(true) => todo.push((key, scene, Todo::Step)),
+                    Some(false) => problem = self.step(want, &key, scene).ok()?.or(problem),
+                }
                 continue;
             }
             match picture::flat_colour(&scene) {
                 Some(colour) => {
-                    let rev = self.shared.mail.next_rev(self.epoch)?; // (this thread was replaced)
+                    let rev = self.next_rev()?; // (this thread was replaced)
                     self.show(want, &key, scene, rev, picture::fill(key.width, key.height, colour, key.stamp.then_some(rev as u16)), Instant::now(), None);
                 }
-                None => todo.push((key, scene)),
+                None => todo.push((key, scene, Todo::Draw)),
             }
         }
-        for (key, scene) in todo {
+        for (key, scene, what) in todo {
             // The words come first: a video can wait for its next picture.
-            if self.shared.mail.clear_is_waiting(job.seq) || (job.only_video && !self.shared.mail.is_latest(job.seq)) {
+            if self.shared.mail.clear_is_waiting(job.seq) || (job.only_moving && !self.shared.mail.is_latest(job.seq)) {
                 return problem; // this picture is already out of date; the next turn starts at once
             }
-            match self.draw(want, &key, scene) {
+            let done = match what {
+                Todo::Draw => self.draw(want, &key, scene),
+                Todo::Step => self.step(want, &key, scene),
+            };
+            match done {
                 Ok(p) => problem = p.or(problem),
                 Err(()) => return None,
             }
         }
-        if !job.only_video {
+        if !job.only_moving {
             self.count_parts(want);
         }
         problem
@@ -428,7 +521,7 @@ impl Compositor {
         let mut rebuilt = false;
         let mut plan = vec![(&plain, Some(Problem::PlainTheme)), (&scene, None)];
         while let Some((picture, problem)) = plan.pop() {
-            let Some(rev) = self.shared.mail.next_rev(self.epoch) else { return Err(()) };
+            let Some(rev) = self.next_rev() else { return Err(()) };
             let mut drawn = picture.clone();
             drawn.stamp = key.stamp.then_some(rev as u16);
             match self.try_draw(key, drawn) {
@@ -452,7 +545,7 @@ impl Compositor {
         }
         if scene.text.is_none() {
             // A Clear that shows the theme background: its nearest colour, never the old words.
-            let Some(rev) = self.shared.mail.next_rev(self.epoch) else { return Err(()) };
+            let Some(rev) = self.next_rev() else { return Err(()) };
             let px = picture::fill(key.width, key.height, picture::nearest_colour(&scene), key.stamp.then_some(rev as u16));
             self.show(want, key, scene, rev, px, started, Some(Problem::PlainTheme));
             return Ok(Some(Problem::PlainTheme));
@@ -508,14 +601,52 @@ impl Compositor {
         let _ = catch_unwind(AssertUnwindSafe(|| drop(gpu)));
     }
 
+    /// Show a new picture, given in straight alpha: at once, or as the end of a fade.
     #[allow(clippy::too_many_arguments)]
     fn show(&mut self, want: &Desired, key: &LookKey, scene: ProgramScene, rev: u64, px: Vec<u8>, started: Instant, problem: Option<Problem>) {
-        let Some(id) = self.looks.get(key).map(|l| l.id) else { return };
+        let to = picture::finish(px, want.fade, key.alpha);
+        let Some(look) = self.looks.get_mut(key) else { return };
+        let mut motion = Motion::None;
+        let mut fade = match (&mut look.last, self.pressed) {
+            (Some(l), _) if l.scene.same_apart_from_video(&scene) => {
+                motion = if l.fade.is_some() { Motion::Fade } else if self.only_moving && !l.overtaken { Motion::Video } else { Motion::None };
+                l.fade.take().map(|f| f.with(to.clone()))
+            }
+            (Some(l), Some(pressed)) if !l.overtaken && problem.is_none() => Fade::begin(l, &scene, &to, pressed, look.gap),
+            _ => None,
+        };
+        let now = Instant::now();
+        let px = match &mut fade {
+            Some(f) if f.weight(now) < fade::FULL => {
+                if f.next <= now {
+                    f.advance(now);
+                }
+                f.mixed(&to, f.weight(now), key.alpha)
+            }
+            _ => {
+                if motion == Motion::Fade {
+                    motion = Motion::None; // its last picture: every sink must show it
+                }
+                fade = None;
+                to
+            }
+        };
+        self.put(want, key, scene, rev, px, started, problem, fade, motion);
+    }
+
+    /// Send finished pixels to the outputs of `key`, and remember them.
+    #[allow(clippy::too_many_arguments)]
+    fn put(&mut self, want: &Desired, key: &LookKey, scene: ProgramScene, rev: u64, mut px: Arc<[u8]>, started: Instant, problem: Option<Problem>, fade: Option<Fade>, motion: Motion) {
+        let Some(look) = self.looks.get(key) else { return };
+        if key.stamp {
+            // A mixed picture has a mixture of two of them.
+            picture::put_stamp(Arc::make_mut(&mut px), key.width, key.height, rev as u16);
+        }
         let pages = scene.text.as_ref().map_or((0, 1), |t| (t.page as u16, t.pages as u16));
-        let frame = self.shared.frame(want, key, id, rev, pages, px, started, self.only_video);
+        let frame = self.shared.frame(want, key, look.id, rev, pages, px, started, motion);
         self.publish(want, key, &frame);
         if let Some(ls) = self.looks.get_mut(key) {
-            ls.last = Some(Shown { scene, fade: want.fade, frame, problem });
+            ls.last = Some(Shown { scene, opacity: want.fade, frame, problem, fade, overtaken: false });
         }
     }
 

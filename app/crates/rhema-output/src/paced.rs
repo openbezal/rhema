@@ -31,6 +31,7 @@ pub type OutFactory = Box<dyn FnOnce() -> Result<Box<dyn VideoOut>, String> + Se
 
 /// The `Sink` side of a paced output.
 pub struct PacedSink {
+    rate: FrameRate,
     core: Arc<SinkCore>,
     stop: Arc<AtomicBool>,
 }
@@ -47,6 +48,9 @@ impl Sink for PacedSink {
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
+    }
+    fn gap(&self) -> Duration {
+        Duration::from_nanos(self.rate.period_ns())
     }
     fn stop(&self) {
         self.stop.store(true, Relaxed);
@@ -65,7 +69,7 @@ pub fn spawn(
 ) -> std::io::Result<(Arc<PacedSink>, JoinHandle<()>)> {
     let core = Arc::new(SinkCore::new());
     let stop = Arc::new(AtomicBool::new(false));
-    let sink = Arc::new(PacedSink { core: core.clone(), stop: stop.clone() });
+    let sink = Arc::new(PacedSink { rate, core: core.clone(), stop: stop.clone() });
     let handle = std::thread::Builder::new().name(thread_name).spawn(move || {
         rhema_ndi::thread_qos::raise_current_thread();
         core.state.store(ST_OPENING, Relaxed);

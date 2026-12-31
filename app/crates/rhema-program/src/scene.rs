@@ -297,6 +297,31 @@ impl ProgramScene {
         Self::derive(state, theme, look, pages.as_ref(), page)
     }
 
+    /// Whether `other` is the same scene, except perhaps for which picture its video is at.
+    pub fn same_apart_from_video(&self, other: &ProgramScene) -> bool {
+        (self.width, self.height, self.backdrop, self.stamp) == (other.width, other.height, other.backdrop, other.stamp) && self.text == other.text && self.theme == other.theme
+    }
+
+    /// The video both scenes show behind the words in the same way.
+    pub fn shares_video(&self, other: &ProgramScene) -> bool {
+        (self.backdrop, other.backdrop) == (Backdrop::Theme, Backdrop::Theme)
+            && self.theme.background.video().is_some()
+            && self.theme.background == other.theme.background
+            && self.image.is_some()
+            && other.image.is_some()
+    }
+
+    /// Only the words and their boxes, over nothing.
+    pub fn words_only(&self) -> ProgramScene {
+        let theme = Theme { background: crate::theme::Background::Transparent, ..(*self.theme).clone() };
+        ProgramScene { theme: Arc::new(theme), image: None, ..self.clone() }
+    }
+
+    /// Only what is behind the words.
+    pub fn background_only(&self) -> ProgramScene {
+        ProgramScene { text: None, ..self.clone() }
+    }
+
     /// Whether every pixel of this scene is transparent.
     pub fn is_fully_transparent(&self) -> bool {
         self.text.is_none()

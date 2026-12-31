@@ -148,7 +148,7 @@ pub(crate) mod tests {
             present_rev: PresentRev(rev),
             page: 0,
             pages: 1,
-            only_video: false,
+            motion: Default::default(),
             trace: rev,
             width: 2,
             height: 2,

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use rhema_core::{Effect, ProgramState};
 use rhema_output::{AlphaMode, OutputConfig, OutputId, OutputService, ServiceOptions};
 use rhema_program::Theme;
-use rhema_program::theme::{CLASSIC_DARK, LayoutKind};
+use rhema_program::theme::{CLASSIC_DARK, LayoutKind, Transition};
 use rhema_ui::themes::{self, Ask, Page, Part, Sample, ThemesChanged};
 use rhema_ui::{AppState, EffectSink, Product};
 use rune::{Key, KeyEvent, Mods, Runtime};
@@ -348,6 +348,40 @@ fn a_typed_value_is_one_edit() {
     assert_eq!(draft(&rt).primary.size, 64.0, "words are not a size");
     chord(&mut rt, 'z', false);
     assert_eq!(draft(&rt).primary.size, was);
+}
+
+#[test]
+fn a_theme_can_fade_and_keeps_it() {
+    let (mut rt, sent) = tapped();
+    open(&mut rt, "Sunday Morning");
+    assert_eq!(draft(&rt).transition, Transition::Cut, "nothing fades until it is asked to");
+    click(&mut rt, "part-layout");
+    let down = |rt: &mut Runtime<AppState>| {
+        let (x, y) = rt.find("value-floor").unwrap();
+        rt.wheel(x, y, -600.0);
+        settle(rt);
+    };
+    down(&mut rt);
+    assert!(rt.find("slider-fade-length").is_none(), "a cut has no length");
+    click(&mut rt, "change-fade");
+    assert_eq!(draft(&rt).transition, Transition::Fade { ms: 300 });
+    down(&mut rt);
+    click(&mut rt, "value-fade-length");
+    text_key(&mut rt, "0.75");
+    press(&mut rt, Key::Enter, false);
+    assert_eq!(draft(&rt).transition, Transition::Fade { ms: 750 });
+    // Pressing the choice already made keeps the length.
+    click(&mut rt, "change-fade");
+    drag(&mut rt, "slider-fade-length", 400.0, 0.0);
+    assert_eq!(draft(&rt).transition, Transition::Fade { ms: 1000 }, "a second at most");
+    click(&mut rt, "theme-save");
+    let kept = |t: &Theme| t.name == "Sunday Morning" && t.transition == Transition::Fade { ms: 1000 };
+    assert!(sent.borrow().changes.last().unwrap().themes.iter().any(|t| kept(t)), "the outputs are told");
+    assert!(rt.state.services.themes.all().iter().any(|t| kept(t)));
+    click(&mut rt, "change-cut");
+    assert_eq!(draft(&rt).transition, Transition::Cut);
+    chord(&mut rt, 'z', false);
+    assert_eq!(draft(&rt).transition, Transition::Fade { ms: 1000 });
 }
 
 #[test]

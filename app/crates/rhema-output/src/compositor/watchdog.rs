@@ -10,7 +10,7 @@ use rhema_program::ProgramScene;
 use super::health::Problem;
 use super::mailbox::{Desired, Watch};
 use super::{Shared, picture, spawn};
-use crate::frame::LookId;
+use crate::frame::{LookId, Motion};
 
 /// How long to wait before stepping in.
 #[derive(Clone, Copy, Debug)]
@@ -58,15 +58,17 @@ pub(super) fn run(shared: Arc<Shared>, limits: Limits) {
             if g.dead && !given_up {
                 return Watch::Act(Act::Restart);
             }
-            let unpushed = g.want.is_text_free() && g.done != g.seq && pushed != g.seq;
+            // Late when it has not been drawn at all, or when its fade should have been over.
+            let late_at = if g.done != g.seq { Some(g.changed_at) } else { g.fading }.map(|t| t + limits.clear);
+            let unpushed = late_at.filter(|_| g.want.is_text_free() && pushed != g.seq);
             if given_up {
-                return if unpushed { Watch::Act(Act::PushClear(Box::new(g.want.clone()))) } else { Watch::Wait(None) };
+                return if unpushed.is_some() { Watch::Act(Act::PushClear(Box::new(g.want.clone()))) } else { Watch::Wait(None) };
             }
             let Some(since) = g.busy_since else {
                 reported = None;
                 return Watch::Wait(None);
             };
-            if unpushed && now >= g.changed_at + limits.clear {
+            if unpushed.is_some_and(|t| now >= t) {
                 return Watch::Act(Act::PushClear(Box::new(g.want.clone())));
             }
             if reported != Some(since) && now >= since + limits.report {
@@ -77,8 +79,8 @@ pub(super) fn run(shared: Arc<Shared>, limits: Limits) {
                 return Watch::Act(Act::Restart);
             }
             let mut next = since + if reported == Some(since) { limits.restart } else { limits.report };
-            if unpushed {
-                next = next.min(g.changed_at + limits.clear);
+            if let Some(t) = unpushed {
+                next = next.min(t);
             }
             Watch::Wait(Some(next))
         });
@@ -130,7 +132,8 @@ fn push_clear(shared: &Shared, want: &Desired) {
         }
         let rev = shared.mail.watchdog_rev();
         let px = picture::fill(key.width, key.height, picture::nearest_colour(&scene), key.stamp.then_some(rev as u16));
-        let frame = shared.frame(want, &key, LookId(0), rev, (0, 1), px, Instant::now(), false);
+        let px = picture::finish(px, want.fade, key.alpha);
+        let frame = shared.frame(want, &key, LookId(0), rev, (0, 1), px, Instant::now(), Motion::None);
         for b in want.bindings.iter().filter(|b| b.look == key) {
             b.sink.submit(frame.clone());
         }

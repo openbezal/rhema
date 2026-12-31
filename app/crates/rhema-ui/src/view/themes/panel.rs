@@ -1,6 +1,6 @@
 //! The builder's right column: the parts of a theme and the selected part's properties.
 
-use rhema_program::theme::{Background, DualArrangement, ImageFit, LayoutKind, OverflowPolicy, RefPosition, Rgba, TextAlign, TextOverride, VAlign};
+use rhema_program::theme::{Background, DualArrangement, ImageFit, LayoutKind, OverflowPolicy, RefPosition, Rgba, TextAlign, TextOverride, Transition, VAlign};
 use rhema_program::{FracRect, Theme};
 use rune::{El, Icon, ScrollSpec, Tx, col, icon, row, text};
 
@@ -197,8 +197,31 @@ fn layout(b: &Builder, w: f32) -> Vec<El> {
     )));
     out.push(number(b, num("min-size", "Shrink down to", t.min_font_pct * 100.0, (20.0, 100.0, 1.0), "%", |t, v| t.min_font_pct = v / 100.0)));
     out.push(number(b, num("floor", "Never below", t.floor_px, (8.0, 100.0, 1.0), "px", |t, v| t.floor_px = v)));
+    change(b, &mut out);
     out
 }
+
+/// How one verse gives way to the next.
+fn change(b: &Builder, out: &mut Vec<El>) {
+    let now = b.draft().transition;
+    out.push(group("When the screen changes"));
+    out.push(row().h(h::STATE_ITEM).items_center().child(segments(
+        "change",
+        Some(now.is_cut()),
+        vec![choice(true, "cut", "Cut"), choice(false, "fade", "Fade")],
+        |s, cut| edit_draft(s, "", |t| {
+            if cut != t.transition.is_cut() {
+                t.transition = if cut { Transition::Cut } else { DEFAULT_FADE };
+            }
+        }),
+    )));
+    if let Transition::Fade { ms } = now {
+        out.push(number(b, num("fade-length", "Length", ms as f32 / 1000.0, (0.05, 1.0, 0.05), "s", |t, v| t.transition = Transition::Fade { ms: (v * 1000.0).round() as u32 })));
+        out.push(note("Verses, parts, Clear and Black all fade."));
+    }
+}
+
+const DEFAULT_FADE: Transition = Transition::Fade { ms: 300 };
 
 #[derive(Clone, Copy, PartialEq)]
 enum Fill {

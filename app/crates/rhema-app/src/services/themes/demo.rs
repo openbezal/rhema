@@ -2,7 +2,7 @@
 
 use rhema_core::OutputKind;
 use rhema_program::Theme;
-use rhema_program::theme::{ImageFit, Background, DualArrangement, FracRect, FreeBoxes, Insets, LayoutKind, Plate, RefPosition, Rgba, TextAlign, TextShadow, VAlign};
+use rhema_program::theme::{ImageFit, Background, DualArrangement, FracRect, FreeBoxes, Insets, LayoutKind, Plate, RefPosition, Rgba, TextAlign, TextShadow, VAlign, Transition};
 use rhema_ui::AppState;
 use rhema_ui::themes::{self, Part, Sample};
 
@@ -115,6 +115,15 @@ pub fn builder(s: &mut AppState) {
         b.part = Part::Verse;
         b.sample = Sample::Short;
         b.edit("", |t| t.primary.size = 88.0);
+    }
+}
+
+/// How a theme changes from one verse to the next, in the builder.
+pub fn builder_fade(s: &mut AppState) {
+    builder(s);
+    if let Some(b) = &mut s.themes.builder {
+        b.part = Part::Layout;
+        b.edit("", |t| t.transition = Transition::Fade { ms: 300 });
     }
 }
 

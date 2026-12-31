@@ -8,12 +8,14 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use parking_lot::Mutex;
 
-use crate::frame::Frame;
+use crate::frame::{Frame, Motion};
 use crate::sink::{ST_LIVE, ST_STOPPED, Sink, SinkCore, SinkSnapshot, SinkState};
 use crate::slot::Offer;
 
 /// How often an operator monitor follows a video. The words are never held back.
 pub const MONITOR_GAP: Duration = Duration::from_millis(100);
+/// How often it follows a fade, which is short.
+const FADE_GAP: Duration = Duration::from_millis(33);
 
 pub struct PixelsSink {
     pixels: rune::Pixels,
@@ -39,7 +41,12 @@ impl Sink for PixelsSink {
     fn submit(&self, frame: Arc<Frame>) -> Offer {
         if self.on_display.is_none() {
             let mut shown = self.shown.lock();
-            if frame.only_video && shown.is_some_and(|t| t.elapsed() < MONITOR_GAP.mul_f32(0.8)) {
+            let gap = match frame.motion {
+                Motion::None => Duration::ZERO,
+                Motion::Video => MONITOR_GAP,
+                Motion::Fade => FADE_GAP,
+            };
+            if shown.is_some_and(|t| t.elapsed() < gap.mul_f32(0.8)) {
                 return Offer::Coalesced;
             }
             *shown = Some(Instant::now());
@@ -72,6 +79,9 @@ impl Sink for PixelsSink {
     /// Only a projector whose window is on a display has an audience.
     fn full_rate(&self) -> bool {
         self.on_display.is_some() && self.state() == SinkState::Live
+    }
+    fn gap(&self) -> Duration {
+        if self.on_display.is_some() { Duration::from_nanos(16_666_667) } else { FADE_GAP }
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self

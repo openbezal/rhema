@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
+use std::time::Duration;
 
 use crate::frame::Frame;
 use crate::slot::{LatestSlot, Offer};
@@ -45,6 +46,10 @@ pub trait Sink: Send + Sync {
     /// Whether a video on it should move at full speed. Operator monitors do with less.
     fn full_rate(&self) -> bool {
         true
+    }
+    /// The least time between two pictures of a fade that this can show.
+    fn gap(&self) -> Duration {
+        Duration::from_nanos(16_666_667)
     }
 }
 

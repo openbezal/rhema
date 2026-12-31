@@ -1,6 +1,9 @@
 //! Pictures without words, filled on the CPU: Clear and Black never depend on the graphics
 //! device, a theme, or text layout.
 
+use std::sync::Arc;
+
+use rhema_ndi::AlphaMode;
 use rhema_program::theme::Background;
 use rhema_program::view::{STAMP_BITS, STAMP_BLOCK};
 use rhema_program::{Backdrop, ProgramScene, Rgba};
@@ -30,18 +33,30 @@ pub(crate) fn nearest_colour(scene: &ProgramScene) -> Rgba {
 pub(crate) fn fill(width: u32, height: u32, colour: Rgba, stamp: Option<u16>) -> Vec<u8> {
     let mut px = colour.0.repeat(width as usize * height as usize);
     if let Some(v) = stamp {
-        let block = STAMP_BLOCK * height as f32 / 1080.0;
-        for y in 0..(block as usize).min(height as usize) {
-            for x in 0..((block * STAMP_BITS as f32) as usize).min(width as usize) {
-                let on = (v >> (x as f32 / block) as usize) & 1 == 1;
-                let i = (y * width as usize + x) * 4;
-                if let Some(p) = px.get_mut(i..i + 4) {
-                    p.copy_from_slice(&if on { Rgba::WHITE } else { Rgba::BLACK }.0);
-                }
+        put_stamp(&mut px, width, height, v);
+    }
+    px
+}
+
+/// The probe stamp for `v` in the corner of a `width × height` picture.
+pub(crate) fn put_stamp(px: &mut [u8], width: u32, height: u32, v: u16) {
+    let block = STAMP_BLOCK * height as f32 / 1080.0;
+    for y in 0..(block as usize).min(height as usize) {
+        for x in 0..((block * STAMP_BITS as f32) as usize).min(width as usize) {
+            let on = (v >> (x as f32 / block) as usize) & 1 == 1;
+            let i = (y * width as usize + x) * 4;
+            if let Some(p) = px.get_mut(i..i + 4) {
+                p.copy_from_slice(&if on { Rgba::WHITE } else { Rgba::BLACK }.0);
             }
         }
     }
-    px
+}
+
+/// Straight-alpha pixels as an output of this kind is given them.
+pub(crate) fn finish(mut px: Vec<u8>, opacity: u16, alpha: AlphaMode) -> Arc<[u8]> {
+    fade(&mut px, opacity);
+    rhema_ndi::alpha::from_straight_in_place(&mut px, alpha);
+    Arc::from(px)
 }
 
 /// Master program opacity (thousandths), on straight-alpha pixels.

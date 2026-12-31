@@ -77,8 +77,14 @@ pub(crate) struct Inner {
     /// it, and it never makes a picture of the words late.
     pub tick: u64,
     pub changed_at: Instant,
+    /// The first change the compositor has not been given yet: when a fade to it starts.
+    pressed: Option<Instant>,
     /// The last change the compositor finished with.
     pub done: u64,
+    /// When the fades still running must be over.
+    pub fading: Option<Instant>,
+    /// Pictures the watchdog has sent past the compositor.
+    pushes: u64,
     /// Draw every Look again, even an unchanged one.
     pub force: bool,
     /// The compositor thread allowed to draw; an abandoned thread has an older one.
@@ -105,8 +111,10 @@ pub(crate) struct Job {
     pub seq: u64,
     pub force: bool,
     pub tick: u64,
-    /// Nothing but a video has moved.
-    pub only_video: bool,
+    /// Nothing was asked for: a video has moved, or a fade is due its next picture.
+    pub only_moving: bool,
+    /// When the first of the changes in it was made.
+    pub pressed: Option<Instant>,
 }
 
 impl Mailbox {
@@ -125,7 +133,7 @@ impl Mailbox {
             watched: true,
             count: Vec::new(),
         };
-        let inner = Inner { want, seq: 0, tick: 0, changed_at: Instant::now(), done: 0, force: false, epoch: 0, busy_since: None, dead: false, threads: 0, stop: false, rev: 0, faults: VecDeque::new() };
+        let inner = Inner { want, seq: 0, tick: 0, changed_at: Instant::now(), pressed: None, done: 0, fading: None, pushes: 0, force: false, epoch: 0, busy_since: None, dead: false, threads: 0, stop: false, rev: 0, faults: VecDeque::new() };
         Mailbox { inner: Mutex::new(inner), cv: Condvar::new() }
     }
 
@@ -135,6 +143,7 @@ impl Mailbox {
             f(&mut g.want);
             g.seq += 1;
             g.changed_at = Instant::now();
+            g.pressed.get_or_insert(g.changed_at);
         });
     }
 
@@ -156,23 +165,23 @@ impl Mailbox {
     }
 
     /// Wait for something to change since `seen` (a change and a tick). `None` = stop (or this thread was replaced).
-    /// With `retry`, hand out the same work again after that long even if nothing changed.
-    pub fn take(&self, epoch: u64, seen: (u64, u64), retry: Option<Duration>) -> Option<Job> {
-        let again = retry.map(|d| Instant::now() + d);
+    /// At `retry`, hand out the same work again even if nothing changed. At `step`, a fade is due
+    /// its next picture.
+    pub fn take(&self, epoch: u64, seen: (u64, u64), retry: Option<Instant>, step: Option<Instant>) -> Option<Job> {
         let mut g = self.inner.lock();
         loop {
             if g.stop || g.epoch != epoch {
                 return None;
             }
-            let changed = g.seq != seen.0 || g.force || again.is_some_and(|t| Instant::now() >= t);
-            if changed || g.tick != seen.1 {
+            let changed = g.seq != seen.0 || g.force || retry.is_some_and(|t| Instant::now() >= t);
+            if changed || g.tick != seen.1 || step.is_some_and(|t| Instant::now() >= t) {
                 g.busy_since = Some(Instant::now());
-                let job = Job { want: g.want.clone(), seq: g.seq, force: std::mem::take(&mut g.force), tick: g.tick, only_video: !changed };
+                let job = Job { want: g.want.clone(), seq: g.seq, force: std::mem::take(&mut g.force), tick: g.tick, only_moving: !changed, pressed: g.pressed.take() };
                 drop(g);
                 self.cv.notify_all(); // the watchdog times this turn
                 return Some(job);
             }
-            match again {
+            match retry.into_iter().chain(step).min() {
                 Some(t) => {
                     self.cv.wait_until(&mut g, t);
                 }
@@ -183,8 +192,8 @@ impl Mailbox {
 
     /// A revision for a frame about to be drawn. It is taken *before* drawing, so a Clear pushed
     /// meanwhile by the watchdog always beats the slower, older picture. `None` if this
-    /// compositor thread has been replaced.
-    pub fn next_rev(&self, epoch: u64) -> Option<u64> {
+    /// compositor thread has been replaced. Also how many pictures the watchdog has sent.
+    pub fn next_rev(&self, epoch: u64) -> Option<(u64, u64)> {
         let mut g = self.inner.lock();
         if g.epoch != epoch {
             return None;
@@ -193,7 +202,7 @@ impl Mailbox {
         if g.busy_since.is_some() {
             g.busy_since = Some(Instant::now());
         }
-        let rev = g.rev;
+        let rev = (g.rev, g.pushes);
         drop(g);
         self.cv.notify_all();
         Some(rev)
@@ -201,6 +210,7 @@ impl Mailbox {
 
     pub fn watchdog_rev(&self) -> u64 {
         let mut g = self.inner.lock();
+        g.pushes += 1;
         g.rev += 1;
         g.rev
     }
@@ -220,22 +230,24 @@ impl Mailbox {
         g.seq != seq && g.want.is_text_free()
     }
 
-    pub fn finish(&self, epoch: u64, seq: u64) {
+    pub fn finish(&self, epoch: u64, seq: u64, fading: Option<Instant>) {
         self.with(|g| {
             if g.epoch == epoch {
                 g.done = seq;
+                g.fading = fading;
                 g.busy_since = None;
             }
         });
     }
 
-    /// Wait until everything asked for so far has been handled.
+    /// Wait until everything asked for so far has been handled, and any fade to it is over.
     pub fn wait_idle(&self, timeout: Duration) -> bool {
         let end = Instant::now() + timeout;
         let mut g = self.inner.lock();
-        while g.done != g.seq || g.force {
+        let idle = |g: &Inner| g.done == g.seq && !g.force && g.fading.is_none();
+        while !idle(&g) {
             if self.cv.wait_until(&mut g, end).timed_out() {
-                return g.done == g.seq && !g.force;
+                return idle(&g);
             }
         }
         true

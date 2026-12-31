@@ -15,6 +15,18 @@ pub struct FrameRev(pub u64);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct LookId(pub u32);
 
+/// Why a picture differs from the one before it, when nothing was pressed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Motion {
+    /// Something new to show. Every sink must show it.
+    #[default]
+    None,
+    /// The video behind the words has moved.
+    Video,
+    /// A step on the way of a fade; its last picture is `None`.
+    Fade,
+}
+
 /// One composed picture, shared by every sink of its Look (`Arc<Frame>`).
 #[derive(Debug)]
 pub struct Frame {
@@ -24,8 +36,7 @@ pub struct Frame {
     /// 0-based page and total pages of the Live content shown.
     pub page: u16,
     pub pages: u16,
-    /// Only the video behind the words has moved since the last one.
-    pub only_video: bool,
+    pub motion: Motion,
     /// Trace id of the input that caused this frame (OUT-18, OUT-90).
     pub trace: u64,
     pub width: u32,

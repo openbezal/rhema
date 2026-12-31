@@ -120,11 +120,11 @@ impl OutputsHandle {
         let words = |e: &dyn std::fmt::Display| format!("Outputs could not start: {e}");
         let (tx, news) = channel();
         let bell = status::Bell::default();
-        let service = |ndi: LoadOptions| {
+        let service = |ndi: LoadOptions, cuts_only: bool| {
             let (bell, videos) = (bell.clone(), options.videos.clone());
-            OutputService::start(ServiceOptions { ndi, videos, on_change: Some(Arc::new(move || bell.ring())), ..ServiceOptions::default() }).map(Arc::new).map_err(|e| words(&e))
+            OutputService::start(ServiceOptions { ndi, videos, cuts_only, on_change: Some(Arc::new(move || bell.ring())), ..ServiceOptions::default() }).map(Arc::new).map_err(|e| words(&e))
         };
-        let (live, preview) = (service(options.ndi)?, service(LoadOptions::default())?);
+        let (live, preview) = (service(options.ndi, false)?, service(LoadOptions::default(), true)?);
         let (errors, screen_states) = (Errors::default(), ScreenStates::default());
         let ring: Arc<dyn Fn() + Send + Sync> = Arc::new({
             let bell = bell.clone();

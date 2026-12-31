@@ -345,6 +345,26 @@ pub enum OverflowPolicy {
     Shrink,
 }
 
+/// How the picture goes from one thing to the next: verses, parts, Clear and Black (OUT-13).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Transition {
+    /// At once.
+    #[default]
+    Cut,
+    /// One picture melts into the other over `ms`.
+    Fade { ms: u32 },
+}
+
+/// The longest fade, in milliseconds.
+pub const FADE_MAX: u32 = 1000;
+
+impl Transition {
+    pub fn is_cut(&self) -> bool {
+        *self == Transition::Cut
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VerseNumbers {
     /// Show inline numbers for multi-verse ranges (OUT-09). Single verses never show one.
@@ -387,6 +407,10 @@ pub struct Theme {
     /// Absolute floor for any body size, px at 1080 (default 24).
     pub floor_px: f32,
     pub verse_numbers: VerseNumbers,
+    /// Left out of the file when it is a cut. It needs no newer [`NEWEST_SCHEMA`]: a Rhema that
+    /// does not know it shows the theme as it always did.
+    #[serde(default, skip_serializing_if = "Transition::is_cut")]
+    pub transition: Transition,
 }
 
 /// Theme id of the default full-screen built-in.
@@ -425,6 +449,7 @@ impl Theme {
             min_font_pct: 0.6,
             floor_px: 24.0,
             verse_numbers: VerseNumbers { show: true, scale: 0.6, color: None },
+            transition: Transition::Cut,
         }
     }
 
@@ -506,5 +531,15 @@ mod tests {
             let back: Theme = serde_json::from_str(&j).unwrap();
             assert_eq!(back, t);
         }
+    }
+
+    #[test]
+    fn a_theme_saved_before_there_were_fades_cuts() {
+        let old = serde_json::to_string(&Theme::classic_dark()).unwrap();
+        assert!(!old.contains("transition"), "and a theme that cuts is still written as it was");
+        assert_eq!(serde_json::from_str::<Theme>(&old).unwrap().transition, Transition::Cut);
+        let fades = Theme { transition: Transition::Fade { ms: 400 }, ..Theme::classic_dark() };
+        assert_eq!(fades.schema(), SCHEMA_VERSION, "an older Rhema can still use it");
+        assert_eq!(serde_json::from_str::<Theme>(&serde_json::to_string(&fades).unwrap()).unwrap(), fades);
     }
 }

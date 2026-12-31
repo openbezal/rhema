@@ -69,6 +69,8 @@ pub struct ServiceOptions {
     pub on_change: Option<OnChange>,
     /// Shared between services, so that what they show is at the same moment.
     pub videos: Videos,
+    /// Show every change at once, whatever the themes say: for the operator's Preview.
+    pub cuts_only: bool,
 }
 
 /// The files themes draw with, by asset id.
@@ -103,7 +105,7 @@ fn epoch_ms() -> u64 {
 impl OutputService {
     /// Start the compositor thread and its watchdog.
     pub fn start(opts: ServiceOptions) -> Result<OutputService, OutputError> {
-        let shared = Shared::new(opts.on_change, &opts.videos);
+        let shared = Shared::new(opts.on_change, &opts.videos, opts.cuts_only);
         let spawned = |e: std::io::Error| OutputError::Spawn(e.to_string());
         compositor::spawn(&shared, 0).map_err(spawned)?;
         let watchdog = compositor::spawn_watchdog(&shared, opts.limits).map_err(spawned)?;

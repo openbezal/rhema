@@ -1,7 +1,7 @@
 //! Making a theme from outside (a file, an older save, a typed number) safe to lay out: every
 //! number finite and inside its documented range, gradients well formed, boxes inside the frame.
 
-use crate::theme::{Background, FracRect, Insets, LayoutKind, Rgba, TextOutline, TextShadow, TextSpec, Theme};
+use crate::theme::{Background, FracRect, Insets, LayoutKind, Rgba, TextOutline, TextShadow, TextSpec, Theme, Transition, FADE_MAX};
 
 /// Largest inset on one side of the safe area: at least a fifth of the frame always remains.
 pub const MAX_INSET: f32 = 0.4;
@@ -146,6 +146,10 @@ impl Theme {
         num(&mut self.min_font_pct, 0.2, 1.0, 0.6);
         num(&mut self.floor_px, 8.0, 200.0, 24.0);
         num(&mut self.verse_numbers.scale, 0.2, 1.5, 0.6);
+        self.transition = match self.transition {
+            Transition::Cut | Transition::Fade { ms: 0 } => Transition::Cut,
+            Transition::Fade { ms } => Transition::Fade { ms: ms.min(FADE_MAX) },
+        };
         self
     }
 }
@@ -164,6 +168,14 @@ mod tests {
         assert_eq!(t.dual.primary_share, 0.9);
         assert_eq!(t.plate.unwrap().radius, 80.0);
         assert_eq!(t.plate.unwrap().padding, 0.0);
+    }
+
+    #[test]
+    fn a_fade_is_never_longer_than_a_second() {
+        let fix = |ms| Theme { transition: Transition::Fade { ms }, ..Theme::classic_dark() }.sanitized().transition;
+        assert_eq!(fix(90_000), Transition::Fade { ms: 1000 });
+        assert_eq!(fix(250), Transition::Fade { ms: 250 });
+        assert_eq!(fix(0), Transition::Cut);
     }
 
     /// A built-in is already clean, so saving one unchanged never changes how it looks.

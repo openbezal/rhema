@@ -19,7 +19,7 @@ pub mod video;
 pub use compositor::{Fault, Health, Limits, LookKey, OnChange, PartLook, Parts, Problem, WordEnds, initial_state};
 pub use rhema_core::OutputId;
 pub use rhema_ndi::LoadOptions;
-pub use frame::{Frame, FrameRev, LookId, metadata_attr};
+pub use frame::{Frame, FrameRev, LookId, Motion, metadata_attr};
 pub use paced::VideoOut;
 pub use rhema_ndi::{AlphaMode, FrameRate};
 pub use rhema_program::KeyedBlack;

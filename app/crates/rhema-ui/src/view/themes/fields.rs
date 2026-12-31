@@ -87,7 +87,7 @@ fn typed_box(b: &Builder, id: String, label: &str, value: String, w: f32, commit
                 }),
         );
     }
-    let start = value.trim_end_matches(['%', '°', ' ']).trim_end_matches(" px").to_owned();
+    let start = value.trim_end_matches(['%', '°', ' ']).trim_end_matches(" px").trim_end_matches(" s").to_owned();
     let input = format!("{key}-input");
     shell
         .key(key)

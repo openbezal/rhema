@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use rhema_program::theme::{Background, CLASSIC_DARK, ImageFit, Rgba};
+use rhema_program::theme::{Background, CLASSIC_DARK, ImageFit, Rgba, Transition};
 
 use rhema_output::Videos;
 
@@ -149,6 +149,22 @@ fn an_imported_theme_is_made_safe() {
     let t = import(&mut l, &f).unwrap();
     assert_eq!(*t, (*t).clone().sanitized());
     assert!(t.primary.size <= 400.0 && t.safe_area.left <= 0.4);
+}
+
+/// A theme file from before there were fades cuts, and one that fades still opens in that Rhema.
+#[test]
+fn old_theme_files_cut_and_new_ones_keep_their_fade() {
+    let dir = Folder::new();
+    let mut l = lib();
+    let mut json = serde_json::to_value(draft("Old")).unwrap();
+    assert!(json.as_object_mut().unwrap().remove("transition").is_none(), "a cut is not even written");
+    let f = dir.file("old.rhematheme");
+    std::fs::write(&f, zip::small(&[("theme.json", json.to_string().as_bytes())])).unwrap();
+    assert_eq!(import(&mut l, &f).unwrap().transition, Transition::Cut);
+    let t = l.save(&Theme { transition: Transition::Fade { ms: 400 }, ..draft("New") }).unwrap();
+    assert_eq!(t.schema_version, 1);
+    l.export(&t.id, &f).unwrap()().unwrap();
+    assert_eq!(import(&mut lib(), &f).unwrap().transition, Transition::Fade { ms: 400 });
 }
 
 #[test]
