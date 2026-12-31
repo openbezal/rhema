@@ -1,9 +1,0 @@
-[package]
-name = "s2-ndi"
-version = "0.0.0"
-edition = "2024"
-publish = false
-
-[dependencies]
-rune = { git = "https://github.com/anomalyco/rune.git", rev = "df5f7f73" }
-libloading = "0.8"
