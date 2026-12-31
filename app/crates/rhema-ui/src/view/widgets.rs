@@ -6,6 +6,7 @@ use rune::tok::TextStyle;
 use rune::{Color, El, Icon, Shadow, col, el, icon, row, text};
 
 use crate::theme::{NAVE, h, r, sp, ty};
+use crate::{AppState, icons};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Variant {
@@ -246,4 +247,23 @@ pub fn choice(key: String, role: &'static str, label: &str, note: Option<String>
 /// A dot, `d` points across.
 pub fn dot(d: f32, c: Color) -> El {
     el().size(d, d).radius(d / 2.0).fill(c)
+}
+
+/// The end of a search field: × while there is something to clear, otherwise its shortcut. Both take
+/// the same room, so the words typed never move.
+pub fn field_end(key: &'static str, filled: bool, shortcut: &'static str, clear: impl Fn(&mut AppState, &mut rune::Tx) + 'static) -> El {
+    let t = &*NAVE;
+    let end = row().h(24.0).min_w(24.0).items_center().justify_center();
+    if !filled {
+        return end.child(text(shortcut).font(ty::META).color(t.mute));
+    }
+    end.key(key)
+        .role("button")
+        .label("Clear search")
+        .help("Clear search (Esc)")
+        .radius(r::SM)
+        .hover_group()
+        .hover_fill(t.hover)
+        .child(icon(&icons::X, sp::ICON).color(t.soft).group_color(t.ink))
+        .on_press(clear)
 }

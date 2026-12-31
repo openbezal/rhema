@@ -5,7 +5,7 @@ use rhema_songs::search::{Hit, Marked, Matched, PAGE, Shelf};
 use rune::{El, ScrollSpec, Span, col, icon, rich, row, text, text_input};
 
 use super::super::set_hover;
-use super::super::widgets::{Size, Variant, button, choice, disabled, grow, menu, segments, zone, zone_header};
+use super::super::widgets::{Size, Variant, button, field_end, choice, disabled, grow, menu, segments, zone, zone_header};
 use super::{field, note, small};
 use crate::songs::{self, Menu, NAME_KEY, Row, SEARCH_KEY, SongRequest, ask};
 use crate::theme::{NAVE, h, r, sp, ty};
@@ -215,7 +215,10 @@ pub fn songs(s: &AppState) -> El {
                     tx.blur();
                 }
             }),
-    ).child(text("/").font(ty::META).color(t.mute));
+    ).child(field_end("song-search-clear", !u.search.text.is_empty(), "/", |s: &mut AppState, tx: &mut rune::Tx| {
+        s.songs.search.clear();
+        tx.focus(SEARCH_KEY, true);
+    }));
     let hits = &u.page.hits;
     let list = if songs::shows_books(s) && !u.library.books.is_empty() {
         col().key("book-list").grow(1.0).min_h(0.0).px(sp::S2).scroll(ScrollSpec::default()).children(u.library.books.iter().map(book))

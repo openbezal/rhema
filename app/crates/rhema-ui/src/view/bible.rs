@@ -4,7 +4,7 @@
 use rhema_core::{Action, OperatorVia, Passage, PassageRef, QueueOrigin, TranslationCode};
 use rune::{El, ScrollSpec, col, el, icon, row, text, text_input};
 
-use super::widgets::{Size, Variant, button, disabled, grow, switch, zone, zone_header};
+use super::widgets::{Size, Variant, button, disabled, field_end, grow, switch, zone, zone_header};
 use crate::keymap::SEARCH_KEY;
 use crate::theme::{NAVE, h, r, sp, ty};
 use crate::{
@@ -68,11 +68,8 @@ pub fn panel(s: &AppState, width: f32) -> El {
         .single_line()
         .placeholder(
             placeholder(s),
-            if s.core.preview.is_some() {
-                t.ink
-            } else {
-                t.mute
-            },
+            // Never as bright as typed words: it is not text that can be deleted.
+            t.mute,
         )
         .color(t.ink)
         .grow(1.0)
@@ -98,7 +95,7 @@ pub fn panel(s: &AppState, width: f32) -> El {
         .px(12.0)
         .child(icon(&icons::SEARCH, sp::ICON).color(t.mute))
         .child(field)
-        .child(text("⌘K").font(ty::META).color(t.mute));
+        .child(field_end("bible-search-clear", !s.ui.search.text.is_empty(), "⌘K", crate::clear_search));
     let step = |glyph: &'static rune::Icon,
                 key: &'static str,
                 label: &'static str,

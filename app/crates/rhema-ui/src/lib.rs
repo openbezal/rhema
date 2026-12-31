@@ -390,6 +390,13 @@ pub fn submit_search(s: &mut AppState) {
     s.ui.results = Some(hits);
 }
 
+/// The × in the search field: empty it and go back to the chapter.
+pub fn clear_search(s: &mut AppState, tx: &mut Tx) {
+    s.ui.search.clear();
+    s.ui.results = None;
+    tx.focus(keymap::SEARCH_KEY, true);
+}
+
 /// The chapter the Bible list shows: browsed, else Preview's, else Live's, else Genesis 1.
 pub fn shown_chapter(s: &AppState) -> (u8, u16) {
     s.ui.browse
@@ -420,6 +427,11 @@ pub fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     if s.now.0 / 1000 != before.0 / 1000 {
         apply(s, Input::Tick);
+        changed = true;
+    }
+    // An emptied search field brings the chapter back, however it was emptied (UI-70).
+    if s.ui.results.is_some() && s.ui.search.text.trim().is_empty() {
+        s.ui.results = None;
         changed = true;
     }
     changed |= freeze::sync(s);

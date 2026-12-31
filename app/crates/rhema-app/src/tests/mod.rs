@@ -171,6 +171,34 @@ fn number_keys_present_the_nth_detection() {
 }
 
 #[test]
+fn an_emptied_bible_search_brings_the_chapter_back() {
+    let mut rt = desk(true);
+    let search = |rt: &mut Runtime<AppState>| {
+        rt.click(rhema_ui::keymap::SEARCH_KEY);
+        settle(rt);
+        for c in "waters".chars() {
+            text_key(rt, &c.to_string());
+        }
+        press(rt, Key::Enter, false);
+        assert!(rt.state.ui.results.is_some());
+    };
+    search(&mut rt);
+    click(&mut rt, "bible-search-clear");
+    assert!(rt.state.ui.results.is_none() && rt.state.ui.search.text.is_empty());
+    assert!(rt.find("bible-search-clear").is_none(), "nothing left to clear");
+    // Deleting the words does the same.
+    search(&mut rt);
+    rt.click(rhema_ui::keymap::SEARCH_KEY);
+    settle(&mut rt);
+    for _ in 0.."waters".len() {
+        assert!(rt.state.ui.results.is_some());
+        press(&mut rt, Key::Backspace, false);
+    }
+    assert!(rt.state.ui.results.is_none());
+    assert!(rt.state.core.live_passage().is_some());
+}
+
+#[test]
 fn escape_layers_field_then_screen() {
     let mut rt = desk(true);
     // Field focused with text: Esc clears the text, keeps Live.
