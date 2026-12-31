@@ -158,13 +158,13 @@ fn entry(s: &AppState, at: usize, r: &Row, last: bool) -> El {
                 .child(tool(format!("entry-remove-{id}"), &icons::X, "Remove from the playlist").on_press(move |s: &mut AppState| ask(s, SongRequest::RemoveEntry(id)))),
         );
     } else if live {
-        line = line.child(text("On air").font(ty::META_STRONG).color(t.live_text));
+        line = line.child(if s.core.on_air { text("On air").color(t.live_text) } else { text("LIVE is off").color(t.mute) }.font(ty::META_STRONG));
     } else if let Some(n) = &r.hymn {
         line = line.child(text(n.clone()).font(ty::META).color(t.mute));
     }
-    line = if live {
+    line = if live && s.core.on_air {
         line.fill(t.live_tint)
-    } else if staged {
+    } else if live || staged {
         line.fill(t.sel)
     } else {
         line.hover_fill(t.zone2)

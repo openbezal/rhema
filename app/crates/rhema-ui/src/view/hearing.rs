@@ -13,9 +13,7 @@ use crate::{AppState, dispatch, icons, pick, present, settings, toggle_listening
 const NARROW: f32 = 300.0;
 
 pub fn transcript(s: &AppState, width: f32, col_h: f32) -> El {
-    let t = &*NAVE;
     let f = &s.listening;
-    let heard = &s.core.feeds.transcript;
     let sub = match f.latency_ms {
         Some(ms) if f.bar.is_running() && width >= NARROW => format!("{} · {ms} ms", f.provider),
         _ => f.provider.clone(),
@@ -30,13 +28,21 @@ pub fn transcript(s: &AppState, width: f32, col_h: f32) -> El {
                 .help("Open transcript in its own window")
                 .on_press(|s: &mut AppState| s.toast("The transcript window is not built yet")),
         );
+    let hint = "Rhema listens to the preacher and marks every Bible reference it hears. Press Start or S to begin.";
+    panel(s, header, hint, width).min_h(180.0_f32.min(col_h * 0.3))
+}
 
+/// The words heard, what is wrong, and the listening bar. `hint` stands there before anything is heard.
+pub fn panel(s: &AppState, header: El, hint: &str, width: f32) -> El {
+    let t = &*NAVE;
+    let f = &s.listening;
+    let heard = &s.core.feeds.transcript;
     let empty = heard.finals.is_empty() && heard.partial.is_none();
     let body = if empty {
         let msg = match (&f.bar, &s.core.listen_blocked) {
             (Bar::Error(why), _) => why.clone(),
             (bar, Some(why)) if !bar.is_running() => why.clone(),
-            _ => "Rhema listens to the preacher and marks every Bible reference it hears. Press Start or S to begin.".to_owned(),
+            _ => hint.to_owned(),
         };
         col()
             .grow(1.0)
@@ -53,7 +59,8 @@ pub fn transcript(s: &AppState, width: f32, col_h: f32) -> El {
             .grow(1.0)
             .min_h(0.0)
             .px(sp::S2)
-            .clip_fade(0.0, 96.0, 0.0, 0.0)
+            .pb(sp::S2)
+            .clip_fade(0.0, 40.0, 0.0, 0.0)
             .child(
                 col()
                     .key("transcript-scroll")
@@ -74,7 +81,6 @@ pub fn transcript(s: &AppState, width: f32, col_h: f32) -> El {
     zone("transcript")
         .flex_basis(0.0)
         .grow(1.0)
-        .min_h(180.0_f32.min(col_h * 0.3))
         .child(header)
         .child(body)
         .child(notes(s, empty))

@@ -131,7 +131,7 @@ fn card(s: &AppState, at: usize, w: f32, live: bool, staged: bool) -> El {
         .child(text(slide.group.clone()).font(ty::SMALL_BUTTON).color(if slide.kind.is_none() { t.mute } else { colour.alpha(if starts { 1.0 } else { 0.55 }) }).shrink().truncate())
         .child(grow());
     if live {
-        top = top.child(text("On air").font(ty::BADGE).color(t.live_text));
+        top = top.child(if s.core.on_air { text("On air").color(t.live_text) } else { text("LIVE is off").color(t.soft) }.font(ty::BADGE));
     } else if staged {
         top = top.child(text("Preview").font(ty::BADGE).color(t.accent));
     }
@@ -152,8 +152,10 @@ fn card(s: &AppState, at: usize, w: f32, live: bool, staged: bool) -> El {
     if let Some(cap) = &slide.caption {
         c = c.child(text(cap.clone()).font(ty::META).color(t.soft).wrap().max_lines(2));
     }
-    c = if live {
+    c = if live && s.core.on_air {
         c.fill(t.live_tint).outline(2.0, 0.0, t.live)
+    } else if live {
+        c.fill(t.sel).outline(2.0, 0.0, t.soft)
     } else if staged {
         c.fill(t.sel).outline(2.0, 0.0, t.accent)
     } else {

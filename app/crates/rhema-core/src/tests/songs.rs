@@ -148,12 +148,12 @@ fn the_singing_moves_the_song_only_when_follow_is_on() {
 }
 
 #[test]
-fn clear_black_off_air_and_a_newer_choice_stop_the_singing_from_moving_anything() {
+fn clear_black_and_a_newer_choice_stop_the_singing_from_moving_anything() {
     let (b, mut c) = desk();
     act(&mut c, &b, Action::SongFollowSet(true));
     assert!(matches!(sung(&mut c, &b, k(0, 1)), Outcome::NoOp(_)), "it never puts a song on an empty screen");
     act(&mut c, &b, Action::SongPresent(k(0, 1)));
-    for (off, on) in [(Action::Black, Action::Black), (Action::LiveSet(false), Action::LiveSet(true)), (Action::Clear, Action::Restore)] {
+    for (off, on) in [(Action::Black, Action::Black), (Action::Clear, Action::Restore)] {
         c.outputs_available = true;
         act(&mut c, &b, off);
         let before = c.live.clone();
@@ -163,6 +163,9 @@ fn clear_black_off_air_and_a_newer_choice_stop_the_singing_from_moving_anything(
         assert_eq!(sung(&mut c, &b, k(0, 2)), Outcome::Applied);
         act(&mut c, &b, Action::SongPresent(k(0, 1)));
     }
+    act(&mut c, &b, Action::LiveSet(false));
+    assert_eq!(sung(&mut c, &b, k(0, 2)), Outcome::Applied, "practising with LIVE off");
+    assert!(!c.on_air, "and it never turns LIVE on");
     let seen = c.live.rev;
     act(&mut c, &b, Action::SongPresent(k(0, 3)));
     assert_eq!(c.apply(Input::SongHeard { slide: k(0, 2), seen }, &b).0, Outcome::NoOp("the screen changed since"));

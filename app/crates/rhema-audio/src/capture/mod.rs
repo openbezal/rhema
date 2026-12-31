@@ -82,7 +82,8 @@ pub struct CaptureConfig {
     pub transcribing: bool,
     /// Stop by itself after this long (Test mic: 60 s, STT-17).
     pub auto_stop: Option<Duration>,
-    /// Frames buffered for the consumer before the oldest is dropped.
+    /// Frames buffered for the consumer before the oldest is dropped. Long enough for a slow
+    /// connection, so what is said right after Start is not lost (STT-16).
     pub frame_capacity: usize,
     pub timings: Timings,
 }
@@ -104,7 +105,7 @@ impl Default for CaptureConfig {
             gain_db: 0.0,
             transcribing: false,
             auto_stop: None,
-            frame_capacity: 50,
+            frame_capacity: 15_000 / crate::FRAME_MS as usize,
             timings: Timings::default(),
         }
     }

@@ -4,14 +4,12 @@
 //! output sends, and Preview is the staged verse drawn the same way.
 
 use rhema_core::{Action, ClearMode, LiveContent, OperatorVia, OutputState};
-use rhema_songs::following::State;
 use rune::{El, Pixels, ScrollSpec, col, el, icon, row, text};
 
 use super::outputs::{picture, status_colour};
-use super::widgets::{Size, Variant, button, choice, disabled, dot, grow, header_sub, menu, switch, zone, zone_header};
-use crate::songs::Follow;
+use super::widgets::{Size, Variant, button, choice, disabled, dot, grow, header_sub, menu, zone, zone_header};
 use crate::theme::{NAVE, r, sp, ty};
-use crate::{AppState, Product, dispatch, icons, outputs, songs};
+use crate::{AppState, Product, dispatch, icons, outputs};
 
 /// A monitor: a real picture, 16:9, letterboxed on black, with a badge when the verse is split
 /// (UI-97).
@@ -289,40 +287,6 @@ fn song_preview(s: &AppState, col_w: f32) -> El {
     zone("preview").child(header).child(col().px(sp::S4).pb(sp::S4).child(monitor("monitor-preview", s.outputs.preview.as_ref(), col_w, None, empty)).child(controls))
 }
 
-/// The slides after the one on screen (SONG-71).
-fn up_next(s: &AppState) -> El {
-    let t = &*NAVE;
-    let run = &s.core.songs.run;
-    let place = s.core.live_song().map(|c| &c.key).or(s.core.songs.last.as_ref());
-    let Some(at) = place.and_then(|k| run.iter().position(|c| c.key == *k)) else { return el() };
-    let mut list = col().key("up-next").px(sp::S2).pt(sp::S2);
-    if at + 1 == run.len() {
-        return list.child(text("End of playlist").font(ty::META).color(t.mute).px(sp::S2).py(6.0));
-    }
-    for (i, c) in run.iter().enumerate().skip(at + 1).take(if songs::wants_preview(s) { 2 } else { 8 }) {
-        let kind = s.songs.run.get(i).and_then(|r| r.kind);
-        let words = if c.item != run[at].item { c.title.to_string() } else if c.words.is_empty() { "No words".into() } else { songs::first_line(&c.words) };
-        list = list.child(
-            row()
-                .key(format!("next-{i}"))
-                .role("button")
-                .label(format!("Next: {}", c.group))
-                .px(sp::S2)
-                .py(6.0)
-                .gap(sp::S3)
-                .radius(r::SM)
-                .items_center()
-                .hover_fill(t.zone2)
-                .child(text(if i == at + 1 { "Next" } else { "" }).font(ty::META).color(t.mute).w(28.0).min_w(28.0))
-                .child(text(c.group.to_string()).font(ty::SMALL_BUTTON).color(super::songs::part_colour(kind)).w(64.0).min_w(64.0).truncate())
-                .child(text(words).font(ty::BASE).color(t.soft).shrink().truncate())
-                .on_press(move |s: &mut AppState| songs::pick_next(s, i))
-                .on_double_press(move |s: &mut AppState| songs::present(s, i)),
-        );
-    }
-    list
-}
-
 /// The scrolling text of Live display, and the part on air in it.
 pub const LIVE_LIST_KEY: &str = "live-display-scroll";
 pub const ON_AIR_PART_KEY: &str = "on-air-part";
@@ -386,37 +350,12 @@ impl<'a> PartMarks<'a> {
     }
 }
 
-/// The Follow switch, and how it is going (SONG-147).
-fn following(s: &AppState) -> El {
-    let t = &*NAVE;
-    let how = songs::following(s);
-    let (words, about, colour) = match how {
-        Follow::Off => ("", "", t.mute),
-        Follow::NoSong => ("No song on screen", "Put a slide on screen and it is followed from there", t.mute),
-        Follow::Stopped => ("Paused", "Slides move again when the words are back on screen", t.mute),
-        Follow::NotListening => ("Not listening", "Start listening (S) to follow the singing", t.warn),
-        Follow::On(State::Waiting) => ("Waiting", "The slide stays until words are heard", t.mute),
-        Follow::On(State::Following) => ("Following", "Slides move along with the singing", t.accent),
-        Follow::On(State::Unsure) => ("Not sure", "What is heard does not fit the song well. The slide stays.", t.warn),
-        Follow::On(State::Lost) => ("Lost the place", "Go to the right slide, or wait until the singing fits the song again", t.warn),
-    };
-    // The switch ends where the words below it end.
-    let mut line = row().pr(sp::S1).gap(sp::S1).items_center();
-    if how != Follow::Off {
-        let state = row().key("song-following").role("status").gap(6.0).items_center().help(about).child(dot(7.0, colour)).child(text(words).font(ty::META).color(if colour == t.mute { t.mute } else { t.soft }).truncate());
-        line = line.child(state);
-    }
-    line.child(switch("song-follow", "Follow", s.core.songs.follow).help("Move the slides along with the singing (F)").on_press(|s: &mut AppState| {
-        dispatch(s, Action::SongFollowToggle, OperatorVia::Ui);
-    }))
-}
-
 pub fn live_display(s: &AppState) -> El {
     let t = &*NAVE;
     let core = &s.core;
     let header = zone_header("Live display", None)
         .child(grow())
-        .child(if s.ui.product == Product::Songs { following(s) } else { header_sub("What the screen shows now") });
+        .child(header_sub("What the screen shows now"));
     let state_line = |msg: &str| {
         col()
             .mx(sp::S2)
@@ -516,10 +455,7 @@ pub fn live_display(s: &AppState) -> El {
             }
         }
     };
-    let mut list = col().key(LIVE_LIST_KEY).grow(1.0).min_h(0.0).pb(sp::S2).scroll(ScrollSpec::default()).child(body);
-    if s.ui.product == Product::Songs {
-        list = list.child(up_next(s));
-    }
+    let list = col().key(LIVE_LIST_KEY).grow(1.0).min_h(0.0).pb(sp::S2).scroll(ScrollSpec::default()).child(body);
     zone("live-display").grow(1.0).flex_basis(0.0).child(header).child(list)
 }
 

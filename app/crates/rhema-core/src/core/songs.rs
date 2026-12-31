@@ -142,13 +142,14 @@ impl Core {
     }
 
     /// The singing has moved on. It never brings in another song, never undoes the operator, and
-    /// does nothing while the words are not on a screen (SONG-143).
+    /// does nothing under Black or after Clear. With LIVE off it does move, so that a song can be
+    /// practised: no output shows it then (SONG-143).
     pub(super) fn song_heard(&mut self, slide: &CueKey, seen: PresentRev) -> Outcome {
         if !self.songs.follow {
             return Outcome::NoOp("following the singing is off");
         }
         let Some(now) = self.live_song().map(|c| c.key.clone()) else { return Outcome::NoOp("no song is on screen") };
-        if !self.on_air || self.black {
+        if self.black {
             return Outcome::NoOp("nothing is being shown");
         }
         if self.live.rev != seen {

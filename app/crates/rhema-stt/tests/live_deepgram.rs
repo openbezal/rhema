@@ -89,3 +89,25 @@ async fn streams_to_deepgram() {
         h.stop().expect("mic stop");
     }
 }
+
+/// How long opening a connection takes with and without the words to listen for. Sends no audio.
+#[tokio::test]
+#[ignore = "needs network and DEEPGRAM_API_KEY"]
+async fn opening_takes_a_moment() {
+    use rhema_stt::transport::{ConnectRequest, Transport};
+    let Some(key) = std::env::var("DEEPGRAM_API_KEY").ok().and_then(ApiKey::new) else {
+        println!("DEEPGRAM_API_KEY not set; skipping");
+        return;
+    };
+    // One a line; none without the file.
+    let words: Vec<String> = std::env::var("RHEMA_STT_WORDS").ok().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| t.lines().map(str::to_owned).collect()).unwrap_or_default();
+    for n in [0, words.len(), 0, words.len() / 2, words.len(), 0, words.len()] {
+        let url = rhema_stt::listen_url("wss://api.deepgram.com/v1/listen", "en", &words[..n]);
+        let t = Instant::now();
+        let r = rhema_stt::net::WsTransport.connect(ConnectRequest { url, api_key: key.clone(), proxy: rhema_stt::ProxyConfig::System }).await;
+        println!("{n} words: {:?} ({})", t.elapsed(), if r.is_ok() { "open" } else { "refused" });
+        if let Ok(mut c) = r {
+            c.socket.close().await;
+        }
+    }
+}

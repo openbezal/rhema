@@ -228,12 +228,12 @@ pub fn live_key(s: &AppState) -> Option<&CueKey> {
     }
 }
 
-/// Whether people can see a song slide now: it is live, and not Cleared, Black or off air.
+/// Whether a song is being shown, or practised with Follow while LIVE is off. Not Cleared or Black.
 pub fn is_showing(s: &AppState) -> bool {
-    s.core.on_air && !s.core.black && s.core.live_song().is_some()
+    (s.core.on_air || s.core.songs.follow) && !s.core.black && s.core.live_song().is_some()
 }
 
-/// Whether slide `at` is of the song people can see now.
+/// Whether slide `at` is of the song being shown.
 fn is_of_song_showing(s: &AppState, at: usize) -> bool {
     let run = &s.core.songs.run;
     let (Some(live), Some(cue)) = (live_key(s).filter(|_| is_showing(s)), run.get(at)) else { return false };
@@ -242,11 +242,6 @@ fn is_of_song_showing(s: &AppState, at: usize) -> bool {
         // The song on screen was opened another way since.
         None => running::song_of(live).is_some_and(|id| running::song_of(&cue.key) == Some(id)),
     }
-}
-
-/// Whether Preview has something to say: not while it would only repeat the slide on screen.
-pub fn wants_preview(s: &AppState) -> bool {
-    !is_showing(s) || s.core.songs.preview.as_ref().is_some_and(|k| live_key(s) != Some(k))
 }
 
 /// The song or text the operator is working on: the one Preview is in.
@@ -409,18 +404,6 @@ pub fn jump(s: &mut AppState, at: usize) {
         reveal(s, &key);
     }
     pick(s, at);
-}
-
-/// A click on a slide of "Next": it follows the one on screen, so it goes on screen as well, even
-/// when it is the next song's.
-pub fn pick_next(s: &mut AppState, at: usize) {
-    if !is_showing(s) {
-        return jump(s, at);
-    }
-    if let Some(key) = s.core.songs.run.get(at).map(|c| c.key.clone()) {
-        reveal(s, &key);
-    }
-    present(s, at);
 }
 
 /// ↑ and ↓.

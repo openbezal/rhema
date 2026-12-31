@@ -14,8 +14,8 @@ pub enum Follow {
     Off,
     /// No song is on screen, or the one there has no words to follow.
     NoSong,
-    /// Clear, Black or off air: nothing moves.
-    Stopped,
+    /// Nothing moves under Black. With LIVE off it does, so it can be practised.
+    Black,
     NotListening,
     On(State),
 }
@@ -47,8 +47,8 @@ pub fn state(s: &AppState) -> Follow {
         return Follow::Off;
     }
     let Some(f) = &s.songs.following else { return Follow::NoSong };
-    if !core.on_air || core.black {
-        Follow::Stopped
+    if core.black {
+        Follow::Black
     } else if core.run.is_none() {
         Follow::NotListening
     } else {

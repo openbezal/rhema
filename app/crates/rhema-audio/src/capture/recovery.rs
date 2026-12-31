@@ -217,13 +217,14 @@ impl<B: Backend> Actor<B> {
     /// STT-16: more than 1 % dropped over the window → "Audio is falling behind".
     pub(super) fn check_behind(&mut self) {
         let stats = self.frames.stats();
-        let sent = stats.sent();
-        let dropped = stats.dropped() + self.raw_dropped.load(Ordering::Relaxed);
-        let (s0, d0) = self.behind_base;
-        self.behind_base = (sent, dropped);
-        let ds = sent.saturating_sub(s0);
+        let raw = self.raw_dropped.load(Ordering::Relaxed);
+        let dropped = stats.dropped() + raw;
+        // A frame dropped from the queue was counted when it was put there.
+        let all = stats.sent() + raw;
+        let (a0, d0) = self.behind_base;
+        self.behind_base = (all, dropped);
         let dd = dropped.saturating_sub(d0);
-        let total = ds + dd;
+        let total = all.saturating_sub(a0);
         let pct = if total == 0 {
             0.0
         } else {

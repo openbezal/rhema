@@ -186,7 +186,7 @@ fn a_song_file_is_imported_and_a_hymn_book_asks_its_name() {
 #[test]
 fn switching_to_songs_moves_nothing_on_the_right_and_changes_nothing_on_screen() {
     let mut rt = super::desk(true);
-    let place = |rt: &Runtime<AppState>| ["monitor-main", "monitor-preview", "show-on-screen", "live-next", "live-display"].map(|k| rt.find(k).unwrap());
+    let place = |rt: &Runtime<AppState>| ["monitor-main", "monitor-preview", "show-on-screen", "live-next"].map(|k| rt.find(k).unwrap());
     let (before, live) = (place(&rt), rt.state.core.live.clone());
     click(&mut rt, "product-songs");
     assert_eq!(place(&rt), before);
@@ -605,16 +605,24 @@ fn the_song_on_screen_follows_the_singing() {
     assert_eq!(slide(&rt), Some((0, 2)));
     let card = songs::card_key(&rt.state.core.songs.run[2].key);
     click(&mut rt, &card);
-    assert!(rt.find("monitor-preview").is_none(), "Preview still steps aside");
+    assert_eq!(slide(&rt), Some((0, 3)));
 
     // Black: heard, but nothing moves. After it the words are found again.
     text_key(&mut rt, "b");
-    assert_eq!(songs::following(&rt.state), Follow::Stopped);
+    assert_eq!(songs::following(&rt.state), Follow::Black);
     sing(&mut rt, "the valley wakes to hear your voice and lifts its weary eyes");
     assert_eq!(slide(&rt), Some((0, 3)));
     text_key(&mut rt, "b");
     sing(&mut rt, "sing on sing on you hills of light the king is passing by");
     assert_eq!(slide(&rt), Some((0, 4)), "the last words, and not on to Blank or the next song");
+
+    // With LIVE off it can be practised: the song moves, and so does a click.
+    rt.update(|s, _| s.core.on_air = false);
+    let card = songs::card_key(&rt.state.core.songs.run[0].key);
+    click(&mut rt, &card);
+    assert_eq!(slide(&rt), Some((0, 1)));
+    sing(&mut rt, "the river sings a song of grace and every stone replies");
+    assert_eq!((slide(&rt), songs::following(&rt.state)), (Some((0, 2)), Follow::On(State::Following)));
 
     text_key(&mut rt, "c");
     sing(&mut rt, "the river sings a song of grace and every stone replies");
@@ -624,31 +632,30 @@ fn the_song_on_screen_follows_the_singing() {
 }
 
 #[test]
-fn once_a_song_is_on_screen_a_click_moves_it_and_preview_steps_aside() {
+fn once_a_song_is_on_screen_a_click_moves_it_and_preview_stays_in_place() {
     let home = Home::new();
     let mut rt = desk(&home);
     add_song(&mut rt, "River Song", WORDS);
     let card = |rt: &Runtime<AppState>, at: usize| songs::card_key(&rt.state.core.songs.run[at].key);
     assert!(rt.find("monitor-preview").is_some());
+    let place = rt.find("monitor-preview");
     let first = card(&rt, 0);
     double_click(&mut rt, &first);
-    assert!(rt.find("monitor-preview").is_some(), "off air, a click still goes to Preview");
+    let second = card(&rt, 1);
+    click(&mut rt, &second);
+    assert_eq!(shown(&rt.state).unwrap().number, 1, "off air, a click still goes to Preview");
     // Without a screen connected, LIVE asks first.
     rt.update(|s, _| s.core.on_air = true);
     settle(&mut rt);
-    assert!(rt.find("monitor-preview").is_none(), "it would only repeat the screen");
+    assert_eq!(rt.find("monitor-preview"), place);
     let third = card(&rt, 2);
     click(&mut rt, &third);
     assert_eq!(shown(&rt.state).unwrap().number, 3);
     click(&mut rt, "jump-0");
     assert_eq!(shown(&rt.state).unwrap().number, 1);
-    click(&mut rt, "next-1");
-    assert_eq!(shown(&rt.state).unwrap().number, 2);
-    // Staged with the keys, it is there again.
     rt.update(|s, _| songs::step_preview(s, true));
     settle(&mut rt);
-    assert!(rt.find("monitor-preview").is_some());
-    assert_eq!(shown(&rt.state).unwrap().number, 2);
+    assert_eq!(shown(&rt.state).unwrap().number, 1, "the keys only stage");
     // A click never undoes Clear.
     rt.update(|s, _| {
         dispatch(s, Action::Clear, OperatorVia::Ui);
@@ -656,7 +663,19 @@ fn once_a_song_is_on_screen_a_click_moves_it_and_preview_steps_aside() {
     settle(&mut rt);
     click(&mut rt, &third);
     assert!(shown(&rt.state).is_none());
-    assert!(rt.find("monitor-preview").is_some());
+    assert_eq!(rt.find("monitor-preview"), place);
+}
+
+#[test]
+fn the_words_being_sung_show_on_the_songs_page() {
+    let home = Home::new();
+    let mut rt = desk(&home);
+    add_song(&mut rt, "River Song", WORDS);
+    assert!(rt.find("live-display").is_none());
+    assert!(rt.find("listen-toggle").or(rt.find("listen-settings")).is_some(), "listening starts from here");
+    rt.update(|s, _| s.listening.run = Some(rhema_core::RunId(1)));
+    sing(&mut rt, "the river sings a song of grace");
+    assert!(rt.find("transcript-scroll").is_some());
 }
 
 #[test]

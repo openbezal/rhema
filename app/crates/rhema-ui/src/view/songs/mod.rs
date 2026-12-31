@@ -8,14 +8,16 @@ mod list;
 mod quick;
 mod show;
 
+use rhema_core::{Action, OperatorVia};
+use rhema_songs::following::State;
 use rhema_songs::parse::GroupKind;
 use rune::{Color, El, TextEdit, col, row, text, text_input};
 
-use super::screens;
-use super::widgets::{Size, Variant, button};
-use crate::songs::{self, Mode};
+use super::widgets::{Size, Variant, button, dot, grow, switch, zone_header};
+use super::{hearing, screens};
+use crate::songs::{self, Follow, Mode};
 use crate::theme::{NAVE, h, r, sp, ty};
-use crate::{AppState, columns};
+use crate::{AppState, columns, dispatch};
 
 pub use ask::dialog;
 
@@ -44,11 +46,7 @@ pub fn desk(s: &AppState, w: f32, body_h: f32) -> El {
         Mode::Find(f) => find::panel(s, f, middle),
         Mode::Text => quick::panel(s, middle),
     };
-    let mut right = column(c4).child(screens::main_output(s, c4));
-    if songs::wants_preview(s) {
-        right = right.child(screens::preview(s, c4));
-    }
-    let right = right.child(screens::live_display(s));
+    let right = column(c4).child(screens::main_output(s, c4)).child(screens::preview(s, c4)).child(transcript(s, c4));
     row()
         .key("songs-columns")
         .gap(sp::S2)
@@ -58,6 +56,35 @@ pub fn desk(s: &AppState, w: f32, body_h: f32) -> El {
         .child(column(c1).child(list::playlist(s, c1)).child(list::songs(s)))
         .child(column(middle).child(work))
         .child(right)
+}
+
+/// What is being sung, as Rhema hears it, and whether the slides move along (SONG-147).
+fn transcript(s: &AppState, width: f32) -> El {
+    let header = zone_header("Live transcript", None).child(grow()).child(following(s));
+    hearing::panel(s, header, "The words being sung show here. Press Start or S to listen, and turn on Follow to move the slides along.", width)
+}
+
+fn following(s: &AppState) -> El {
+    let t = &*NAVE;
+    let how = songs::following(s);
+    let state = match how {
+        // The bar below says so already, with the button that starts it.
+        Follow::Off | Follow::NotListening => None,
+        Follow::NoSong => Some(("No song yet", "Put a slide on screen and it is followed from there", t.mute)),
+        Follow::Black => Some(("Black", "Slides move again when Black is off", t.mute)),
+        Follow::On(State::Waiting) => Some(("Waiting", "The slide stays until words are heard", t.mute)),
+        Follow::On(State::Following) => Some(("Following", "Slides move along with the singing", t.accent)),
+        Follow::On(State::Unsure) => Some(("Not sure", "What is heard does not fit the song well. The slide stays.", t.warn)),
+        Follow::On(State::Lost) => Some(("Lost the place", "Go to the right slide, or wait until the singing fits the song again", t.warn)),
+    };
+    // The switch ends where the words below it end.
+    let mut line = row().pr(sp::S1).gap(sp::S2).items_center();
+    if let Some((words, about, colour)) = state {
+        line = line.child(row().key("song-following").role("status").gap(6.0).items_center().help(about).child(dot(7.0, colour)).child(text(words).font(ty::META).color(if colour == t.mute { t.mute } else { t.soft }).truncate()));
+    }
+    line.child(switch("song-follow", "Follow", s.core.songs.follow).help("Move the slides along with the singing (F)").on_press(|s: &mut AppState| {
+        dispatch(s, Action::SongFollowToggle, OperatorVia::Ui);
+    }))
 }
 
 /// A well with a one-line text field in it.

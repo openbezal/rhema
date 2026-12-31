@@ -185,6 +185,7 @@ impl DeepgramProvider {
         };
         emitter.emit(SttEvent::Status(SttStatus::Connecting)).await;
 
+        let asked = Instant::now();
         let mut tries = 0;
         let conn = loop {
             tries += 1;
@@ -212,6 +213,8 @@ impl DeepgramProvider {
                 }
             }
         };
+
+        tracing::info!(target: "stt", "deepgram run {} connected in {} ms, {} frames of sound waiting", token.run.0, asked.elapsed().as_millis(), audio.len());
 
         let (confirm_tx, confirm_rx) = oneshot::channel();
         let rng = self
