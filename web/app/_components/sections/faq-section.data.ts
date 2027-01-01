@@ -54,7 +54,7 @@ export const FAQS: readonly Faq[] = [
   {
     question: "My computer warns me about Rhema on first launch. Is that normal?",
     answer:
-      "Yes. Rhema is unsigned — there is no paid Apple or Windows certificate behind this free project — so both systems warn the first time. On Windows, choose More info, then Run anyway. On macOS, drag Rhema to your Applications folder, then open System Settings, go to Privacy & Security, and choose Open Anyway next to the notice about Rhema. You only do this once. If macOS instead says Rhema is damaged (releases up to v0.3.0), open Terminal and run: xattr -cr /Applications/Rhema.app",
+      "Yes. Rhema does not have an Apple or Microsoft certificate yet, so both systems warn you the first time. On Windows, choose More info, then Run anyway. On macOS, drag Rhema to your Applications folder, then open System Settings, go to Privacy & Security, and choose Open Anyway next to the notice about Rhema. You only do this once.",
   },
   {
     question: "Can I use Rhema for songs?",
@@ -64,6 +64,6 @@ export const FAQS: readonly Faq[] = [
   {
     question: "What are the system requirements?",
     answer:
-      "On a Mac: an Apple chip (M1 or later) and macOS 13 or later. On Windows: a 64-bit computer. There is no installer for Macs with an Intel processor or for Linux.",
+      "On a Mac: an Apple chip (M1 or later) and macOS 13 or later. On Windows: Windows 10 or 11, 64-bit. There is no installer for Macs with an Intel processor or for Linux.",
   },
 ];

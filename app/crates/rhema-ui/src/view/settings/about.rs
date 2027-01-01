@@ -134,7 +134,10 @@ fn updates(s: &AppState) -> Option<El> {
         Stage::Getting { version, .. } => (format!("Getting Rhema {version}. You can keep working."), "Update"),
         Stage::Ready(v) => (format!("Rhema {v} is ready. Rhema closes and opens again."), "Update"),
         Stage::Restarting => ("Restarting\u{2026}".into(), "Update"),
-        Stage::ByHand(v) => (format!("Rhema {v} is out. Move Rhema to Applications to update with one click, or download it."), "Download"),
+        Stage::ByHand(v) if cfg!(target_os = "macos") => {
+            (format!("Rhema {v} is out. Move Rhema to Applications to update with one click, or download it."), "Download")
+        }
+        Stage::ByHand(v) => (format!("Rhema {v} is out. Download it to update."), "Download"),
         Stage::Failed(why) => (why.clone(), "Try again"),
     };
     let go = matches!(stage, Stage::Ready(_) | Stage::ByHand(_));

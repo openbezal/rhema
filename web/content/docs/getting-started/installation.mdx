@@ -1,50 +1,61 @@
 ---
 title: Install Rhema
-description: What you need, how to install Rhema on a Mac, and what to do if macOS warns you.
+description: What you need, how to install Rhema on Windows or a Mac, and what to do if your computer warns you.
 icon: Download
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 
-<Callout title="Not released yet" type="warn">
-The rebuilt Rhema has not been released yet. When it is, it will be on the
-[releases page](https://github.com/openbezal/rhema/releases). Read the notes
-of a release before you download it: older files there are the previous
-Rhema, which these pages do not describe.
-</Callout>
-
 ## What you need
 
-- A Mac with an **Apple chip** (M1 or later).
-- **macOS 13** or later.
+- **Windows:** Windows 10 or 11, 64-bit.
+- **Mac:** an **Apple chip** (M1 or later) and **macOS 13** or later. To check,
+  open the Apple menu and choose **About This Mac**.
 - An internet connection the first time you open Rhema. After that, only some
   things need it, such as listening to the preacher.
 
-To check your Mac, open the Apple menu and choose **About This Mac**. Look at
-**Chip** and at the macOS version.
+There is no installer for Macs with an Intel processor or for Linux.
 
-There is no installer for Macs with an Intel processor, for Windows or for
-Linux.
+## Install it on Windows
 
-## Install it
+1. [Download the Windows installer](https://github.com/openbezal/rhema/releases/latest/download/Rhema-windows-x64-setup.exe).
+2. Open the downloaded file.
+3. If Windows says **Windows protected your PC**, click **More info**, then
+   **Run anyway**.
+4. Rhema installs and opens. Next time, find **Rhema** in the Start menu.
 
-1. Download the Mac installer. Its name ends in `.dmg`.
+Windows may ask whether Rhema can use your network. Allow it if you send verses
+to other computers with NDI or OMT, or use remote control.
+
+## Install it on a Mac
+
+1. [Download the Mac installer](https://github.com/openbezal/rhema/releases/latest/download/Rhema-macos-arm64.dmg).
 2. Open the downloaded file.
 3. Drag **Rhema** to your **Applications** folder.
-4. Open **Rhema** from **Applications**.
-
-## If macOS warns you
-
-Rhema is not yet signed with an Apple certificate, so macOS may refuse to
-open it the first time. If you downloaded it from the releases page above, you
-can allow it:
-
-1. Close the warning.
-2. Open **System Settings** and choose **Privacy & Security**.
-3. Scroll down to the message about Rhema and click **Open Anyway**.
-4. Confirm that you want to open it.
+4. Open **Rhema** from **Applications**. macOS may refuse the first time.
+5. If it does, close the warning, open **System Settings** and choose **Privacy
+   & Security**.
+6. Scroll down to the message about Rhema, click **Open Anyway**, and confirm.
 
 The words can differ a little between macOS versions.
+
+<Callout title="Why does my computer warn me?" type="info">
+Rhema does not have a Microsoft or Apple certificate yet, so your computer does
+not know who made it. Download it only from openrhema.com or its
+[releases page](https://github.com/openbezal/rhema/releases).
+</Callout>
+
+## If you have the previous Rhema
+
+Version 0.3.2 and older cannot update themselves to this one, so install it as
+above. The first time it opens, it offers to bring your settings over.
+
+- **Windows:** the previous Rhema stays beside this one. When your settings are
+  over, remove it in the **Settings** of Windows, under **Apps**.
+- **Mac:** choose **Replace** when you drag Rhema to **Applications**.
+
+From then on, [Rhema updates itself](/docs/settings/updates) when you click
+**Update**.
 
 ## What comes with it
 

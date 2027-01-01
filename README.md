@@ -64,7 +64,7 @@ or a livestream. You stay in control of what goes on screen.
 | | |
 |---|---|
 | **Mac** | An Apple chip (M1 or later) and macOS 13 or later |
-| **Windows** | In progress |
+| **Windows** | Windows 10 or 11, 64-bit |
 | **Listening** | A microphone or mixer, the internet, and your own [Deepgram](https://deepgram.com) key. Deepgram may charge you for using it |
 
 Everything except listening, downloads and online song search works without the
@@ -76,7 +76,7 @@ the hymnals and the files for finding paraphrases are downloaded the first time
 you open Rhema.
 
 See [Install Rhema](web/content/docs/getting-started/installation.mdx) for the
-steps. If you already use Rhema on your Mac, it offers to bring your settings
+steps. If you already use Rhema, it offers to bring your settings
 over.
 
 ## What goes over the internet
