@@ -4,7 +4,7 @@ use rhema_core::{Action, LiveContent, OperatorVia, SongCue};
 use rhema_songs::parse::GroupKind;
 use rhema_ui::{AppState, dispatch};
 use rhema_ui::songs::{self, Ask, Mode, SongEvent};
-use rune::{Key, QuitReason, QuitResponse, Runtime, TextEdit};
+use rune::{Key, KeyEvent, Mods, QuitReason, QuitResponse, Runtime, TextEdit};
 
 use super::home::{Home, until};
 use super::{click, double_click, press, settle, text_key, v, wait};
@@ -80,6 +80,23 @@ fn a_pasted_song_is_saved_and_shown_slide_by_slide() {
     drop(rt);
     let rt = desk(&home);
     assert_eq!(rt.state.songs.total(), 1);
+}
+
+#[test]
+fn j_and_k_move_preview_and_command_s_saves_the_song() {
+    let home = Home::new();
+    let mut rt = desk(&home);
+    type_song(&mut rt, "River Song", WORDS);
+    rt.key(KeyEvent { key: Key::Command('s'), mods: Mods::CMD });
+    until(&mut rt, "the song is saved", |s| matches!(s.songs.mode, Mode::Show) && s.songs.open.is_some());
+    press(&mut rt, Key::Enter, false);
+    let preview = |rt: &Runtime<AppState>| rt.state.core.songs.preview_cue().unwrap().number;
+    let from = preview(&rt);
+    text_key(&mut rt, "j");
+    assert_eq!(preview(&rt), from + 1);
+    text_key(&mut rt, "k");
+    assert_eq!(preview(&rt), from);
+    assert_eq!(shown(&rt.state).unwrap().number, 1, "the screen stays as it was");
 }
 
 #[test]

@@ -125,6 +125,10 @@ pub const SCENES: &[Scene] = &[
     }),
     ("settings-data", |s| settings(s, Section::Data)),
     ("settings-shortcuts", |s| settings(s, Section::Shortcuts)),
+    ("shortcuts-sheet", |s| {
+        demo::seed(s);
+        s.ui.help_open = true;
+    }),
     ("settings-about", |s| {
         settings(s, Section::About);
         s.update.stage = Update::Latest;

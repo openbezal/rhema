@@ -38,6 +38,7 @@ pub(crate) use {cmd, shift, shift_cmd};
 
 /// Every binding by what it is for, for the shortcut sheet and Settings (UI-98).
 /// Settings names every group, so one more here is one more there (the length sees to it).
+/// Two spaces part keys that each do it. The app's tests press every key and compare with this list.
 pub const GROUPS: [(&str, &[(&str, &str)]); 5] = [
     (
         "On screen",
@@ -67,10 +68,11 @@ pub const GROUPS: [(&str, &[(&str, &str)]); 5] = [
             ("←", "Previous slide on screen"),
             ("1–9", "Show Nth part of the song"),
             ("[  ]", "Previous / next song on screen"),
-            ("↑  ↓", "Move Preview"),
+            ("↑  ↓  K  J", "Move Preview"),
             ("Q", "Add the open song to the playlist"),
             (concat!("/  ", cmd!("K")), "Search songs"),
             (cmd!("E"), "Edit the song"),
+            (cmd!("S"), "Save the song being edited"),
             ("F", "Follow the singing"),
         ],
     ),

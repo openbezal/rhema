@@ -104,7 +104,7 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .children(themes::overlays(s, hgt))
         .children(settings::overlay(s));
     if s.ui.help_open {
-        root = root.child(help_sheet());
+        root = root.child(help_sheet(hgt));
     }
     if let Some(d) = s.ui.data.dialog() {
         root = root.child(data::dialog(s, d, hgt));
@@ -391,7 +391,7 @@ fn scrim(card: El) -> El {
     col().absolute(0.0, 0.0).w_full().h_full().fill(NAVE.scrim).items_center().justify_center().child(card)
 }
 
-fn help_sheet() -> El {
+fn help_sheet(hgt: f32) -> El {
     let t = &*NAVE;
     let rows = GROUPS.iter().flat_map(|(_, keys)| *keys).map(|(k, what)| {
         row()
@@ -418,7 +418,8 @@ fn help_sheet() -> El {
                         .on_press(|s: &mut AppState| s.ui.help_open = false),
                 ),
         )
-        .children(rows)
+        // A small window scrolls the keys and keeps the title and × in sight.
+        .child(col().key("help-list").gap(sp::S2).max_h(hgt - 120.0).min_h(0.0).scroll(rune::ScrollSpec::default()).children(rows))
         .on_escape(|s: &mut AppState, _: &mut Tx| s.ui.help_open = false);
     scrim(card)
 }

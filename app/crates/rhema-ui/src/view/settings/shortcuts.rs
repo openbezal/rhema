@@ -14,11 +14,11 @@ type Group = (&'static str, &'static [(&'static str, &'static str)]);
 
 pub fn view(room: f32, hgt: f32) -> El {
     let w = half(room);
-    let column = |key: &str, title: &str, groups: Vec<Group>, about: &str| {
+    let column = |key: &str, title: &str, groups: Vec<Group>, about: &[&str]| {
         zone(key).w(w).h(hgt).child(zone_header(title, None)).child(
             body(&format!("{key}-list"))
                 .children(groups.into_iter().map(group))
-                .child(note(about)),
+                .children(about.iter().copied().map(note)),
         )
     };
     let [screen, preview, songs, listening, rhema] = GROUPS;
@@ -28,13 +28,16 @@ pub fn view(room: f32, hgt: f32) -> El {
             "shortcuts-service",
             "During the service",
             vec![screen, preview, listening],
-            "Single keys work when no field is being typed in.",
+            &[
+                "Single keys work when no field is being typed in.",
+                "In Settings and Themes only L, B and C change what is on screen.",
+            ],
         ))
         .child(column(
             "shortcuts-rest",
             "Songs and the rest",
             vec![songs, rhema, BUILDER],
-            "In Settings and Themes only L, B and C change what is on screen.",
+            &[],
         ))
 }
 
@@ -42,9 +45,10 @@ fn group((title, keys): Group) -> El {
     let t = &*NAVE;
     super::parts::group(
         title,
-        [col().gap(2.0).children(keys.iter().map(|(k, what)| {
+        [col().children(keys.iter().map(|(k, what)| {
             row()
-                .h(28.0)
+                .key(format!("shortcut-{title}-{k}"))
+                .h(24.0)
                 .gap(sp::S4)
                 .items_center()
                 .child(row().w(KEYS).gap(sp::S1).children(k.split("  ").map(cap)))
@@ -56,8 +60,8 @@ fn group((title, keys): Group) -> El {
 fn cap(k: &str) -> El {
     let t = &*NAVE;
     row()
-        .h(22.0)
-        .min_w(22.0)
+        .h(20.0)
+        .min_w(20.0)
         .px(6.0)
         .radius(r::XS)
         .items_center()
