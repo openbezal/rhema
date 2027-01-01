@@ -20,8 +20,7 @@ export default async function Image() {
         style={{
           width: "100%",
           height: "100%",
-          background:
-            "radial-gradient(60% 50% at 50% 0%, rgba(0,153,255,0.28) 0%, rgba(0,153,255,0.06) 40%, transparent 70%), #000000",
+          background: "#000000",
           color: "#FFFFFF",
           display: "flex",
           flexDirection: "column",
@@ -46,7 +45,7 @@ export default async function Image() {
             width={56}
             height={56}
             alt=""
-            style={{ borderRadius: 12, display: "block" }}
+            style={{ display: "block" }}
           />
           <span style={{ color: "#FFFFFF", fontWeight: 600 }}>{SITE.name}</span>
           <span>·</span>
