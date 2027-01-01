@@ -121,6 +121,22 @@ fn double_click_presents_and_preview_follows() {
 }
 
 #[test]
+fn the_play_button_on_a_verse_puts_it_on_screen_and_moves_nothing() {
+    let mut rt = desk(false);
+    let (key, next) = ("verse-1-1-2", "verse-1-1-3");
+    let before = (rt.find(key), rt.find(next));
+    let (x, y) = before.0.unwrap();
+    rt.pointer_move(x, y);
+    settle(&mut rt);
+    assert_eq!((rt.find(key), rt.find(next)), before, "the words stay where they are");
+    click(&mut rt, "verse-1-1-2-present");
+    assert_eq!(rt.state.core.live_passage(), Some(v(1, 1, 2)));
+    click(&mut rt, "verse-1-1-2-queue");
+    assert!(rt.state.core.queue.iter().any(|q| q.passage == v(1, 1, 2)));
+    assert_eq!((rt.find(key), rt.find(next)).1, before.1, "nor when it is queued");
+}
+
+#[test]
 fn clicking_a_detection_stages_it_and_present_puts_it_live() {
     let mut rt = desk(true);
     let id = rt.state.core.feeds.direct[1].id; // John 3:16

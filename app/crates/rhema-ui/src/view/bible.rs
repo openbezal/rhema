@@ -216,7 +216,7 @@ fn chapter_list(s: &AppState, book: u8, chapter: u16) -> El {
                         .shrink(),
                 )
                 .child(body.grow(1.0).shrink());
-            if hovered || in_queue {
+            let queue = || {
                 let b = if in_queue {
                     button(None, Some(&icons::CHECK), Variant::Quiet, Size::Small)
                         .label("In the Queue")
@@ -227,7 +227,26 @@ fn chapter_list(s: &AppState, book: u8, chapter: u16) -> El {
                         .help("Add to the Queue (Q)")
                         .on_press(move |s: &mut AppState| queue_passage(s, p, QueueOrigin::Manual))
                 };
-                row_el = row_el.child(b.key(format!("{key}-queue")).mt(-2.0).mr(-4.0));
+                b.key(format!("{key}-queue"))
+            };
+            if in_queue && !hovered {
+                row_el = row_el.child(queue().mt(-2.0).mr(-4.0));
+            } else if hovered {
+                // The tick's place is kept, and the buttons lie over the words: nothing moves.
+                if in_queue {
+                    row_el = row_el.child(el().w(h::BUTTON_SMALL).mr(-4.0));
+                }
+                let mut actions = row().gap(2.0).radius(r::SM).fill(t.raise);
+                if text_opt.is_some() {
+                    actions = actions.child(
+                        button(None, Some(&icons::PLAY), Variant::Quiet, Size::Small)
+                            .key(format!("{key}-present"))
+                            .label("Show on screen")
+                            .help("Show on screen")
+                            .on_press(move |s: &mut AppState| present(s, p)),
+                    );
+                }
+                row_el = row_el.child(row().absolute(0.0, sp::S2 - 2.0).w_full().pr(sp::S1).justify_end().child(actions.child(queue())));
             }
             if is_preview && !is_live {
                 row_el = row_el.fill(t.sel);
