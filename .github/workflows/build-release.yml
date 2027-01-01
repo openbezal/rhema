@@ -12,6 +12,9 @@ on:
       try:
         description: "Only try the Linux packages of this earlier run (its number). Empty: build everything."
         default: ""
+      videos:
+        description: "Only play the test videos on Linux for this many minutes, to catch one that sticks."
+        default: ""
 
 permissions:
   contents: read
@@ -37,7 +40,7 @@ defaults:
 jobs:
   test-windows:
     name: Test (Windows, ${{ matrix.part }})
-    if: ${{ !inputs.try }}
+    if: ${{ !inputs.try && !inputs.videos }}
     runs-on: windows-latest
     timeout-minutes: 60
     strategy:
@@ -69,7 +72,7 @@ jobs:
 
   test-linux:
     name: Test (Linux, ${{ matrix.part }})
-    if: ${{ !inputs.try }}
+    if: ${{ !inputs.try && !inputs.videos }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     strategy:
@@ -123,9 +126,28 @@ jobs:
           cargo test -p rhema-audio --test manual_mic -- --ignored --nocapture | tee "$RUNNER_TEMP/mic.txt"
           grep -E "frames received \([1-9][0-9]* with signal\)" "$RUNNER_TEMP/mic.txt"
 
+  videos-linux:
+    name: Play videos on Linux
+    if: ${{ inputs.videos }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        computer: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v5
+      - run: packaging/linux-needs.sh
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: app
+      - run: packaging/linux-videos.sh "$MINUTES"
+        env:
+          MINUTES: ${{ inputs.videos }}
+
   build:
     name: Build (${{ matrix.name }})
-    if: ${{ !inputs.try }}
+    if: ${{ !inputs.try && !inputs.videos }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -297,7 +319,7 @@ jobs:
   try-linux:
     name: Try the Linux packages
     needs: build
-    if: ${{ !cancelled() && (inputs.try || needs.build.result == 'success') }}
+    if: ${{ !cancelled() && !inputs.videos && (inputs.try || needs.build.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
