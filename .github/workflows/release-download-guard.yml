@@ -40,6 +40,7 @@ jobs:
           required=(
             Rhema-windows-x64-setup.exe
             Rhema-macos-arm64.dmg
+            Rhema-linux-x86_64.AppImage
           )
 
           # Never act on a failed lookup: an API hiccup would otherwise read as

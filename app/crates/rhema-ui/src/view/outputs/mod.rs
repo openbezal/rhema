@@ -11,6 +11,9 @@ use crate::{AppState, icons};
 
 mod editor;
 
+/// There is no official OMT for Linux.
+const HAS_OMT: bool = !cfg!(target_os = "linux");
+
 /// What a full-screen output window draws: its picture on black, and nothing else.
 pub fn screen_window(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let id = cx.window_key().and_then(|k| k.rsplit('-').next()).and_then(|n| n.parse().ok()).map(OutputId);
@@ -94,8 +97,8 @@ fn list(s: &AppState, w: f32) -> El {
         .child(text(format!("{on} of {} on", o.settings.outputs.len())).font(ty::META).color(t.mute))
         .child(grow())
         .child(add_button("add-screen", "Add screen", OutputKind::Display))
-        .child(add_button("add-ndi", "Add NDI feed", OutputKind::Ndi))
-        .child(add_button("add-omt", "Add OMT feed", OutputKind::Omt).mr(10.0));
+        .child(add_button("add-ndi", "Add NDI feed", OutputKind::Ndi).mr(if HAS_OMT { 0.0 } else { 10.0 }))
+        .children(HAS_OMT.then(|| add_button("add-omt", "Add OMT feed", OutputKind::Omt).mr(10.0)));
     let inner = w - 2.0 * sp::S4;
     let per_row = (((inner + sp::S4) / (CARD_MIN + sp::S4)).floor() as usize).clamp(1, if o.settings.outputs.len() <= 4 { 2 } else { 3 });
     let card_w = ((inner - sp::S4 * (per_row - 1) as f32) / per_row as f32).floor();

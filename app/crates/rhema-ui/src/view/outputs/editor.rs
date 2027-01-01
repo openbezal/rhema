@@ -54,8 +54,10 @@ pub fn panel(s: &AppState, w: f32) -> El {
                 tx.blur();
             }),
     );
+    // One made on another computer and brought over still says what it is.
+    let kinds: &[&str] = if super::HAS_OMT || e.kind == OutputKind::Omt { &["Full screen", "NDI", "OMT"] } else { &["Full screen", "NDI"] };
     let at = KINDS.iter().position(|k| *k == e.kind);
-    let kind = segments("output-kind", "Send to", &["Full screen", "NDI", "OMT"], at, |s, i| edit(s, |e| e.kind = KINDS.get(i).copied().unwrap_or(e.kind)));
+    let kind = segments("output-kind", "Send to", kinds, at, |s, i| edit(s, |e| e.kind = KINDS.get(i).copied().unwrap_or(e.kind)));
     let kind = if e.kind == OutputKind::Omt { col().gap(6.0).child(kind).child(note("Works with vMix 29, and with OBS once its OMT plugin is installed.")) } else { kind };
 
     let mut form = col().px(sp::S4).pb(sp::S4).gap(sp::S4).child(field("Name", name)).child(field("Send to", kind));

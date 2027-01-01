@@ -74,7 +74,8 @@ pub fn current(dir: &Path) -> Option<Found> {
 fn bundled() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let here = exe.parent()?;
-    [here.join(BUNDLED), here.join("../Resources").join(BUNDLED)].into_iter().find(|p| p.is_file())
+    // Beside the program on Windows, in the `.app` on a Mac, in the package on Linux.
+    ["", "../Resources", "../share/rhema"].map(|d| here.join(d).join(BUNDLED)).into_iter().find(|p| p.is_file())
 }
 
 /// Whether everything has yet to be fetched for the first time.

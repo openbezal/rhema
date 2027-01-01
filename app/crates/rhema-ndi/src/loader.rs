@@ -44,12 +44,14 @@ impl fmt::Debug for LoadOptions {
 
 impl LoadOptions {
     /// Bundled dirs derived from the running executable: its dir, and on macOS
-    /// `../Resources` and `../Frameworks` inside the `.app`.
+    /// `../Resources` and `../Frameworks` inside the `.app`, on Linux `../share/rhema`.
     pub fn with_exe_dirs(mut self) -> Self {
         if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
             if cfg!(target_os = "macos") {
                 self.bundled_dirs.push(dir.join("../Resources"));
                 self.bundled_dirs.push(dir.join("../Frameworks"));
+            } else if cfg!(target_os = "linux") {
+                self.bundled_dirs.push(dir.join("../share/rhema"));
             }
             self.bundled_dirs.push(dir);
         }

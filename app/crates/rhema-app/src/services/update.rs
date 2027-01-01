@@ -19,6 +19,7 @@ use rune_update::trust::{MacTeamPolicy, TrustPolicy};
 
 /// The app's own name to the system: not that of its data folders.
 const BUNDLE_ID: &str = "com.openbezal.rhema";
+const NAME: &str = "Rhema";
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const FAILED: &str = "Rhema could not be updated. This version still works.";
 const UNREACHED: &str = "The new version could not be looked for. Check the internet.";
@@ -32,7 +33,18 @@ pub fn swap_if_asked() {
     if std::env::args().nth(1).is_some_and(|a| a == "--stage-warm") {
         std::process::exit(0);
     }
+    // On Linux it asks the version it fetched who it is, before it puts it in place.
+    if std::env::args().nth(1).is_some_and(|a| a == "--version") {
+        println!("{}", banner());
+        std::process::exit(0);
+    }
     run_if_asked_with(ApplyHostConfig::new(|| None));
+}
+
+/// In the words the updater expects.
+fn banner() -> String {
+    let c = UpdaterConfig::new(NAME, env!("CARGO_PKG_VERSION"));
+    format!("{} {} ({})", c.app_slug, c.current_version, c.build_channel.as_str())
 }
 
 /// What this Rhema was built to trust.
@@ -57,7 +69,7 @@ impl Config {
     }
 
     fn updater(&self) -> UpdaterConfig {
-        let mut c = UpdaterConfig::new("Rhema", env!("CARGO_PKG_VERSION"));
+        let mut c = UpdaterConfig::new(NAME, env!("CARGO_PKG_VERSION"));
         c.bundle_id = BUNDLE_ID.into();
         c.check_interval = EVERY;
         c.ready_refresh_interval = Some(EVERY);
@@ -199,6 +211,11 @@ mod tests {
         assert_eq!(wording("manifest fetch failed with HTTP status 404"), NONE_YET);
         assert_eq!(wording("manifest fetch failed with HTTP status 503"), UNREADABLE);
         assert_eq!(wording("dns error"), UNREACHED);
+    }
+
+    #[test]
+    fn says_its_version_the_way_the_updater_reads_it() {
+        assert_eq!(banner(), concat!("rhema ", env!("CARGO_PKG_VERSION"), " (stable)"));
     }
 
     #[test]
