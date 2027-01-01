@@ -22,10 +22,9 @@ export function HeroSection({ stars }: { stars: number }) {
             <span className="text-accent">Rhema finds the verse.</span>
           </h1>
           <p className="text-pretty text-base leading-[1.5] text-muted-foreground sm:text-lg md:text-xl lg:text-2xl lg:leading-8">
-            Rhema listens to a live sermon audio feed, transcribes speech in
-            real time, detects Bible verse references (both explicit citations
-            and quoted passages), and renders them as broadcast-ready overlays
-            via NDI for live production.
+            Rhema listens to the sermon, finds the Bible verses as they are
+            said, and puts them on your screens. It shows your songs too, and
+            follows the singing.
           </p>
         </div>
 

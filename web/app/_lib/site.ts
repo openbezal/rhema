@@ -3,9 +3,9 @@ export const SITE = {
   legalName: "openbezal",
   tagline: "Your Pastor speaks. Rhema finds the verse.",
   shortDescription:
-    "Real-time AI Bible verse detection for live sermons. Free, open-source, broadcast-ready via NDI.",
+    "Bible verses and songs on your church's screens. Rhema listens to the sermon and finds the verses as they are said. Free and open source.",
   description:
-    "Rhema listens to a live sermon audio feed, transcribes speech in real time, detects Bible verse references (both explicit citations and quoted passages), and renders them as broadcast-ready overlays via NDI for live production.",
+    "Rhema listens to the sermon, finds the Bible verses as they are said, and puts them on your projector, TV or livestream. It shows songs too, and follows the singing.",
   url: "https://openrhema.com",
   locale: "en_US",
   twitterHandle: "@openbezal",
@@ -29,10 +29,6 @@ export const SITE = {
     // Apple Silicon only — the build matrix has no x86_64-apple-darwin target.
     downloadMac:
       "https://github.com/openbezal/rhema/releases/latest/download/Rhema-macos-arm64.dmg",
-    // AppImage runs on any distro without a package manager step, so it is the
-    // one-click choice; .deb and .rpm stay on the release page.
-    downloadLinux:
-      "https://github.com/openbezal/rhema/releases/latest/download/Rhema-linux-x86_64.AppImage",
     discussions: "https://github.com/openbezal/rhema/discussions",
     stars: { fallback: 221 },
   },
@@ -43,8 +39,8 @@ export const SITE = {
     email: "mailto:hello@openbezal.com",
   },
   stats: {
-    languages: "2+",
-    translations: "6+",
+    languages: "6",
+    translations: "12",
   },
 } as const;
 
@@ -52,7 +48,7 @@ export const SITE = {
  * Where a "Download" CTA should point: straight at the installer for the
  * visitor's platform. Church volunteers should not have to pick a file out of a
  * GitHub release page. Unrecognised platforms still land on the release list,
- * where every bundle (.msi, .deb, .rpm) is available.
+ * where every file is available.
  */
 export function downloadHref(platform: string | null | undefined): string {
   switch (platform) {
@@ -60,8 +56,6 @@ export function downloadHref(platform: string | null | undefined): string {
       return SITE.repo.downloadWindows;
     case "mac":
       return SITE.repo.downloadMac;
-    case "linux":
-      return SITE.repo.downloadLinux;
     default:
       return SITE.repo.latestRelease;
   }

@@ -1,10 +1,13 @@
 import {
   IconAdjustmentsHorizontal,
-  IconLayoutBoard,
+  IconClipboardText,
   IconMicrophone,
+  IconMusic,
+  IconPalette,
   IconPlug,
   IconScreenShare,
   IconSearch,
+  IconSparkles,
 } from "@tabler/icons-react";
 import { Container } from "../ui/container";
 import { FeatureCard } from "../ui/feature-card";
@@ -22,33 +25,48 @@ type Feature = {
 const FEATURES: Feature[] = [
   {
     icon: IconMicrophone,
-    title: "Listens to Your Sermon Live",
-    body: "Rhema listens as the pastor speaks and turns the message into text instantly. No setup or typing needed. Just press start and let it run.",
+    title: "Listens to the sermon",
+    body: "The words appear as the preacher speaks. Say “John three sixteen” and the verse is there, ready to show.",
+  },
+  {
+    icon: IconSparkles,
+    title: "Finds paraphrases too",
+    body: "No reference, just the words? “Everything is working together for your good” still brings up Romans 8:28.",
   },
   {
     icon: IconSearch,
-    title: "Finds Bible Verses Automatically",
-    body: "Detects Bible verses from both direct references and spoken quotes. It understands imperfect speech and partial phrasing.",
+    title: "Searches the Bible fast",
+    body: "Type a reference or any words you remember. 12 translations in 6 languages, kept on your own computer.",
+  },
+  {
+    icon: IconMusic,
+    title: "Songs that follow the singing",
+    body: "Rhema listens to the song and changes the slides by itself. Hymnals and playlists are there too.",
+  },
+  {
+    icon: IconClipboardText,
+    title: "Paste lyrics, get slides",
+    body: "Paste the words and Rhema splits them into verses, choruses and slides. Choose how many lines go on each.",
+  },
+  {
+    icon: IconPalette,
+    title: "Themes you design yourself",
+    body: "Start from a ready-made theme or make your own, with colours, gradients, pictures or video.",
   },
   {
     icon: IconScreenShare,
-    title: "Shows Verses On Screen Instantly",
-    body: "As soon as a verse is detected, it appears on screen right away. No delays. Your audience sees the scripture at the right moment.",
+    title: "Every screen gets its own look",
+    body: "Full screen for the church, lower thirds for the livestream, something else for the overflow room. All at once.",
   },
   {
     icon: IconPlug,
-    title: "Works With Your Live Setup",
-    body: "Rhema connects easily to tools like OBS Studio and vMix. You don’t need to change how you already run your service. Just add it to your setup.",
-  },
-  {
-    icon: IconLayoutBoard,
-    title: "Ready-to-Use Verse Designs",
-    body: "Choose from clean, pre-made styles for your verse overlays. Everything is already designed for you. Pick one and go live.",
+    title: "Works with your live setup",
+    body: "Send video to OBS, vMix and others with NDI or OMT. Control Rhema from a Stream Deck or Companion.",
   },
   {
     icon: IconAdjustmentsHorizontal,
-    title: "Simple Control During Service",
-    body: "See all detected verses in one place. Reorder, skip, or show any verse with a click. Stay in control without stress or switching between apps.",
+    title: "You stay in control",
+    body: "See a verse in Preview before it goes on screen. Line up the next ones, go black or clear with one key.",
   },
 ];
 

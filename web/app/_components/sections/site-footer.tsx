@@ -57,8 +57,8 @@ export function SiteFooter() {
           <div className="flex flex-col gap-3">
             <RhemaLogo />
             <p className="max-w-[280px] text-lg leading-6 tracking-[-0.01em] text-muted-foreground">
-              AI-powered real-time Bible verse detection for churches. Scripture
-              on screen, the instant it&apos;s spoken.
+              Bible verses and songs on your church&apos;s screens. Say the
+              verse, see it on screen.
             </p>
             <div className="mt-2 flex flex-wrap gap-2">
               <span className="inline-flex items-center gap-2 rounded-full border border-border-strong px-[14px] py-[6px] text-[15px] text-foreground">
