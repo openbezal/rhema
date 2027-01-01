@@ -35,10 +35,14 @@ fn set_hover(s: &mut AppState, key: &str, on: bool) {
 
 /// Column widths for a window `w` points wide (UI-01, UI-101): CSS grid
 /// `minmax(250,1fr) minmax(280,1.1fr) minmax(0,1.6fr) minmax(320,1.3fr)` with 8 px gaps and
-/// margins; from 1920 up the extra width goes to the Bible.
+/// margins; from 1920 up the extra width goes to the Bible. Below 1280, which only a small laptop
+/// has, every column gives up some.
 pub fn columns(w: f32) -> [f32; 4] {
-    const MIN: [f32; 4] = [250.0, 280.0, 0.0, 320.0];
+    const LEAST: [f32; 4] = [250.0, 280.0, 0.0, 320.0];
+    const SMALLEST: [f32; 4] = [230.0, 266.0, 0.0, 240.0];
     const FR: [f32; 4] = [1.0, 1.1, 1.6, 1.3];
+    let small = ((1280.0 - w) / 256.0).clamp(0.0, 1.0);
+    let min: [f32; 4] = std::array::from_fn(|i| LEAST[i] + (SMALLEST[i] - LEAST[i]) * small);
     const CAP: [f32; 4] = [420.0, 460.0, f32::INFINITY, 520.0];
     let avail = (w - 2.0 * sp::S2 - 3.0 * sp::S2).max(0.0);
     let mut frozen = [false; 4];
@@ -51,8 +55,8 @@ pub fn columns(w: f32) -> [f32; 4] {
         for i in 0..4 {
             if !frozen[i] {
                 out[i] = unit * FR[i];
-                if out[i] < MIN[i] {
-                    out[i] = MIN[i];
+                if out[i] < min[i] {
+                    out[i] = min[i];
                     frozen[i] = true;
                     changed = true;
                 }
@@ -99,7 +103,7 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .h_full()
         .fill(t.bg)
         .child(atmos(w, hgt))
-        .child(top_bar(s, chrome.leading, chrome.trailing))
+        .child(top_bar(s, w, chrome.leading, chrome.trailing))
         .children(banners)
         .child(body.grow(1.0).min_h(0.0));
     root = root
@@ -147,8 +151,10 @@ fn atmos(w: f32, hgt: f32) -> El {
         .child(layer(0.1, 0.0, 640.0, 400.0, t.atmos_rose))
 }
 
-fn top_bar(s: &AppState, lead: f32, trail: f32) -> El {
+fn top_bar(s: &AppState, w: f32, lead: f32, trail: f32) -> El {
     let t = &*NAVE;
+    // On a small laptop the buttons on the right are icons, and say what they are on hover.
+    let words = w - lead - trail >= 1060.0;
     // Window controls are drawn over our bar: at the left on a Mac, at the right on Windows.
     // On a Mac, placeholders hold their place headless.
     let lights = if cfg!(target_os = "macos") && rune::is_headless() {
@@ -251,15 +257,16 @@ fn top_bar(s: &AppState, lead: f32, trail: f32) -> El {
         .children(update_button(s))
         .child(state)
         .child(
-            button(Some("New session"), Some(&icons::NEW), Variant::Quiet, Size::Regular)
+            button(words.then_some("New session"), Some(&icons::NEW), Variant::Quiet, Size::Regular)
                 .key("new-session")
-                .help("Finish this service and start a new one")
+                .label("New session")
+                .help(if words { "Finish this service and start a new one" } else { "New session" })
                 .on_press(|s: &mut AppState| crate::data::open_new_session(s)),
         )
-        .child(outputs_button(s))
+        .child(outputs_button(s, words))
         .child(
             button(
-                Some("Themes"),
+                words.then_some("Themes"),
                 Some(&icons::PALETTE),
                 if s.themes.is_open() && !s.ui.settings.is_open() {
                     Variant::Neutral
@@ -269,6 +276,7 @@ fn top_bar(s: &AppState, lead: f32, trail: f32) -> El {
                 Size::Regular,
             )
             .key("themes")
+            .label("Themes")
             .help("Themes")
             .on_press(themes::toggle),
         )
@@ -301,16 +309,18 @@ fn update_button(s: &AppState) -> Option<El> {
     Some(b.key("app-update").help(tip).on_press(crate::update::install))
 }
 
-fn outputs_button(s: &AppState) -> El {
+fn outputs_button(s: &AppState, words: bool) -> El {
     let t = &*NAVE;
-    let mut b = button(Some("Outputs"), Some(&icons::CAST), Variant::Quiet, Size::Regular)
+    let mut b = button(words.then_some("Outputs"), Some(&icons::CAST), Variant::Quiet, Size::Regular)
         .key("outputs")
+        .label("Outputs")
         .checked(s.outputs.open)
         .help("Outputs (G O)")
         .on_press(|s: &mut AppState| {
             if s.outputs.open { crate::outputs::close(s) } else { crate::outputs::open(s, None) }
         });
     if s.outputs.needs_attention() {
+        b = if words { b } else { b.w(h::BUTTON + 14.0) };
         b = b.child(dot(7.0, t.warn)).label("Outputs, something needs attention");
     }
     if s.outputs.open { b.fill(t.raise) } else { b }
@@ -479,6 +489,9 @@ mod tests {
         assert!(c[2] > c[3] && c[3] > c[1] && c[1] > c[0]);
         let small = columns(1280.0);
         assert!(small[0] >= 250.0 && small[1] >= 280.0 && small[3] >= 320.0);
+        let smallest = columns(1008.0);
+        assert!(smallest[2] > 230.0, "{smallest:?}");
+        assert!((smallest.iter().sum::<f32>() - (1008.0 - 40.0)).abs() < 0.5);
         let wide = columns(2560.0);
         assert!(wide[0] <= 420.0 && wide[1] <= 460.0 && wide[3] <= 520.0);
         assert!((wide.iter().sum::<f32>() - (2560.0 - 40.0)).abs() < 0.5);

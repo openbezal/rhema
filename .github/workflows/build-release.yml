@@ -43,6 +43,13 @@ jobs:
             crates: -p rhema-app
           - part: outputs
             crates: -p rhema-output
+            # These measure smooth video, or drawing that is quick to start: not without a graphics card.
+            skip: >-
+              --skip a_video_plays_on_through_a_fade_without_a_ghost
+              --skip stuck_drawing_is_restarted_and_then_given_up_until_asked
+              --skip a_decoder_that_hangs_or_fails_never_delays_the_words_clear_or_black
+              --skip a_video_plays_on_through_verses_parts_and_clear
+              --skip outputs_sharing_a_video_are_in_step_and_it_is_decoded_once
           - part: the rest
             crates: --workspace --exclude rhema-app --exclude rhema-output
     steps:
@@ -51,7 +58,7 @@ jobs:
         with:
           workspaces: app
       # GitHub's Windows computers have no graphics card, so drawing is slow: one test at a time.
-      - run: cargo test ${{ matrix.crates }} --no-fail-fast -- --test-threads=1
+      - run: cargo test ${{ matrix.crates }} --no-fail-fast -- --test-threads=1 ${{ matrix.skip }}
 
   build:
     name: Build (${{ matrix.name }})

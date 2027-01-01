@@ -111,6 +111,22 @@ fn the_top_bar_leaves_room_for_the_windows_buttons() {
     }
 }
 
+/// A small laptop, with the three buttons of Windows at the right.
+#[test]
+fn on_a_small_laptop_nothing_in_the_top_bar_overlaps() {
+    const BUTTONS: f32 = 3.0 * rune::Titlebar::CAPTION_BUTTON_WIDTH;
+    for w in [1008.0, 1097.0, 1198.0, 1264.0] {
+        let mut rt = at((w, 672.0));
+        rt.set_chrome_insets(rune::ChromeInsets::new(0.0, BUTTONS, 56.0));
+        settle(&mut rt);
+        let x = |key: &str| rt.find(key).unwrap_or_else(|| panic!("{key} not on screen")).0;
+        let keys = ["product-songs", "live", "black", "clear", "new-session", "outputs", "themes", "settings"].map(x);
+        assert!(keys.is_sorted(), "{keys:?} at {w}");
+        assert!(keys[7] < w - BUTTONS - 18.0, "Settings is clear of the buttons at {w}: {}", keys[7]);
+        assert!(keys[1] - keys[0] > 80.0, "Songs and Live do not meet at {w}");
+    }
+}
+
 /// Off a Mac the system moves a window only by the parts of it that say so.
 #[test]
 fn the_window_moves_by_the_empty_part_of_the_top_bar() {
