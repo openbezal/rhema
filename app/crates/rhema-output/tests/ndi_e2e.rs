@@ -2,11 +2,15 @@
 //! runtime at `sdk/ndi/<os>/` (or `RHEMA_NDI_RUNTIME`). Run with
 //! `cargo test -p rhema-output --release --test ndi_e2e -- --ignored --nocapture`.
 
-use std::path::PathBuf;
-use std::time::Duration;
+mod common;
 
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use common::{john, wait_for};
 use rhema_ndi::{FrameRate, LoadOptions};
-use rhema_output::probe::{SelfTest, percentile, self_test};
+use rhema_output::probe::{ProbeReceiver, SelfTest, percentile, self_test};
+use rhema_output::{OutputConfig, OutputId, OutputService, ServiceOptions};
 
 fn runtime() -> &'static rhema_ndi::NdiRuntime {
     // Tests only: the repo's SDK copy. Release builds resolve the runtime at run time (OUT-37).
@@ -51,4 +55,40 @@ fn ndi_end_to_end_latency_and_final_clear() {
         assert!(percentile(&r.latencies_ms, 0.99) < 500.0, "p99 within the OUT budget");
         std::thread::sleep(Duration::from_millis(500));
     }
+}
+
+/// Nobody receives for a while, then a receiver comes, goes and comes back.
+#[test]
+#[ignore = "needs the NDI runtime and a network stack; run explicitly"]
+fn a_resting_feed_is_found_and_is_at_full_speed_for_every_receiver() {
+    let rt = runtime();
+    let name = format!("Rhema Rest {}", std::process::id());
+    let svc = OutputService::start(ServiceOptions::default()).unwrap();
+    svc.configure(OutputId(1), OutputConfig::ndi(&name, FrameRate::Fps30, 1280, 720)).unwrap();
+    svc.submit(john(1));
+    let stats = || svc.status()[0].stats.clone();
+    let sends = || stats().sent + stats().repeated;
+    for round in 1..=2u64 {
+        wait_for(Duration::from_secs(20), || (stats().connections == Some(0)).then_some(()));
+        std::thread::sleep(Duration::from_secs(1));
+        let before = sends();
+        std::thread::sleep(Duration::from_secs(4));
+        let resting = sends() - before;
+        assert!((3..=5).contains(&resting), "{resting} pictures in four seconds for nobody");
+        svc.submit(john(round * 10));
+        // NDI greets a receiver with the last picture it was given: a new one is sent at once.
+        std::thread::sleep(Duration::from_millis(300));
+        let rx = ProbeReceiver::start(rt, &name).unwrap();
+        let connected = wait_for(Duration::from_secs(20), || (stats().connections == Some(1)).then(Instant::now));
+        wait_for(Duration::from_secs(5), || (!rx.arrivals.lock().unwrap().is_empty()).then_some(()));
+        std::thread::sleep(Duration::from_secs(3));
+        let got = rx.stop();
+        let first = got[0].at;
+        assert!(got.iter().all(|a| a.present == round * 10), "only the newest verse");
+        let in_two = got.iter().filter(|a| a.at - first < Duration::from_secs(2)).count();
+        let gap = got.windows(2).map(|w| w[1].at - w[0].at).max().unwrap();
+        println!("round {round}: {resting} while resting; first picture {:?} after the feed knew; {in_two} in its first two seconds, longest gap {gap:?}", first.saturating_duration_since(connected));
+        assert!(in_two >= 54, "{in_two} pictures in two seconds");
+    }
+    svc.shutdown();
 }

@@ -371,8 +371,10 @@ impl OutputService {
     }
 
     fn spawn_paced(&self, id: OutputId, generation: OutputGen, rate: FrameRate, factory: OutFactory, current: &Arc<AtomicU64>) -> Result<SinkParts, OutputError> {
-        let cur = current.clone();
-        let (sink, join) = paced::spawn(format!("rhema-ndi-{}", id.0), rate, factory, Box::new(move || cur.load(Relaxed) == generation.0))
+        let (cur, shared) = (current.clone(), self.shared.clone());
+        // The compositor looks again at how fast its videos have to move.
+        let turned = Box::new(move || shared.mail.tick());
+        let (sink, join) = paced::spawn(format!("rhema-ndi-{}", id.0), rate, factory, Box::new(move || cur.load(Relaxed) == generation.0), turned)
             .map_err(|e| OutputError::Spawn(e.to_string()))?;
         Ok((sink, Some(join)))
     }

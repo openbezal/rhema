@@ -52,7 +52,11 @@ impl VideoOut for OmtOut {
 
     /// An estimate: OMT counts connections, and a receiver that also asks for sound opens two.
     fn connections(&mut self) -> Option<u32> {
-        Some(self.sender.connections().div_ceil(2))
+        let n = self.sender.connections().div_ceil(2);
+        if n == 0 {
+            self.converted = None; // a copy is only worth keeping to send it again and again
+        }
+        Some(n)
     }
 }
 

@@ -1,13 +1,22 @@
 //! Exact-cadence pacing (OUT-31/32) behind an injectable clock, so cadence, stall recovery and
 //! "no catch-up burst" are testable deterministically.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use crate::frame::Frame;
+use crate::slot::LatestSlot;
 
 /// Monotonic time source for a paced thread.
 pub trait Clock: Send + 'static {
     fn now(&self) -> Instant;
     /// Sleep until `t` (returns immediately if `t` has passed).
     fn sleep_until(&mut self, t: Instant);
+    /// Wait for a new frame until about `t`, where being a little late does not matter.
+    fn wait_take(&mut self, slot: &LatestSlot, t: Instant) -> Option<Arc<Frame>> {
+        self.sleep_until(t);
+        slot.take()
+    }
 }
 
 /// Real clock: sleep until shortly before the deadline, then spin the rest (spike S2), so a
@@ -73,6 +82,10 @@ impl Clock for SystemClock {
     }
     fn sleep_until(&mut self, t: Instant) {
         self.sleep_until_with(t, Instant::now, std::thread::sleep);
+    }
+    /// Never spins, and wakes at once for a frame or when the slot closes.
+    fn wait_take(&mut self, slot: &LatestSlot, t: Instant) -> Option<Arc<Frame>> {
+        slot.wait_take(t)
     }
 }
 
