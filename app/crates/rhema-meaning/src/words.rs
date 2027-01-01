@@ -1,7 +1,5 @@
 //! Cuts a sentence into the pieces the model knows (BERT's lower-case WordPiece).
 
-use std::collections::HashMap;
-
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
@@ -9,7 +7,12 @@ use unicode_normalization::char::is_combining_mark;
 const LONGEST_WORD: usize = 100;
 
 pub struct Pieces {
-    ids: HashMap<Box<str>, u32>,
+    /// Every piece, one after the other: thirty thousand of them, so none has memory of its own.
+    text: Box<str>,
+    /// Where each begins in `text`, by its number, and where the last one ends.
+    starts: Box<[u32]>,
+    /// Their numbers, in the order of the pieces as words.
+    sorted: Box<[u32]>,
     start: u32,
     end: u32,
     unknown: u32,
@@ -18,10 +21,28 @@ pub struct Pieces {
 impl Pieces {
     /// `vocabulary`: one piece a line, in the order of their numbers.
     pub fn new(vocabulary: &str) -> Option<Self> {
-        let ids: HashMap<Box<str>, u32> = vocabulary.lines().zip(0..).map(|(w, i)| (w.into(), i)).collect();
-        let id = |w: &str| ids.get(w).copied();
-        let (start, end, unknown) = (id("[CLS]")?, id("[SEP]")?, id("[UNK]")?);
-        Some(Self { ids, start, end, unknown })
+        let (mut text, mut starts) = (String::with_capacity(vocabulary.len()), vec![0]);
+        for piece in vocabulary.lines() {
+            text.push_str(piece);
+            starts.push(u32::try_from(text.len()).ok()?);
+        }
+        let sorted = (0..u32::try_from(starts.len() - 1).ok()?).collect();
+        let mut out = Self { text: text.into(), starts: starts.into(), sorted, start: 0, end: 0, unknown: 0 };
+        let mut sorted = std::mem::take(&mut out.sorted);
+        sorted.sort_by_key(|n| out.piece(*n));
+        out.sorted = sorted;
+        (out.start, out.end, out.unknown) = (out.id("[CLS]")?, out.id("[SEP]")?, out.id("[UNK]")?);
+        Some(out)
+    }
+
+    fn piece(&self, n: u32) -> &str {
+        &self.text[self.starts[n as usize] as usize..self.starts[n as usize + 1] as usize]
+    }
+
+    /// The number of a piece; the last one, should it be there twice.
+    fn id(&self, piece: &str) -> Option<u32> {
+        let after = self.sorted.partition_point(|n| self.piece(*n) <= piece);
+        self.sorted[..after].last().copied().filter(|n| self.piece(*n) == piece)
     }
 
     /// At most `most` numbers, with the start and end marks.
@@ -48,7 +69,7 @@ impl Pieces {
                     piece.push_str("##");
                 }
                 piece.push_str(&rest[..end]);
-                if let Some(&id) = self.ids.get(piece.as_str()) {
+                if let Some(id) = self.id(&piece) {
                     break Some(id);
                 }
                 match rest[..end].char_indices().next_back() {
@@ -109,5 +130,7 @@ mod tests {
         assert_eq!(p.cut("lord lord lord", 3), [2, 7, 3]);
         assert_eq!(p.cut("", 9), [2, 3]);
         assert!(Pieces::new("a\nb").is_none());
+        let twice = Pieces::new("[UNK]\n[CLS]\n[SEP]\nlord\nlord").unwrap();
+        assert_eq!(twice.cut("lord", 9), [1, 4, 2]);
     }
 }

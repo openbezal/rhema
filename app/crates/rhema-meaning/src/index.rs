@@ -34,8 +34,8 @@ pub struct Index {
     pub sources: Vec<Source>,
     refs: Vec<PassageRef>,
     kept: usize,
-    /// `kept` per row, each between -7 and 7.
-    numbers: Vec<i8>,
+    /// `kept` per row, each between -7 and 7, two to a byte as in the file.
+    numbers: Vec<u8>,
     /// How long each row is, to compare directions only.
     lengths: Vec<f32>,
 }
@@ -48,8 +48,52 @@ fn pack(v: &[f32]) -> Vec<i8> {
     v.iter().map(|x| (x * scale).round().clamp(-TOP, TOP) as i8).collect()
 }
 
-fn length(v: &[i8]) -> f32 {
-    (v.iter().map(|x| i32::from(*x) * i32::from(*x)).sum::<i32>() as f32).sqrt().max(1.0)
+fn length(v: impl Iterator<Item = i8>) -> f32 {
+    (v.map(|x| i32::from(x) * i32::from(x)).sum::<i32>() as f32).sqrt().max(1.0)
+}
+
+/// Two numbers in one byte, each 8 more than it is.
+fn halves(numbers: &[i8]) -> impl Iterator<Item = u8> {
+    let half = |n: i8| (n + 8).to_le_bytes()[0];
+    numbers.as_chunks::<2>().0.iter().map(move |[a, b]| half(*a) << 4 | half(*b))
+}
+
+fn whole(bytes: &[u8]) -> impl Iterator<Item = i8> {
+    let half = |b: u8| i8::from_le_bytes([b]) - 8;
+    bytes.iter().flat_map(move |b| [half(b >> 4), half(b & 15)])
+}
+
+/// What is looked for, laid out to be compared with rows as they are stored.
+struct Wanted {
+    /// The numbers that meet the first half of each byte, and the second.
+    first: Vec<i8>,
+    second: Vec<i8>,
+    /// What the 8 added to every stored number comes to.
+    extra: i32,
+}
+
+/// Bytes whose products surely fit in 16 bits together: each gives at most 2 · 15 · 7.
+const AT_ONCE: usize = 128;
+
+impl Wanted {
+    fn new(numbers: &[i8]) -> Self {
+        let pairs = numbers.as_chunks::<2>().0;
+        Self {
+            first: pairs.iter().map(|p| p[0]).collect(),
+            second: pairs.iter().map(|p| p[1]).collect(),
+            extra: 8 * numbers.iter().map(|n| i32::from(*n)).sum::<i32>(),
+        }
+    }
+
+    /// The products of the numbers of `row` with these, added up.
+    fn dot(&self, row: &[u8]) -> i32 {
+        let parts = row.chunks(AT_ONCE).zip(self.first.chunks(AT_ONCE)).zip(self.second.chunks(AT_ONCE));
+        let sum = |((row, first), second): ((&[u8], &[i8]), &[i8])| {
+            let products = row.iter().zip(first).zip(second);
+            i32::from(products.map(|((b, x), y)| i16::from(b >> 4) * i16::from(*x) + i16::from(b & 15) * i16::from(*y)).sum::<i16>())
+        };
+        parts.map(sum).sum::<i32>() - self.extra
+    }
 }
 
 impl Index {
@@ -66,8 +110,8 @@ impl Index {
         assert_eq!(v.len(), DIM);
         let row = pack(&v[..self.kept]);
         self.refs.push(verse);
-        self.lengths.push(length(&row));
-        self.numbers.extend(row);
+        self.lengths.push(length(row.iter().copied()));
+        self.numbers.extend(halves(&row));
     }
 
     pub fn len(&self) -> usize {
@@ -81,13 +125,13 @@ impl Index {
     /// The `k` closest verses, best first. A verse in several translations counts at its closest.
     pub fn nearest(&self, v: &[f32], k: usize) -> Vec<Near> {
         let q = pack(&v[..self.kept]);
-        let long = length(&q);
+        let long = length(q.iter().copied());
+        let wanted = Wanted::new(&q);
         let mut best: HashMap<PassageRef, f32> = HashMap::new();
         // Only rows that can still make the list are kept, so the map stays small.
         let mut floor = f32::MIN;
-        for ((row, verse), length) in self.numbers.chunks_exact(self.kept).zip(&self.refs).zip(&self.lengths) {
-            let dot: i32 = row.iter().zip(&q).map(|(a, b)| i32::from(*a) * i32::from(*b)).sum();
-            let cosine = dot as f32 / (length * long);
+        for ((row, verse), length) in self.numbers.chunks_exact(self.kept / 2).zip(&self.refs).zip(&self.lengths) {
+            let cosine = wanted.dot(row) as f32 / (length * long);
             if cosine <= floor {
                 continue;
             }
@@ -127,9 +171,7 @@ impl Index {
                 f.write_all(&r.chapter.to_le_bytes())?;
                 f.write_all(&r.verse.to_le_bytes())?;
             }
-            let half = |n: &i8| (n + 8).to_le_bytes()[0];
-            let bytes: Vec<u8> = self.numbers.as_chunks::<2>().0.iter().map(|[a, b]| half(a) << 4 | half(b)).collect();
-            f.write_all(&bytes)?;
+            f.write_all(&self.numbers)?;
             f.into_inner().map_err(|e| e.into_error())?.sync_all()?;
             std::fs::rename(&partial, path)
         };
@@ -138,12 +180,12 @@ impl Index {
 
     pub fn read(path: &Path) -> Result<Self, MeaningError> {
         let bytes = std::fs::read(path).map_err(|e| MeaningError::File(path.into(), e))?;
-        parse(&bytes).ok_or_else(|| MeaningError::NotAnIndex(path.into()))
+        parse(bytes).ok_or_else(|| MeaningError::NotAnIndex(path.into()))
     }
 }
 
-/// `None` for anything but a whole, well-formed index.
-fn parse(bytes: &[u8]) -> Option<Index> {
+/// `None` for anything but a whole, well-formed index. Its numbers stay where they were read.
+fn parse(mut bytes: Vec<u8>) -> Option<Index> {
     fn number(rest: &mut &[u8]) -> Option<usize> {
         let (n, tail) = rest.split_first_chunk::<4>()?;
         *rest = tail;
@@ -169,7 +211,7 @@ fn parse(bytes: &[u8]) -> Option<Index> {
     if numbers.len() != rows.checked_mul(kept / 2)? {
         return None;
     }
-    let refs = refs
+    let refs: Vec<PassageRef> = refs
         .as_chunks::<5>()
         .0
         .iter()
@@ -179,10 +221,11 @@ fn parse(bytes: &[u8]) -> Option<Index> {
             verse: u16::from_le_bytes([r[3], r[4]]),
         })
         .collect();
-    let half = |b: u8| i8::from_le_bytes([b]) - 8;
-    let numbers: Vec<i8> = numbers.iter().flat_map(|b| [half(b >> 4), half(b & 15)]).collect();
-    let lengths = numbers.chunks_exact(kept).map(length).collect();
-    Some(Index { model: *model, sources, refs, kept, numbers, lengths })
+    let (model, front) = (*model, bytes.len() - numbers.len());
+    bytes.drain(..front);
+    bytes.shrink_to_fit();
+    let lengths = bytes.chunks_exact(kept / 2).map(|row| length(whole(row))).collect();
+    Some(Index { model, sources, refs, kept, numbers: bytes, lengths })
 }
 
 #[cfg(test)]
@@ -240,6 +283,21 @@ mod tests {
     }
 
     #[test]
+    fn rows_are_compared_exactly_as_numbers_of_their_own() {
+        for kept in [2, 254, 256, 258, DIM] {
+            // Every number there is, and the largest together.
+            let row: Vec<i8> = (0..kept).map(|i| (i * 7 % 15) as i8 - 7).collect();
+            let wanted: Vec<i8> = (0..kept).map(|i| (i * 4 % 15) as i8 - 7).collect();
+            for (row, wanted) in [(&row, &wanted), (&vec![7; kept], &vec![7; kept]), (&vec![7; kept], &vec![-7; kept])] {
+                let bytes: Vec<u8> = halves(row).collect();
+                assert_eq!(whole(&bytes).collect::<Vec<_>>(), *row);
+                let plain: i32 = row.iter().zip(wanted).map(|(a, b)| i32::from(*a) * i32::from(*b)).sum();
+                assert_eq!(Wanted::new(wanted).dot(&bytes), plain, "{kept}");
+            }
+        }
+    }
+
+    #[test]
     fn a_file_comes_back_whole_and_a_damaged_one_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("i.bin");
@@ -248,10 +306,10 @@ mod tests {
         assert_eq!(Index::read(&path).unwrap(), ix);
         let bytes = std::fs::read(&path).unwrap();
         for cut in [0, 7, 20, 44, 60, bytes.len() - 1] {
-            assert!(parse(&bytes[..cut]).is_none(), "cut at {cut}");
+            assert!(parse(bytes[..cut].to_vec()).is_none(), "cut at {cut}");
         }
         let mut huge = bytes.clone();
         huge[48..52].fill(0xff);
-        assert!(parse(&huge).is_none());
+        assert!(parse(huge).is_none());
     }
 }
