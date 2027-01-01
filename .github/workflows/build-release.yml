@@ -293,12 +293,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # On a computer that did not build it, with two screens that exist only in memory.
+  # On a newer Ubuntu than the one that built it, with two screens that exist only in memory.
   try-linux:
     name: Try the Linux packages
     needs: build
     if: ${{ !cancelled() && (inputs.try || needs.build.result == 'success') }}
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       actions: read
