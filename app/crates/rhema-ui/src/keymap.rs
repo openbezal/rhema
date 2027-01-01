@@ -1,11 +1,40 @@
 //! The window-wide keymap (07-control §2), installed with `App::on_key_capture`. Single-key verbs
 //! never fire while a text field has focus or a menu or dialog is open (CTL-14), nor as part of a
-//! modifier chord; ⌘K works everywhere.
+//! modifier chord; ⌘K (Ctrl+K off a Mac) works everywhere.
 
 use rhema_core::{Action, OperatorVia};
 use rune::{Key, KeyEvent, Mods, Tx};
 
 use crate::{AppState, Product, dispatch, escape, outputs, settings, songs, themes, toggle_listening, view};
+
+/// Names a shortcut as this computer's keyboard does: "⌘K" on a Mac, "Ctrl+K" elsewhere.
+#[cfg(target_os = "macos")]
+macro_rules! cmd {
+    ($key:literal) => { concat!("⌘", $key) };
+}
+#[cfg(not(target_os = "macos"))]
+macro_rules! cmd {
+    ($key:literal) => { concat!("Ctrl+", $key) };
+}
+/// "⇧A" on a Mac, "Shift+A" elsewhere.
+#[cfg(target_os = "macos")]
+macro_rules! shift {
+    ($key:literal) => { concat!("⇧", $key) };
+}
+#[cfg(not(target_os = "macos"))]
+macro_rules! shift {
+    ($key:literal) => { concat!("Shift+", $key) };
+}
+/// "⇧⌘Z" on a Mac, "Ctrl+Shift+Z" elsewhere.
+#[cfg(target_os = "macos")]
+macro_rules! shift_cmd {
+    ($key:literal) => { concat!("⇧⌘", $key) };
+}
+#[cfg(not(target_os = "macos"))]
+macro_rules! shift_cmd {
+    ($key:literal) => { concat!("Ctrl+Shift+", $key) };
+}
+pub(crate) use {cmd, shift, shift_cmd};
 
 /// Every binding by what it is for, for the shortcut sheet and Settings (UI-98).
 /// Settings names every group, so one more here is one more there (the length sees to it).
@@ -28,7 +57,7 @@ pub const GROUPS: [(&str, &[(&str, &str)]); 5] = [
             ("↑  ↓", "Move Preview"),
             ("Q", "Queue Preview"),
             ("[  ]", "Previous / next in Queue"),
-            ("/  ⌘K", "Search the Bible"),
+            (concat!("/  ", cmd!("K")), "Search the Bible"),
         ],
     ),
     (
@@ -40,8 +69,8 @@ pub const GROUPS: [(&str, &[(&str, &str)]); 5] = [
             ("[  ]", "Previous / next song on screen"),
             ("↑  ↓", "Move Preview"),
             ("Q", "Add the open song to the playlist"),
-            ("/  ⌘K", "Search songs"),
-            ("⌘E", "Edit the song"),
+            (concat!("/  ", cmd!("K")), "Search songs"),
+            (cmd!("E"), "Edit the song"),
             ("F", "Follow the singing"),
         ],
     ),
@@ -50,8 +79,8 @@ pub const GROUPS: [(&str, &[(&str, &str)]); 5] = [
         &[
             ("S", "Start / stop listening"),
             ("1–9", "Show Nth direct reference"),
-            ("⇧1–9", "Show Nth paraphrase"),
-            ("⇧A", "Auto"),
+            (shift!("1–9"), "Show Nth paraphrase"),
+            (shift!("A"), "Auto"),
             ("F", "Follow"),
         ],
     ),
@@ -60,8 +89,8 @@ pub const GROUPS: [(&str, &[(&str, &str)]); 5] = [
         &[
             ("Esc", "Close · clear field · Clear screen"),
             ("G O", "Outputs"),
-            ("⇧Esc", "Turn off a screen that covers this window"),
-            ("⌘,", "Settings"),
+            (shift!("Esc"), "Turn off a screen that covers this window"),
+            (cmd!(","), "Settings"),
             ("?", "Shortcuts"),
         ],
     ),
@@ -71,11 +100,11 @@ pub const GROUPS: [(&str, &[(&str, &str)]); 5] = [
 pub const BUILDER: (&str, &[(&str, &str)]) = (
     "Theme builder",
     &[
-        ("⌘S", "Save the theme"),
-        ("⌘Z", "Undo"),
-        ("⇧⌘Z  ⌘Y", "Redo"),
+        (cmd!("S"), "Save the theme"),
+        (cmd!("Z"), "Undo"),
+        (concat!(shift_cmd!("Z"), "  ", cmd!("Y")), "Redo"),
         ("← → ↑ ↓", "Move the selected part"),
-        ("⇧ + arrow", "Move it ten times as far"),
+        (if cfg!(target_os = "macos") { "⇧ + arrow" } else { "Shift + arrow" }, "Move it ten times as far"),
         ("Esc", "Close · back to the themes"),
     ],
 );

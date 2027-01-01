@@ -47,7 +47,7 @@ pub fn panel(s: &AppState, e: &Editor, width: f32) -> El {
             }))
             .child(button(Some("Discard"), None, Variant::Neutral, Size::Regular).key("discard-song").on_press(songs::cancel_edit))
     } else {
-        let mut save = button(Some("Save song"), None, Variant::Primary, Size::Regular).key("save-song").help("Save (⌘S)").on_press(songs::save_edit);
+        let mut save = button(Some("Save song"), None, Variant::Primary, Size::Regular).key("save-song").help(concat!("Save (", crate::keymap::cmd!("S"), ")")).on_press(songs::save_edit);
         if e.saving || !e.changed() {
             save = disabled(save);
         }

@@ -191,7 +191,7 @@ fn request(s: &mut AppState, change: Change) {
     let ask = if newly_covers {
         Some(Ask {
             title: "Cover the Rhema window?".into(),
-            detail: format!("“{name}” would fill the display this window is on. Press ⇧Esc to turn it off again."),
+            detail: format!("“{name}” would fill the display this window is on. Press {} to turn it off again.", crate::keymap::shift!("Esc")),
             keep: "Cancel",
             go: "Cover it",
             then: change.clone(),

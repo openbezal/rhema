@@ -39,7 +39,7 @@ pub fn direct(s: &AppState, width: f32) -> El {
         .child(grow())
         .child(
             switch("auto", "Auto", auto)
-                .help("Show new references on screen without clicking (⇧A)")
+                .help(concat!("Show new references on screen without clicking (", crate::keymap::shift!("A"), ")"))
                 .on_press(|s: &mut AppState| {
                     dispatch(s, Action::AutoToggle, OperatorVia::Ui);
                 }),

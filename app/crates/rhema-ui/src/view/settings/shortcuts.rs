@@ -7,6 +7,9 @@ use super::parts::{body, half, note};
 use crate::keymap::{BUILDER, GROUPS};
 use crate::theme::{NAVE, r, sp, ty};
 
+/// Room for the keys: off a Mac they are spelled out ("Ctrl+Shift+Z").
+const KEYS: f32 = if cfg!(target_os = "macos") { 120.0 } else { 140.0 };
+
 type Group = (&'static str, &'static [(&'static str, &'static str)]);
 
 pub fn view(room: f32, hgt: f32) -> El {
@@ -44,7 +47,7 @@ fn group((title, keys): Group) -> El {
                 .h(28.0)
                 .gap(sp::S4)
                 .items_center()
-                .child(row().w(120.0).gap(sp::S1).children(k.split("  ").map(cap)))
+                .child(row().w(KEYS).gap(sp::S1).children(k.split("  ").map(cap)))
                 .child(text(*what).font(ty::BASE).color(t.soft).truncate())
         }))],
     )

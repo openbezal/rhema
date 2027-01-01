@@ -61,7 +61,7 @@ fn name_bar(b: &Builder) -> El {
         });
         if on { it } else { disabled(it) }
     };
-    let save_btn = button(Some("Save"), None, Variant::Primary, Size::Small).key("theme-save").help("Save, and update the outputs that use this theme (⌘S)").on_press(|s: &mut AppState| {
+    let save_btn = button(Some("Save"), None, Variant::Primary, Size::Small).key("theme-save").help(concat!("Save, and update the outputs that use this theme (", crate::keymap::cmd!("S"), ")")).on_press(|s: &mut AppState| {
         save(s);
     });
     let discard = button(Some("Discard changes"), None, Variant::Quiet, Size::Small).key("theme-discard").on_press(|s: &mut AppState| {
@@ -102,8 +102,8 @@ fn name_bar(b: &Builder) -> El {
         )
         .child(grow())
         .child(text(status).key("theme-status").font(ty::META).color(if dirty || b.is_new || b.copy_of.is_some() { t.warn } else { t.mute }).mr(sp::S2))
-        .child(undo(&icons::UNDO, "theme-undo", "Undo (⌘Z)", b.can_undo(), false))
-        .child(undo(&icons::REDO, "theme-redo", "Redo (⇧⌘Z)", b.can_redo(), true))
+        .child(undo(&icons::UNDO, "theme-undo", concat!("Undo (", crate::keymap::cmd!("Z"), ")"), b.can_undo(), false))
+        .child(undo(&icons::REDO, "theme-redo", concat!("Redo (", crate::keymap::shift_cmd!("Z"), ")"), b.can_redo(), true))
         .child(if dirty { discard } else { disabled(discard) })
         .child(if dirty || b.is_new || b.copy_of.is_some() { save_btn } else { disabled(save_btn) })
 }
@@ -137,7 +137,7 @@ fn tools(b: &Builder, size: (f32, f32)) -> El {
                 b.show_safe = !b.show_safe;
             }
         }))
-        .child(switch("theme-snap", "Snap", b.snap).help("Line parts up with each other as you drag. Hold ⌘ to place freely").on_press(|s: &mut AppState| {
+        .child(switch("theme-snap", "Snap", b.snap).help(if cfg!(target_os = "macos") { "Line parts up with each other as you drag. Hold ⌘ to place freely" } else { "Line parts up with each other as you drag. Hold Ctrl to place freely" }).on_press(|s: &mut AppState| {
             if let Some(b) = &mut s.themes.builder {
                 b.snap = !b.snap;
             }

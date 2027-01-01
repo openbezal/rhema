@@ -283,7 +283,7 @@ fn top_bar(s: &AppState, lead: f32, trail: f32) -> El {
             )
             .key("settings")
             .label("Settings")
-            .help("Settings (⌘,)")
+            .help(concat!("Settings (", keymap::cmd!(","), ")"))
             .on_press(settings::toggle),
         )
 }
