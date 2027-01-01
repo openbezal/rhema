@@ -32,16 +32,26 @@ defaults:
 
 jobs:
   test-windows:
-    name: Test (Windows)
+    name: Test (Windows, ${{ matrix.part }})
     runs-on: windows-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: app
+            crates: -p rhema-app
+          - part: outputs
+            crates: -p rhema-output
+          - part: the rest
+            crates: --workspace --exclude rhema-app --exclude rhema-output
     steps:
       - uses: actions/checkout@v5
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: app
       # GitHub's Windows computers have no graphics card, so drawing is slow: one test at a time.
-      - run: cargo test --workspace --no-fail-fast -- --test-threads=1
+      - run: cargo test ${{ matrix.crates }} --no-fail-fast -- --test-threads=1
 
   build:
     name: Build (${{ matrix.name }})

@@ -15,6 +15,7 @@ mod demo_data;
 mod demo_songs;
 mod effects;
 mod services;
+mod window;
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -202,12 +203,12 @@ fn init() -> AppState {
 /// The desk. `listen` starts the listening service; without it Start does nothing (tests).
 pub fn app(setup: Setup, listen: impl FnOnce(AppHandle<AppState>) -> Option<Listen>) -> App<AppState> {
     let spec = AppSpec {
-        min_size: Some((1280.0, 800.0)),
+        min_size: Some(window::LEAST),
         fonts: theme::FONTS,
         families: theme::FAMILIES,
         poll: Some(rhema_ui::poll),
         scenes: demo_data::SCENES,
-        ..AppSpec::new("Rhema", (1512.0, 945.0), init, rhema_ui::desk)
+        ..AppSpec::new("Rhema", window::USUAL, init, rhema_ui::desk)
     };
     let app = App::new(spec);
     let desk = app.handle();
@@ -269,7 +270,10 @@ fn with_outputs(setup: Setup, demo_outputs: bool, listen: impl FnOnce(AppHandle<
         }
     };
     let app = app(Setup { outputs: Some(Box::new(start)), ..setup }, listen)
-        .on_window(move |w| *desk.borrow_mut() = Some(w.clone()))
+        .on_window(move |w| {
+            window::fit(w);
+            *desk.borrow_mut() = Some(w.clone());
+        })
         .on_displays(move |_, _| {
             if let Some(f) = &*on_displays.borrow() {
                 f();
