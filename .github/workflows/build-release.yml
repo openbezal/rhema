@@ -8,6 +8,10 @@ on:
     tags:
       - v*
   workflow_dispatch:
+    inputs:
+      try:
+        description: "Only try the Linux packages of this earlier run (its number). Empty: build everything."
+        default: ""
 
 permissions:
   contents: read
@@ -33,6 +37,7 @@ defaults:
 jobs:
   test-windows:
     name: Test (Windows, ${{ matrix.part }})
+    if: ${{ !inputs.try }}
     runs-on: windows-latest
     timeout-minutes: 60
     strategy:
@@ -63,6 +68,7 @@ jobs:
 
   test-linux:
     name: Test (Linux, ${{ matrix.part }})
+    if: ${{ !inputs.try }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     strategy:
@@ -73,7 +79,7 @@ jobs:
             crates: -p rhema-app
           - part: outputs
             crates: -p rhema-output
-            # As on Windows: no graphics card.
+            # As on Windows: how fast video moves, without a graphics card.
             skip: >-
               --skip a_video_plays_on_through_a_fade_without_a_ghost
               --skip clear_is_finished_by_the_watchdog_when_a_fade_gets_stuck
@@ -81,6 +87,9 @@ jobs:
               --skip a_decoder_that_hangs_or_fails_never_delays_the_words_clear_or_black
               --skip a_video_plays_on_through_verses_parts_and_clear
               --skip outputs_sharing_a_video_are_in_step_and_it_is_decoded_once
+              --skip words_over_a_video_melt_and_then_it_costs_what_it_did
+              --skip a_video_moves_at_full_speed_only_while_somebody_receives_it
+              --skip operator_monitors_follow_a_video_at_a_modest_rate_and_the_words_at_once
           - part: the rest
             crates: --workspace --exclude rhema-app --exclude rhema-output
     steps:
@@ -92,8 +101,30 @@ jobs:
           workspaces: app
       - run: cargo test ${{ matrix.crates }} --no-fail-fast -- --test-threads=1 ${{ matrix.skip }}
 
+      # A feed sent over the real NDI, and received again on the same computer.
+      - name: Send a verse over NDI
+        if: ${{ !cancelled() && matrix.part == 'app' }}
+        run: |
+          sudo apt-get install -y --no-install-recommends avahi-daemon dbus
+          sudo service dbus start
+          sudo service avahi-daemon start
+          RHEMA_NDI_RUNTIME="$PWD/../sdk/ndi/linux/libndi.so" cargo test -p rhema-app ndi_e2e -- --ignored --nocapture
+
+      # A microphone that hears one steady tone.
+      - name: Listen to a microphone
+        if: ${{ !cancelled() && matrix.part == 'the rest' }}
+        run: |
+          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils libasound2-plugins
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=desk
+          pactl load-module module-sine sink=desk frequency=440
+          pactl set-default-source desk.monitor
+          cargo test -p rhema-audio --test manual_mic -- --ignored --nocapture | tee "$RUNNER_TEMP/mic.txt"
+          grep -E "frames received \([1-9][0-9]* with signal\)" "$RUNNER_TEMP/mic.txt"
+
   build:
     name: Build (${{ matrix.name }})
+    if: ${{ !inputs.try }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -246,15 +277,10 @@ jobs:
             if ($p.HasExited) { Stop-OnCrash "at fresh start $n" $p.ExitCode } else { Stop-Process $p }
           }
 
-      # Opens both packages on a screen that exists only in memory, and looks at the desk.
-      - name: Try the Linux packages
-        if: runner.os == 'Linux'
-        run: packaging/linux-try.sh dist "$RUNNER_TEMP/pictures"
-
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && runner.os != 'macOS' }}
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
         with:
-          name: pictures-of-the-desk-${{ matrix.name }}
+          name: pictures-of-the-desk
           path: ${{ runner.temp }}/pictures/
           if-no-files-found: ignore
           retention-days: 7
@@ -266,9 +292,36 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # On a computer that did not build it, with two screens that exist only in memory.
+  try-linux:
+    name: Try the Linux packages
+    needs: build
+    if: ${{ !cancelled() && (inputs.try || needs.build.result == 'success') }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: Rhema-linux-x86_64.AppImage
+          path: files
+          run-id: ${{ inputs.try || github.run_id }}
+          github-token: ${{ github.token }}
+      - run: packaging/linux-try.sh ../files "$RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-of-the-desk-linux
+          path: ${{ runner.temp }}/pictures/
+          if-no-files-found: ignore
+          retention-days: 7
+
   release:
     name: Make the draft release
-    needs: [build, test-windows, test-linux]
+    needs: [build, test-windows, test-linux, try-linux]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
