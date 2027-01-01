@@ -91,8 +91,19 @@ const ALIASES: &[(&str, u8)] = &[
 ];
 
 /// Resolves a book from a typed name: aliases, USFM codes, then the first canon book whose
-/// English name starts with what was typed ("1 sam" → 1 Samuel, "gen" → Genesis).
+/// English name starts with what was typed ("1 sam" → 1 Samuel, "gen" → Genesis). The number of a
+/// book can also be said or written out ("First Samuel", "1st Samuel", "II Kings").
 pub fn match_book(typed: &str) -> Option<u8> {
+    let numbered = typed.trim_start().split_once(char::is_whitespace).and_then(|(first, rest)| {
+        let n = match first.trim_end_matches('.').to_lowercase().as_str() {
+            "i" | "1st" | "first" => '1',
+            "ii" | "2nd" | "second" => '2',
+            "iii" | "3rd" | "third" => '3',
+            _ => return None,
+        };
+        rest.chars().any(char::is_alphabetic).then(|| format!("{n} {rest}"))
+    });
+    let typed = numbered.as_deref().unwrap_or(typed);
     let key: String = typed
         .chars()
         .filter(|c| c.is_alphanumeric())
@@ -171,6 +182,12 @@ mod tests {
         assert_eq!(r("jn 3 16"), Some((43, 3, Some(16), None)));
         assert_eq!(r("1 sam 3"), Some((9, 3, None, None)));
         assert_eq!(r("1 John 4:9"), Some((62, 4, Some(9), None)));
+        for typed in ["First Samuel 3:4", "1st Samuel 3:4", "I Samuel 3:4", "i sam 3 4", "1Samuel 3:4"] {
+            assert_eq!(r(typed), Some((9, 3, Some(4), None)), "{typed}");
+        }
+        assert_eq!(r("II Kings 2:11"), Some((12, 2, Some(11), None)));
+        assert_eq!(r("third john 1:4"), Some((64, 1, Some(4), None)));
+        assert_eq!(r("is 40:31"), Some((23, 40, Some(31), None)), "Isaiah is not a first book");
         assert_eq!(r("gen 1:9-11"), Some((1, 1, Some(9), Some(11))));
         assert_eq!(r("JA 2 2"), Some((59, 2, Some(2), None)));
         assert_eq!(r("Psalm 23"), Some((19, 23, None, None)));

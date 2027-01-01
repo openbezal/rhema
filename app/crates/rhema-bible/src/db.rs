@@ -124,7 +124,11 @@ impl BibleDb {
             .prepare_cached("SELECT book_number, name, abbreviation FROM books WHERE translation_code = ?1")?;
         let rows = stmt.query_map([code.as_str()], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
         for row in rows {
-            let (b, name, abbreviation) = row?;
+            let (b, mut name, abbreviation) = row?;
+            // Some of the files call it that; everyone else calls it Revelation (#138).
+            if name == "Revelation of John" {
+                "Revelation".clone_into(&mut name);
+            }
             let slot = usize::try_from(b).ok().and_then(|b| b.checked_sub(1)).and_then(|i| books.get_mut(i));
             match slot {
                 Some(s) => *s = BookName { name, abbreviation },

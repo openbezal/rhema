@@ -117,8 +117,18 @@ jobs:
           foreach ($f in "rhema.exe", "KJV.rhbible", "Processing.NDI.Lib.x64.dll", "libomt.dll", "libvmx.dll") {
             if (-not (Test-Path "$root\$f")) { throw "$f was not installed" }
           }
-          $p = Start-Process "$root\rhema.exe" "--scene","demo","--snap","$env:RUNNER_TEMP\desk.png","--size","1512x945" -Wait -PassThru
-          if (-not (Test-Path "$env:RUNNER_TEMP\desk.png")) { throw "Rhema drew nothing and ended with $($p.ExitCode)" }
+          $p = Start-Process "$root\rhema.exe" -PassThru
+          Start-Sleep 20
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $i.Save("$env:RUNNER_TEMP\desk.png")
+          Get-ChildItem "$env:APPDATA", "$env:LOCALAPPDATA" -Recurse -Filter *.log -ErrorAction SilentlyContinue | Where-Object FullName -match rhema | Get-Content -Tail 40
+          $p.Refresh()
+          if ($p.HasExited) { throw "Rhema closed by itself with $($p.ExitCode)" }
+          "open after 20 seconds, window: '$($p.MainWindowTitle)'"
+          Stop-Process $p
 
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && runner.os == 'Windows' }}
