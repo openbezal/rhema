@@ -95,10 +95,7 @@ fn list(s: &AppState, w: f32) -> El {
         .child(grow())
         .child(add_button("add-screen", "Add screen", OutputKind::Display))
         .child(add_button("add-ndi", "Add NDI feed", OutputKind::Ndi))
-        .child(add_button("add-omt", "Add OMT feed", OutputKind::Omt))
-        .child(
-            button(Some("Done"), None, Variant::Neutral, Size::Small).key("outputs-close").ml(sp::S2).mr(10.0).help("Back to the desk (Esc)").on_press(outputs::close),
-        );
+        .child(add_button("add-omt", "Add OMT feed", OutputKind::Omt).mr(10.0));
     let inner = w - 2.0 * sp::S4;
     let per_row = (((inner + sp::S4) / (CARD_MIN + sp::S4)).floor() as usize).clamp(1, if o.settings.outputs.len() <= 4 { 2 } else { 3 });
     let card_w = ((inner - sp::S4 * (per_row - 1) as f32) / per_row as f32).floor();

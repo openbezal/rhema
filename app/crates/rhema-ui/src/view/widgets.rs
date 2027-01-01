@@ -152,6 +152,11 @@ pub fn header_sub(s: impl Into<String>) -> El {
         .truncate()
 }
 
+/// Leaves a screen that stands in for the desk: a bare ×, always at the top right of the window.
+pub fn close_button(key: &'static str) -> El {
+    button(None, Some(&icons::X), Variant::Quiet, Size::Small).key(key).label("Close").hover_fill(NAVE.hover).ml(sp::S2).mr(-6.0).help("Close (Esc)")
+}
+
 pub fn grow() -> El {
     el().grow(1.0)
 }

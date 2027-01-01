@@ -4,7 +4,7 @@ use rhema_core::outputs::{OUTPUT_RATES, OUTPUT_SIZES};
 use rhema_core::{Desk, OutputKind, OutputSpec};
 use rune::{El, ScrollSpec, col, el, row, text, text_input};
 
-use super::super::widgets::{Size, Variant, button, choice, disabled, grow, segments, switch, zone, zone_header};
+use super::super::widgets::{Size, Variant, button, choice, close_button, disabled, grow, segments, switch, zone, zone_header};
 use crate::outputs::{self, edit};
 use crate::theme::{NAVE, h, r, sp, ty};
 use crate::AppState;
@@ -29,14 +29,15 @@ fn choices(key: &str, items: Vec<El>) -> El {
 pub fn panel(s: &AppState, w: f32) -> El {
     let t = &*NAVE;
     let z = zone("output-editor").w(w);
-    let Some(e) = s.outputs.editing() else { return z.child(zone_header("Choose an output", None)) };
+    let close = close_button("outputs-close").on_press(outputs::close);
+    let Some(e) = s.outputs.editing() else { return z.child(zone_header("Choose an output", None).pr(sp::S4).child(grow()).child(close)) };
     let id = e.id;
     let main = s.outputs.settings.main().is_some_and(|m| m.id == id);
-    let header = zone_header("Settings", None).child(grow()).child(
+    let header = zone_header("Settings", None).pr(sp::S4).child(
         button(Some("Duplicate"), None, Variant::Quiet, Size::Small).key("output-duplicate").help("Copy this output, turned off").on_press(move |s: &mut AppState| outputs::duplicate(s, id)),
     );
     let remove = button(Some("Remove"), None, Variant::Quiet, Size::Small).key("output-remove").on_press(move |s: &mut AppState| outputs::remove(s, id));
-    let header = header.child(if main { disabled(remove).help("The main output cannot be removed") } else { remove });
+    let header = header.child(if main { disabled(remove).help("The main output cannot be removed") } else { remove }).child(grow()).child(close);
 
     let name = row().h(h::BUTTON).px(sp::S3).radius(r::MD).fill(t.well).items_center().child(
         text_input(&s.outputs.name, ty::BASE_MEDIUM)

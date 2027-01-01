@@ -4,7 +4,7 @@ use rhema_program::theme::{Background, DualArrangement, ImageFit, LayoutKind, Ov
 use rhema_program::{FracRect, Theme};
 use rune::{El, Icon, ScrollSpec, Tx, col, icon, row, text};
 
-use super::super::widgets::{Size, Variant, button, disabled, grow, zone, zone_header};
+use super::super::widgets::{Size, Variant, button, close_button, disabled, grow, zone, zone_header};
 use super::fields::{Num, choice, color_row, commit, glyph, labelled, num, number, numbers, segments, toggle};
 use super::place::{self, Part, rect_of, set_rect};
 use super::sample::Sample;
@@ -17,7 +17,7 @@ use crate::{AppState, icons};
 pub(super) fn view(s: &AppState, b: &Builder, w: f32, hgt: f32) -> El {
     let inner = w - 2.0 * sp::S4;
     let parts = zone("theme-parts")
-        .child(zone_header("Parts", None))
+        .child(zone_header("Parts", None).pr(sp::S4).child(grow()).child(close_button("themes-close").on_press(super::close)))
         .child(col().px(sp::S2).pb(sp::S2).gap(2.0).children(Part::ALL.map(|p| part_row(b, p))));
     let props = zone("theme-properties").grow(1.0).child(zone_header(b.part.label(), None)).child(
         col()

@@ -7,7 +7,7 @@ use rhema_program::theme::Background;
 use rhema_program::Theme;
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text, text_input};
 
-use super::super::widgets::{Size, Variant, button, disabled, dot, grow, zone, zone_header};
+use super::super::widgets::{Size, Variant, button, close_button, disabled, dot, grow, zone, zone_header};
 use super::panel::summary;
 use super::picture::thumb;
 use super::place::Part;
@@ -44,6 +44,7 @@ pub(super) fn view(s: &AppState, w: f32, body_h: f32) -> El {
                 .on_press(|s: &mut AppState| s.themes.menu = if s.themes.menu == Some(Menu::New) { None } else { Some(Menu::New) }),
         );
     let chosen = selected(s);
+    let header = if chosen.is_none() { header.child(close_button("themes-close").on_press(super::close)) } else { header };
     let grid = |themes: &[Arc<Theme>]| {
         row().flex_wrap().gap(sp::S4).children(themes.iter().map(|t| card(s, t, card_w, chosen.as_ref().is_some_and(|c| c.id == t.id))))
     };
@@ -132,10 +133,12 @@ fn details(s: &AppState, theme: &Arc<Theme>, w: f32, hgt: f32) -> El {
     let id = theme.id.clone();
     let users = used_by(s, &id);
 
+    let close = close_button("themes-close").on_press(super::close);
     let name = match s.themes.rename.as_ref().filter(|r| r.id == id) {
         Some(rn) => row()
             .h(sp::ZONE_HEADER)
-            .px(sp::S4 - sp::S2)
+            .pl(sp::S4 - sp::S2)
+            .pr(sp::S4)
             .items_center()
             .child(
                 row().grow(1.0).h(h::BUTTON_SMALL + 2.0).px(sp::S2).radius(r::SM).items_center().fill(t.raise).border(1.0, t.accent).child(
@@ -149,10 +152,11 @@ fn details(s: &AppState, theme: &Arc<Theme>, w: f32, hgt: f32) -> El {
                         .on_submit(|s: &mut AppState, _: &mut Tx| commit_rename(s))
                         .on_focus_lost(|s: &mut AppState, _: &mut Tx| commit_rename(s)),
                 ),
-            ),
+            )
+            .child(close),
         None => zone_header(&theme.name, None).pr(sp::S4).child(grow()).child(
             text(if theme.builtin { "Built in" } else { "Your theme" }).font(ty::META).color(t.mute),
-        ),
+        ).child(close),
     };
 
     let tile = ((inner - sp::S2) / 2.0).floor();

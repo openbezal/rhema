@@ -594,6 +594,14 @@ pub(super) fn toggle(s: &mut AppState) {
     }
 }
 
+/// Back to the desk, asking first about a theme that is not saved.
+pub(super) fn close(s: &mut AppState) {
+    if s.themes.builder.is_some() {
+        fields::commit(s);
+    }
+    leave(s, Then::Desk(s.ui.product));
+}
+
 /// A product tab in the top bar.
 pub(super) fn to_product(s: &mut AppState, p: Product) {
     settings::close(s);
