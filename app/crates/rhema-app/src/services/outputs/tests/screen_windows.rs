@@ -31,9 +31,13 @@ fn unplugging_takes_the_window_down_and_it_returns_with_the_display() {
 
     // It comes back with a new system id and another resolution.
     plug(&mut d, vec![laptop(), display("t:7", "Projector", (1920, 1080), 1600)]);
-    d.until("it shows again", |d| d.state(1) == OutputState::Live);
+    // The message goes by itself, on a slow computer before the first picture is there.
+    let mut told = false;
+    d.until("it shows again, and says so", |d| {
+        told |= d.toast().contains("“Main” is back on Projector");
+        told && d.state(1) == OutputState::Live
+    });
     assert_eq!(shown(&d), ["Projector"]);
-    assert!(d.toast().contains("“Main” is back on Projector"), "{}", d.toast());
     d.until("at the new size", |d| d.rt.state.outputs.screens[&OutputId(1)].size() == (1920, 1080));
 }
 
