@@ -68,3 +68,6 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.matrixmultiply]
 opt-level = 3
+# The model's file is checked when listening starts, and sentences wait for that.
+[profile.dev.package.sha2]
+opt-level = 3

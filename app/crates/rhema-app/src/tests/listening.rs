@@ -576,3 +576,64 @@ fn the_computer_stays_awake_while_rhema_listens_or_an_output_is_on() {
     settle(&mut rt);
     assert!(!rt.state.ui.awake);
 }
+
+/// Counts how often it is told to get ready.
+struct Lazy(Arc<AtomicUsize>, rhema_detect::Rarity);
+
+impl rhema_detect::PassageSearch for Lazy {
+    fn fts(&self, _: &rhema_detect::FtsQuery, _: usize) -> Vec<rhema_detect::FtsHit> {
+        Vec::new()
+    }
+    fn nearest(&self, _: &str, _: usize) -> Option<Vec<rhema_detect::VectorHit>> {
+        None
+    }
+    fn translations(&self) -> &[TranslationCode] {
+        &[]
+    }
+    fn rarity(&self) -> &rhema_detect::Rarity {
+        &self.1
+    }
+    fn prepare(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn the_verse_search_gets_ready_when_listening_starts_on_the_bible_page() {
+    let count = Arc::new(AtomicUsize::new(0));
+    let lazy = |n: &Arc<AtomicUsize>| Box::new(Lazy(n.clone(), rhema_detect::Rarity::default()));
+    let ready = |n: &Arc<AtomicUsize>| n.load(Ordering::SeqCst);
+    let mut handle = None;
+    let mut r = rig_with(Arc::new(Puppet::default()), good_mic(), Some("test"), |l| {
+        l.open(Arc::new(crate::demo::DemoBible::kjv()), Some(lazy(&count)));
+        handle = Some(l.clone());
+    });
+    let listen = handle.unwrap();
+    // A fuller Bible that arrives before anyone listens does not get ready either.
+    let newer = Arc::new(AtomicUsize::new(0));
+    listen.use_search(lazy(&newer));
+    let page = |r: &mut Rig, p| {
+        r.rt.update(|s, _| s.ui.product = p);
+        settle(&mut r.rt);
+    };
+    page(&mut r, rhema_ui::Product::Songs);
+    r.toggle();
+    r.until("listening to songs", |s| s.core.run.is_some());
+    r.quiet_moment();
+    assert_eq!((ready(&count), ready(&newer)), (0, 0));
+    r.toggle();
+    r.until("the end", |s| s.core.run.is_none());
+
+    page(&mut r, rhema_ui::Product::Bible);
+    for _ in 0..2 {
+        r.toggle();
+        r.until("listening", |s| s.core.run.is_some());
+        r.quiet_moment();
+        assert_eq!((ready(&count), ready(&newer)), (0, 1), "once is enough");
+        r.toggle();
+        r.until("the end", |s| s.core.run.is_none());
+    }
+    // From then on a new one is ready before it is needed.
+    listen.use_search(lazy(&count));
+    r.until("the new one", |_| ready(&count) == 1);
+}

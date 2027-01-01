@@ -70,9 +70,9 @@ struct Inner {
     detect_work: Mutex<Option<flume::Receiver<detect::Work>>>,
     /// Cancels the latest run asked for.
     current: Mutex<Option<RunToken>>,
-    /// Gives the search thread a new Bible to search.
-    search: flume::Sender<search::Search>,
-    new_search: flume::Receiver<search::Search>,
+    /// Tells the search thread to get ready, or gives it a new Bible to search.
+    search: flume::Sender<search::Order>,
+    search_orders: flume::Receiver<search::Order>,
     /// Cancels the microphone test in Settings.
     test: Mutex<Option<RunToken>>,
     last_run: AtomicU64,
@@ -89,7 +89,7 @@ impl Listen {
     /// Starts the listening thread. The microphone stays closed until listening is asked for.
     pub fn new<B: Backend>(desk: Desk, deps: Deps<B>) -> Self {
         let (detect, detect_work) = flume::bounded(DETECT_QUEUE);
-        let (search, new_search) = flume::unbounded();
+        let (search, search_orders) = flume::unbounded();
         Self(Arc::new(Inner {
             engine: engine::spawn(deps, desk.clone(), detect.clone()),
             desk,
@@ -97,7 +97,7 @@ impl Listen {
             detect_work: Mutex::new(Some(detect_work)),
             current: Mutex::new(None),
             search,
-            new_search,
+            search_orders,
             test: Mutex::new(None),
             last_run: AtomicU64::new(0),
             on_screen: Mutex::new(None),
@@ -107,13 +107,13 @@ impl Listen {
     /// Starts detection against `bible`. Without `search` there are no paraphrases.
     pub fn open(&self, bible: Bible, search: Option<Box<dyn PassageSearch>>) {
         let Some(work) = lock(&self.0.detect_work).take() else { return };
-        let jobs = search.map(|s| search::spawn(s, self.0.new_search.clone(), bible.clone(), self.0.desk.clone()));
+        let jobs = search.map(|s| search::spawn(s, self.0.search_orders.clone(), bible.clone(), self.0.desk.clone()));
         detect::spawn(work, bible, jobs, self.0.desk.clone());
     }
 
     /// Searches with `search` from now on: more Bibles or the model arrived.
     pub fn use_search(&self, search: search::Search) {
-        let _ = self.0.search.send(search);
+        let _ = self.0.search.send(search::Order::Use(search));
     }
 
     /// Finds out whether listening could start, for the desk to say why not.
@@ -231,6 +231,9 @@ impl Inner {
             old.cancel();
         }
         s.listening.run = Some(run);
+        if s.core.desk == rhema_core::Desk::Bible {
+            let _ = self.search.send(search::Order::GetReady);
+        }
         let _ = self
             .engine
             .commands

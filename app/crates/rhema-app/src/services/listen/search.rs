@@ -54,17 +54,14 @@ impl BibleSearch {
         if from.is_empty() {
             from.extend(self.translations.first());
         }
-        let mut verses = Vec::new();
+        let mut texts = Vec::new();
         for code in from {
             match db.load_translation(code) {
-                Ok(t) => {
-                    let chapters = (1..=66).flat_map(|b| (1..=t.chapter_count(b)).map(move |c| (b, c)));
-                    verses.extend(chapters.filter_map(|(b, c)| t.chapter(b, c)).flatten().filter_map(|v| v.text));
-                }
+                Ok(t) => texts.push(t),
                 Err(e) => tracing::warn!(target: "detect", "cannot weigh the words of {code}: {e}"),
             }
         }
-        Rarity::new(verses)
+        Rarity::new(texts.iter().flat_map(|t| t.texts()))
     }
 
     fn load_meaning(&self) -> Option<Meaning> {
@@ -75,8 +72,7 @@ impl BibleSearch {
         let start = Instant::now();
         let db = self.db.lock().unwrap_or_else(PoisonError::into_inner);
         let opened = Meaning::open(&files.model, &files.index, db.manifest()).and_then(|m| {
-            let kjv = db.load_translation(&TranslationCode::new("KJV").expect("a valid code"))?;
-            let john = kjv.text(PassageRef { book: 43, chapter: 3, verse: 16 });
+            let john = db.text(&TranslationCode::new("KJV").expect("a valid code"), PassageRef { book: 43, chapter: 3, verse: 16 })?;
             m.check(john.as_deref().unwrap_or_default())?;
             Ok(m)
         });
@@ -135,8 +131,15 @@ impl PassageSearch for BibleSearch {
 
 pub type Search = Box<dyn PassageSearch>;
 
-/// `newer` brings a search to use from then on.
-pub fn spawn(mut search: Search, newer: flume::Receiver<Search>, bible: Bible, handle: Desk) -> flume::Sender<ParaphraseJob> {
+/// What the search thread is told besides sentences.
+pub enum Order {
+    /// Listening begins: sentences will follow. Until then the search takes next to no memory.
+    GetReady,
+    /// Search with this from now on.
+    Use(Search),
+}
+
+pub fn spawn(mut search: Search, orders: flume::Receiver<Order>, bible: Bible, handle: Desk) -> flume::Sender<ParaphraseJob> {
     let (tx, rx) = flume::bounded::<ParaphraseJob>(QUEUE);
     let spawned = std::thread::Builder::new().name("rhema-search".into()).spawn(move || {
         let prepare = |search: &Search| {
@@ -144,16 +147,17 @@ pub fn spawn(mut search: Search, newer: flume::Receiver<Search>, bible: Bible, h
                 tracing::error!(target: "detect", "the verse search could not get ready");
             }
         };
-        prepare(&search);
         enum Next {
             Job(Option<ParaphraseJob>),
-            Use(Search),
+            Do(Order),
             Alone,
         }
+        // Whether the search has been needed yet.
+        let mut ready = false;
         let mut alone = false;
         loop {
             let jobs = flume::Selector::new().recv(&rx, |j| Next::Job(j.ok()));
-            let next = if alone { jobs.wait() } else { jobs.recv(&newer, |n| n.map_or(Next::Alone, Next::Use)).wait() };
+            let next = if alone { jobs.wait() } else { jobs.recv(&orders, |o| o.map_or(Next::Alone, Next::Do)).wait() };
             let job = match next {
                 Next::Job(Some(job)) => job,
                 Next::Job(None) => return,
@@ -161,12 +165,23 @@ pub fn spawn(mut search: Search, newer: flume::Receiver<Search>, bible: Bible, h
                     alone = true;
                     continue;
                 }
-                Next::Use(s) => {
+                Next::Do(Order::GetReady) => {
+                    if !ready {
+                        prepare(&search);
+                    }
+                    ready = true;
+                    continue;
+                }
+                Next::Do(Order::Use(s)) => {
                     search = s;
-                    prepare(&search);
+                    if ready {
+                        prepare(&search);
+                    }
                     continue;
                 }
             };
+            // The first sentence makes it ready if nobody asked before, as after songs.
+            ready = true;
             let found = catch_unwind(AssertUnwindSafe(|| paraphrase::run(&job, &*search, &*bible)));
             let Ok(found) = found else {
                 tracing::error!(target: "detect", "paraphrase search failed on one sentence");
