@@ -46,6 +46,7 @@ jobs:
             # These measure smooth video, or drawing that is quick to start: not without a graphics card.
             skip: >-
               --skip a_video_plays_on_through_a_fade_without_a_ghost
+              --skip clear_is_finished_by_the_watchdog_when_a_fade_gets_stuck
               --skip stuck_drawing_is_restarted_and_then_given_up_until_asked
               --skip a_decoder_that_hangs_or_fails_never_delays_the_words_clear_or_black
               --skip a_video_plays_on_through_verses_parts_and_clear
@@ -135,6 +136,21 @@ jobs:
           foreach ($f in "rhema.exe", "KJV.rhbible", "Processing.NDI.Lib.x64.dll", "libomt.dll", "libvmx.dll") {
             if (-not (Test-Path "$root\$f")) { throw "$f was not installed" }
           }
+          # If Rhema crashes, Windows keeps what it was doing.
+          $dumps = New-Item -ItemType Directory "$env:RUNNER_TEMP\crashes"
+          $wer = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\rhema.exe"
+          New-Item $wer -Force | Out-Null
+          New-ItemProperty $wer -Name DumpFolder -Value $dumps.FullName -PropertyType ExpandString | Out-Null
+          New-ItemProperty $wer -Name DumpType -Value 2 -PropertyType DWord | Out-Null
+          function Show-Crashes {
+            Start-Sleep 5
+            $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+            foreach ($d in Get-ChildItem $dumps) {
+              "== $($d.Name) $($d.Length)"
+              if (Test-Path $cdb) { & $cdb -z $d.FullName -y "$pwd\target\x86_64-pc-windows-msvc\ship;srv*$env:RUNNER_TEMP\symbols*https://msdl.microsoft.com/download/symbols" -lines -c ".ecxr; kn 60; ~*kn 14; lm; q" | Select-Object -Last 400 }
+              else { "no debugger on this computer" }
+            }
+          }
           $p = Start-Process "$root\rhema.exe" -PassThru
           Start-Sleep 20
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -156,9 +172,20 @@ jobs:
           Save-Picture "desk"
           Get-ChildItem "$env:APPDATA", "$env:LOCALAPPDATA" -Recurse -Filter *.log -ErrorAction SilentlyContinue | Where-Object FullName -match rhema | Get-Content -Tail 40
           $p.Refresh()
-          if ($p.HasExited) { throw "Rhema closed by itself with $($p.ExitCode)" }
+          if ($p.HasExited) { Show-Crashes; throw "Rhema closed by itself with $($p.ExitCode)" }
           "open after 20 seconds, window: '$($p.MainWindowTitle)'"
           Stop-Process $p
+          # A crash at the first start does not come every time.
+          foreach ($n in 1..8) {
+            Start-Sleep 2
+            Get-ChildItem "$env:APPDATA", "$env:LOCALAPPDATA" -Recurse -Directory -Filter "com.openbezal.rhema.live" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+            $p = Start-Process "$root\rhema.exe" -PassThru
+            Start-Sleep 15
+            $p.Refresh()
+            if ($p.HasExited) { Show-Crashes; throw "Rhema closed by itself at fresh start $n with $($p.ExitCode)" }
+            Stop-Process $p
+          }
+          "8 more fresh starts stayed open"
 
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && runner.os == 'Windows' }}

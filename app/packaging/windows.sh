@@ -14,7 +14,9 @@ rune=${RUNE_CLI:-target/tools/release/rune}
 [ -n "${RHEMA_LIBRARY:-}" ] || echo "windows.sh: no RHEMA_LIBRARY, so this app will only ever have the KJV" >&2
 [ -n "${RHEMA_UPDATE_KEY:-}" ] || echo "windows.sh: no RHEMA_UPDATE_KEY, so this app will not update itself" >&2
 # Everything in one program: churches are not asked to install Microsoft's runtime first.
-RUSTFLAGS="-C target-feature=+crt-static" cargo build --profile ship -p rhema-app --target x86_64-pc-windows-msvc
+# The names of its parts go in a file beside it, to read a crash with. They are not in the installer.
+CARGO_PROFILE_SHIP_DEBUG=line-tables-only CARGO_PROFILE_SHIP_STRIP=none \
+  RUSTFLAGS="-C target-feature=+crt-static" cargo build --profile ship -p rhema-app --target x86_64-pc-windows-msvc
 rm -rf "$stage" "$out"
 mkdir -p "$stage"
 cp ../sdk/ndi/windows/Processing.NDI.Lib.x64.dll ../sdk/omt/windows/libomt.dll ../sdk/omt/windows/libvmx.dll "$stage/"
