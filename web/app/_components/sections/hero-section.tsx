@@ -1,4 +1,5 @@
 import { IconBrandGithub } from "@tabler/icons-react";
+import { AppScreen } from "../ui/app-screen";
 import { Button } from "../ui/button";
 import { Container } from "../ui/container";
 import { DownloadButton } from "../ui/download-button";
@@ -11,7 +12,6 @@ export function HeroSection({ stars }: { stars: number }) {
       className="relative overflow-hidden"
       aria-label="Rhema introduction"
     >
-      <HeroGlow />
       <Container
         as="div"
         className="relative flex flex-col items-center gap-12 py-20 text-center md:py-24 lg:py-28"
@@ -48,20 +48,14 @@ export function HeroSection({ stars }: { stars: number }) {
             Available for Windows and macOS
           </p>
         </div>
+
+        <AppScreen
+          src="/screens/bible.webp"
+          alt="Rhema during a sermon: the live transcript, the verses it found, the Bible, and Genesis 1:9 on the main screen"
+          priority
+          className="object-left"
+        />
       </Container>
     </section>
-  );
-}
-
-function HeroGlow() {
-  return (
-    <div
-      aria-hidden
-      className="pointer-events-none absolute inset-x-0 -top-24 mx-auto h-[520px] w-full max-w-[1440px] opacity-60"
-      style={{
-        background:
-          "radial-gradient(60% 50% at 50% 0%, rgba(0,153,255,0.18) 0%, rgba(0,153,255,0.05) 40%, transparent 70%)",
-      }}
-    />
   );
 }

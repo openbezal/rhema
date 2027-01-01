@@ -2,6 +2,7 @@ import { SiteNav } from "../_components/sections/site-nav";
 import { HeroSection } from "../_components/sections/hero-section";
 import { StatsSection } from "../_components/sections/stats-section";
 import { HowItWorksSection } from "../_components/sections/how-it-works-section";
+import { ShowcaseSection } from "../_components/sections/showcase-section";
 import { FeaturesSection } from "../_components/sections/features-section";
 import { AudienceSection } from "../_components/sections/audience-section";
 import { ComparisonSection } from "../_components/sections/comparison-section";
@@ -23,6 +24,7 @@ export default async function Home() {
         <HeroSection stars={stars} />
         <StatsSection stars={stars} />
         <HowItWorksSection />
+        <ShowcaseSection />
         <FeaturesSection />
         <AudienceSection />
         <ComparisonSection />
