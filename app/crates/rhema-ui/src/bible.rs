@@ -15,6 +15,9 @@ pub struct Translation {
 pub trait BibleView: VerseLookup {
     /// Installed translation codes, in picker order.
     fn translations(&self) -> Vec<TranslationCode>;
+    /// The translations the desk uses from now on. They may be made quicker to read; every other one
+    /// still answers. Never waits.
+    fn in_use(&self, _primary: &TranslationCode, _secondary: Option<&TranslationCode>) {}
     /// The translation's full name and who allows its use, where known.
     fn about(&self, _code: &TranslationCode) -> Option<Translation> {
         None

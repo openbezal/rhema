@@ -151,6 +151,7 @@ pub struct UiState {
 
 impl AppState {
     pub fn new(core: Core, services: Services) -> Self {
+        services.bible.in_use(&core.primary, core.secondary.as_ref());
         Self {
             core,
             ui: UiState::default(),
@@ -252,7 +253,11 @@ pub fn confirm(s: &mut AppState) -> Outcome {
 /// `Core`'s messages for the operator are shown here; every other effect goes to the runner.
 pub fn apply(s: &mut AppState, input: Input) -> Outcome {
     let bible = s.services.bible.clone();
+    let used = (s.core.primary.clone(), s.core.secondary.clone());
     let (outcome, effects) = s.core.apply_at(input, s.now, &*bible);
+    if (&used.0, &used.1) != (&s.core.primary, &s.core.secondary) {
+        bible.in_use(&s.core.primary, s.core.secondary.as_ref());
+    }
     let mut work = Vec::with_capacity(effects.len());
     for e in effects {
         match e {

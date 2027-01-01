@@ -18,6 +18,7 @@ mod setup;
 mod shortcuts;
 mod songs;
 mod themes;
+mod translations;
 mod updates;
 
 fn v(book: u8, chapter: u16, verse: u16) -> Passage {
