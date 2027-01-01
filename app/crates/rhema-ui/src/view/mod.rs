@@ -80,6 +80,8 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
     // Clicks don't take keyboard focus, so Enter / Space keep driving the desk after a click.
     cx.keyboard_focus_only();
     let t = &*NAVE;
+    // The desk is dark on a computer set to light too: Windows' own buttons must show on it.
+    cx.caption_color(t.ink);
     let (w, hgt) = cx.window_size();
     let chrome = cx.chrome_insets();
     let banners = data::banners(s);

@@ -76,7 +76,7 @@ fn an_output_without_a_picture_says_it_is_starting() {
     r.present(9);
     r.tiles_at("the others run", (9, 0));
     assert!(r.d.rt.find("output-starting-1").is_none());
-    r.d.svc.inject(Fault::Stall(Duration::from_millis(1500)));
+    r.d.svc.inject(Fault::Stall(Duration::from_secs(5)));
     r.set(4, |o| o.enabled = true);
     // Its sender is open long before its first picture is drawn.
     r.d.until("the sender is open", |d| d.svc.status().iter().any(|s| s.id == OutputId(4) && s.state == rhema_output::SinkState::Live));

@@ -40,7 +40,7 @@ fn a_video_moves_at_full_speed_only_while_somebody_receives_it() {
     svc.configure(OutputId(1), OutputConfig { kind, ..look() }).unwrap();
     svc.configure(OutputId(2), OutputConfig { kind: OutputKind::Monitor(rune::Pixels::default()), ..look() }).unwrap();
     svc.submit(john(1));
-    wait_for(Duration::from_secs(20), || (videos.decoded() > 3).then_some(()));
+    wait_for(Duration::from_secs(60), || (videos.decoded() > 3 && svc.status().iter().any(|s| s.id == OutputId(2) && s.stats.sent > 1)).then_some(()));
     let rate = |settle: u64| {
         std::thread::sleep(Duration::from_millis(settle));
         let (n, t) = (videos.decoded(), Instant::now());

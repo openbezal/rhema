@@ -403,7 +403,7 @@ impl Compositor {
             }
             let fades = || self.looks.values().filter_map(|l| l.last.as_ref()?.fade.as_ref());
             step = fades().map(|f| f.next).min();
-            self.shared.mail.finish(self.epoch, seen.0, fades().map(Fade::ends).max());
+            self.shared.mail.finish(self.epoch, seen.0, fades().map(Fade::ends).max(), self.gpu.is_some());
             if retry.is_none() && step.is_none() && self.shared.mail.stays_quiet(self.epoch, seen, REST) {
                 self.rest();
             }

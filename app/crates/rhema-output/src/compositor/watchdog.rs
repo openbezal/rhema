@@ -21,11 +21,14 @@ pub struct Limits {
     pub report: Duration,
     /// Drawing is restarted on a new thread.
     pub restart: Duration,
+    /// The same for drawing that has no graphics device ready yet. Getting one ready takes many
+    /// seconds on a slow computer, and a restart would only begin it again.
+    pub first: Duration,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { clear: Duration::from_millis(250), report: Duration::from_secs(2), restart: Duration::from_secs(8) }
+        Limits { clear: Duration::from_millis(250), report: Duration::from_secs(2), restart: Duration::from_secs(8), first: Duration::from_secs(45) }
     }
 }
 
@@ -75,10 +78,11 @@ pub(super) fn run(shared: Arc<Shared>, limits: Limits) {
                 reported = Some(since);
                 return Watch::Act(Act::Report);
             }
-            if now >= since + limits.restart {
+            let restart = if g.warm { limits.restart } else { limits.first };
+            if now >= since + restart {
                 return Watch::Act(Act::Restart);
             }
-            let mut next = since + if reported == Some(since) { limits.restart } else { limits.report };
+            let mut next = since + if reported == Some(since) { restart } else { limits.report };
             if let Some(t) = unpushed {
                 next = next.min(t);
             }
@@ -109,6 +113,7 @@ pub(super) fn run(shared: Arc<Shared>, limits: Limits) {
                 let epoch = shared.mail.with(|g| {
                     g.epoch += 1;
                     g.dead = false;
+                    g.warm = false;
                     g.busy_since = None;
                     g.force = true;
                     g.epoch

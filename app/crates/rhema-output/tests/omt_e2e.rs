@@ -42,7 +42,7 @@ fn a_missing_runtime_is_shown_on_the_output_and_nothing_else_breaks() {
     svc.configure(OutputId(1), OutputConfig::omt("Rhema OMT", FrameRate::Fps30, 320, 180, nowhere)).unwrap();
     svc.configure(OutputId(2), OutputConfig::tap(320, 180, AlphaMode::Straight)).unwrap();
     svc.submit(john(1));
-    wait_for(Duration::from_secs(20), || svc.latest_frame(OutputId(2)));
+    wait_for(Duration::from_secs(60), || svc.latest_frame(OutputId(2)));
     let state = wait_for(Duration::from_secs(5), || svc.status().into_iter().find(|s| s.id == OutputId(1) && s.state != SinkState::Opening)).state;
     assert!(matches!(&state, SinkState::Error(e) if e.contains("/nonexistent/libomt")), "{state:?}");
     svc.shutdown();
@@ -63,7 +63,7 @@ fn the_received_picture_is_the_composited_one() {
     svc.submit(john(1));
     let mut rx = Receiver::connect(rt, &address).unwrap();
 
-    assert!(svc.wait_idle(Duration::from_secs(20)), "the fade in never ended");
+    assert!(svc.wait_idle(Duration::from_secs(60)), "the fade in never ended");
     let sent = wait_for(Duration::from_secs(5), || svc.latest_frame(OutputId(2)));
     let end = Instant::now() + Duration::from_secs(20);
     let got = loop {

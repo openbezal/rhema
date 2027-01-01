@@ -13,10 +13,10 @@ use rhema_output::{AlphaMode, Fault, Limits, OutputConfig, OutputService, Proble
 use rhema_program::theme::{self, Background, Theme};
 use rhema_program::Rgba;
 
-const LONG: Duration = Duration::from_secs(30);
+const LONG: Duration = Duration::from_secs(60);
 
 fn limits() -> Limits {
-    Limits { clear: Duration::from_millis(150), report: Duration::from_millis(600), restart: Duration::from_secs(60) }
+    Limits { clear: Duration::from_millis(150), report: Duration::from_millis(600), restart: Duration::from_secs(60), first: Duration::from_secs(60) }
 }
 
 fn service(limits: Limits) -> OutputService {
@@ -136,9 +136,22 @@ fn clear_gets_out_while_drawing_is_stuck_and_nothing_stale_follows() {
     svc.shutdown();
 }
 
+/// Without a graphics card the first picture can take longer than a stuck one is given.
+#[test]
+fn a_slow_first_picture_is_not_taken_for_a_stuck_one() {
+    let limits = Limits { restart: Duration::from_millis(500), ..limits() };
+    let svc = OutputService::start(ServiceOptions { limits, ..ServiceOptions::default() }).unwrap();
+    svc.inject(Fault::Stall(Duration::from_secs(2)));
+    svc.configure(OutputId(1), OutputConfig { theme: theme::LOWER_THIRDS.into(), ..OutputConfig::tap(320, 180, AlphaMode::Straight) }).unwrap();
+    svc.submit(john(1));
+    wait_for(Duration::from_secs(60), || svc.latest_frame(OutputId(1)).filter(|f| f.present_rev == PresentRev(1)));
+    assert_eq!(svc.health().recoveries, 0);
+    svc.shutdown();
+}
+
 #[test]
 fn stuck_drawing_is_restarted_and_then_given_up_until_asked() {
-    let quick = Limits { clear: Duration::from_millis(100), report: Duration::from_millis(300), restart: Duration::from_millis(3000) };
+    let quick = Limits { clear: Duration::from_millis(100), report: Duration::from_millis(300), restart: Duration::from_millis(3000), first: Duration::from_millis(3000) };
     let (svc, keyed, opaque) = on_air(quick);
     svc.inject(Fault::Stall(Duration::from_secs(8)));
     svc.submit(john(2));

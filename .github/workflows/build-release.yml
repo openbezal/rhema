@@ -131,10 +131,22 @@ jobs:
           $p = Start-Process "$root\rhema.exe" -PassThru
           Start-Sleep 20
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type -Namespace Win -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, System.IntPtr e);'
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          $i.Save("$env:RUNNER_TEMP\desk.png")
+          function Save-Picture($name) {
+            $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $i.Save("$env:RUNNER_TEMP\pictures\$name.png")
+          }
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\pictures" | Out-Null
+          Save-Picture "first-start"
+          # "Start using Rhema", in the middle of GitHub's 1024 by 768 screen.
+          [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point 512, 477
+          Start-Sleep 1
+          [Win.Mouse]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
+          [Win.Mouse]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+          Start-Sleep 5
+          Save-Picture "desk"
           Get-ChildItem "$env:APPDATA", "$env:LOCALAPPDATA" -Recurse -Filter *.log -ErrorAction SilentlyContinue | Where-Object FullName -match rhema | Get-Content -Tail 40
           $p.Refresh()
           if ($p.HasExited) { throw "Rhema closed by itself with $($p.ExitCode)" }
@@ -144,8 +156,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         with:
-          name: picture-of-the-desk
-          path: ${{ runner.temp }}/desk.png
+          name: pictures-of-the-desk
+          path: ${{ runner.temp }}/pictures/
           if-no-files-found: ignore
           retention-days: 7
 

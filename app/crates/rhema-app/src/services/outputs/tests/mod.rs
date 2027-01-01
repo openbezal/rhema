@@ -23,7 +23,7 @@ mod themes;
 mod tiles;
 mod screen_windows;
 
-const LONG: Duration = Duration::from_secs(20);
+const LONG: Duration = Duration::from_secs(120);
 
 /// What one fake NDI feed was sent: when, which Live revision, which page, and the picture.
 #[derive(Clone)]

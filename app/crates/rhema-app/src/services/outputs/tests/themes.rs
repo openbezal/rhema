@@ -151,7 +151,8 @@ fn a_video_plays_only_while_something_shows_it() {
     assert_eq!(videos.open_files(), 1);
     d.update(themes::open_gallery);
     d.update(|s| s.outputs.settings.outputs[0].enabled = false);
-    assert_eq!(playing(&mut d), 0);
+    // A slow computer may still be busy with the pictures it was asked for.
+    assert!((0..20).any(|_| playing(&mut d) == 0), "it never stops");
 }
 
 #[test]

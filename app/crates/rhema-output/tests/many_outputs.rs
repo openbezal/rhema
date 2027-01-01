@@ -10,7 +10,7 @@ use rhema_core::{ClearMode, OutputId};
 use rhema_output::{AlphaMode, FrameRate, OutputConfig, OutputKind, OutputService, ServiceOptions, SinkState};
 use rhema_program::theme;
 
-const LONG: Duration = Duration::from_secs(30);
+const LONG: Duration = Duration::from_secs(60);
 
 #[test]
 fn three_outputs_with_different_themes_run_independently() {

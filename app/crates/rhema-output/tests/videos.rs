@@ -48,10 +48,10 @@ fn bar(f: &Frame) -> f32 {
 }
 
 fn next(svc: &OutputService, id: OutputId) -> Arc<Frame> {
-    wait_for(Duration::from_secs(20), || svc.latest_frame(id))
+    wait_for(Duration::from_secs(60), || svc.latest_frame(id))
 }
 fn frame_for(svc: &OutputService, id: OutputId, rev: u64) -> Arc<Frame> {
-    wait_for(Duration::from_secs(20), || svc.latest_frame(id).filter(|f| f.present_rev == PresentRev(rev)))
+    wait_for(Duration::from_secs(60), || svc.latest_frame(id).filter(|f| f.present_rev == PresentRev(rev)))
 }
 fn is_flat(f: &Frame, c: Rgba) -> bool {
     f.pixels.as_chunks::<4>().0.iter().all(|p| *p == c.0)
@@ -62,7 +62,7 @@ fn is_behind(f: &Frame, c: Rgba) -> bool {
 }
 /// Wait until the video itself is on `id`.
 fn playing(svc: &OutputService, id: OutputId) -> f32 {
-    wait_for(Duration::from_secs(20), || svc.latest_frame(id).map(|f| bar(&f)).filter(|b| *b > 0.0))
+    wait_for(Duration::from_secs(60), || svc.latest_frame(id).map(|f| bar(&f)).filter(|b| *b > 0.0))
 }
 
 #[test]
@@ -205,7 +205,7 @@ fn a_decoder_that_hangs_or_fails_never_delays_the_words_clear_or_black() {
         svc.configure(A, tap("clip", SMALL, AlphaMode::None)).unwrap();
         svc.submit(john(1));
         let behind = if good == 0 { FALLBACK } else { Rgba([200, 0, 0, 255]) };
-        wait_for(Duration::from_secs(10), || svc.latest_frame(A).filter(|f| is_behind(f, behind)));
+        wait_for(Duration::from_secs(60), || svc.latest_frame(A).filter(|f| is_behind(f, behind)));
         wait_for(Duration::from_secs(5), || (svc.health().video.map(|v| v.1) == Some(VideoProblem::Stuck)).then_some(()));
         let hung = worst(&svc);
         svc.submit(john(500));
@@ -231,7 +231,7 @@ fn a_file_that_cannot_play_shows_the_fallback_colour_and_says_why() {
         svc.change_themes([theme("clip", "clip")], ThemeAssets { videos: vec![("clip".into(), file)], images: vec![("clip".into(), rune::Pixels::from_rgba(1, 1, vec![255; 4]))] }, None);
         svc.configure(A, tap("clip", SMALL, AlphaMode::None)).unwrap();
         svc.submit(john(1));
-        wait_for(Duration::from_secs(10), || (svc.health().video == Some(("Theme clip".into(), why))).then_some(()));
+        wait_for(Duration::from_secs(60), || (svc.health().video == Some(("Theme clip".into(), why))).then_some(()));
         wait_for(Duration::from_secs(5), || told.load(Relaxed).then_some(()));
         svc.submit(john(2));
         assert!(is_behind(&frame_for(&svc, A, 2), FALLBACK));
@@ -246,7 +246,7 @@ fn operator_monitors_follow_a_video_at_a_modest_rate_and_the_words_at_once() {
     svc.configure(B, OutputConfig { kind: OutputKind::Monitor(rune::Pixels::default()), ..tap("clip", SMALL, AlphaMode::None) }).unwrap();
     svc.submit(john(1));
     let sent = |id: OutputId| svc.status().iter().find(|s| s.id == id).map_or(0, |s| s.stats.sent);
-    wait_for(Duration::from_secs(20), || (videos.decoded() > 3).then_some(()));
+    wait_for(Duration::from_secs(60), || (videos.decoded() > 3 && sent(B) > 1).then_some(()));
     let (d, s, t) = (videos.decoded(), sent(B), Instant::now());
     std::thread::sleep(Duration::from_secs(1));
     let per = |n: u64| n as f64 / t.elapsed().as_secs_f64();

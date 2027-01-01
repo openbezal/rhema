@@ -16,7 +16,7 @@ use rhema_program::{Rgba, Theme, Transition};
 const A: OutputId = OutputId(1);
 const B: OutputId = OutputId(2);
 const SIZE: (u32, u32) = (640, 360);
-const LONG: Duration = Duration::from_secs(20);
+const LONG: Duration = Duration::from_secs(60);
 const ESTHER: &str = "Then were the king's scribes called at that time in the third month, that is, the month Sivan, on the three and twentieth day thereof; and it was written according to all that Mordecai commanded unto the Jews, and to the lieutenants, and the deputies and rulers of the provinces which are from India unto Ethiopia, an hundred twenty and seven provinces, unto every province according to the writing thereof, and unto every people after their language, and to the Jews according to their writing, and according to their language.";
 
 /// `base` twice: `<id>` fades and `<id>-cut` does not.
@@ -394,7 +394,7 @@ fn words_over_a_video_melt_and_then_it_costs_what_it_did() {
 /// A fade must never leave Clear or Black half way, even when drawing hangs in the middle.
 #[test]
 fn clear_is_finished_by_the_watchdog_when_a_fade_gets_stuck() {
-    let limits = Limits { clear: Duration::from_millis(150), report: Duration::from_millis(600), restart: Duration::from_secs(60) };
+    let limits = Limits { clear: Duration::from_millis(150), report: Duration::from_millis(600), restart: Duration::from_secs(60), first: Duration::from_secs(60) };
     let svc = with_bar(limits, 600);
     svc.configure(B, tap("low", AlphaMode::Straight)).unwrap();
     wait_for(LONG, || svc.latest_frame(B).filter(|f| !is_flat(f, [0; 4])));

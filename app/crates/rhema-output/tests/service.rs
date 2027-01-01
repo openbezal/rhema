@@ -55,7 +55,7 @@ fn tap(alpha: AlphaMode, theme_id: &str) -> OutputConfig {
 /// Drain a tap until its newest frame is for `rev`.
 fn frame_for(svc: &OutputService, id: OutputId, rev: u64) -> Arc<Frame> {
     let mut last = None;
-    wait_for(Duration::from_secs(20), || {
+    wait_for(Duration::from_secs(60), || {
         if let Some(f) = svc.latest_frame(id) {
             last = Some(f);
         }
@@ -145,7 +145,7 @@ fn paced_output_ends_on_the_last_revision_at_exact_cadence() {
         svc.submit(john(r));
     }
     svc.submit(cleared(101, ClearMode::Black));
-    wait_for(Duration::from_secs(20), || log.lock().unwrap().last().filter(|e| e.2 == 101).map(|_| ()));
+    wait_for(Duration::from_secs(60), || log.lock().unwrap().last().filter(|e| e.2 == 101).map(|_| ()));
     std::thread::sleep(Duration::from_millis(300));
     let log = log.lock().unwrap().clone();
     assert!(log.windows(2).all(|w| w[1].1 >= w[0].1), "frame revisions never go backwards");
@@ -250,7 +250,7 @@ fn each_output_splits_a_long_verse_for_itself() {
     assert_eq!((full.pages, full.page, lower.page), (1, 0, 0), "the full screen keeps the whole verse");
     let two = lower.pages;
     assert!(two >= 2, "the lower third splits it");
-    assert!(svc.wait_idle(Duration::from_secs(10)));
+    assert!(svc.wait_idle(Duration::from_secs(60)));
     let taken = |id| svc.latest_frame(OutputId(id));
     let _ = (taken(1), taken(2));
 
@@ -260,7 +260,7 @@ fn each_output_splits_a_long_verse_for_itself() {
     let third = frame_for(&svc, OutputId(3), 5);
     let many = third.pages;
     assert!(many > two, "{many} > {two}");
-    assert!(svc.wait_idle(Duration::from_secs(10)));
+    assert!(svc.wait_idle(Duration::from_secs(60)));
     assert_eq!(svc.compositor().renders, before + 1, "only the new output was drawn");
     let p = svc.parts();
     assert_eq!((p.rev, p.of(OutputId(1)), p.of(OutputId(2)), p.of(OutputId(3))), (PresentRev(5), 1, two, many));
@@ -268,9 +268,9 @@ fn each_output_splits_a_long_verse_for_itself() {
     for step in 1..many {
         let renders = svc.compositor().renders;
         svc.set_page(PresentRev(5), step as usize);
-        let f = wait_for(Duration::from_secs(10), || taken(3).filter(|f| f.page == step));
+        let f = wait_for(Duration::from_secs(60), || taken(3).filter(|f| f.page == step));
         assert_eq!(f.present_rev, PresentRev(5));
-        assert!(svc.wait_idle(Duration::from_secs(10)));
+        assert!(svc.wait_idle(Duration::from_secs(60)));
         let moved = u64::from(step < two);
         assert_eq!(svc.compositor().renders, renders + 1 + moved, "step {step}: only what changes is drawn");
         if step < two {
@@ -284,7 +284,7 @@ fn each_output_splits_a_long_verse_for_itself() {
     // The output with the most parts goes: the others stay as they are.
     let renders = svc.compositor().renders;
     svc.stop(OutputId(3));
-    assert!(svc.wait_idle(Duration::from_secs(10)));
+    assert!(svc.wait_idle(Duration::from_secs(60)));
     assert_eq!(svc.compositor().renders, renders);
 
     // The next verse moves all of them at once, from its first part. A step asked for the old
@@ -307,7 +307,7 @@ fn projector_pixels_receive_the_frame() {
     let px = rune::Pixels::from_shared(4, 4, Arc::from(vec![0u8; 64]));
     svc.configure(OutputId(1), OutputConfig { theme: theme::MODERN_LIGHT.into(), ..OutputConfig::projector(px.clone(), on_display.clone(), 640, 360) }).unwrap();
     svc.submit(cleared(1, ClearMode::Background));
-    wait_for(Duration::from_secs(20), || (svc.status()[0].stats.sent >= 1).then_some(()));
+    wait_for(Duration::from_secs(60), || (svc.status()[0].stats.sent >= 1).then_some(()));
     assert_eq!(px.size(), (640, 360), "the compositor published straight into the shared Pixels");
     // Only a window that is on a display is an audience (OUT-60).
     assert_eq!((svc.status()[0].state.clone(), svc.has_audience()), (SinkState::Waiting, false));
@@ -440,21 +440,21 @@ fn an_output_given_the_theme_of_another_shows_it_at_once() {
         svc.configure(OutputId(id), tap(AlphaMode::None, theme)).unwrap();
     }
     svc.submit(cleared(1, ClearMode::Background));
-    assert!(svc.wait_idle(Duration::from_secs(20)));
+    assert!(svc.wait_idle(Duration::from_secs(60)));
     let corner = |id| svc.latest_frame(OutputId(id)).unwrap().pixels[0];
     assert!(corner(1) < 128 && corner(2) > 128);
     // The picture it takes over may have been made before its own: tried both ways round.
     svc.restyle(OutputId(2), theme::CLASSIC_DARK, Default::default(), Default::default()).unwrap();
-    assert!(svc.wait_idle(Duration::from_secs(20)));
+    assert!(svc.wait_idle(Duration::from_secs(60)));
     assert!(corner(2) < 128);
     svc.restyle(OutputId(2), theme::MODERN_LIGHT, Default::default(), Default::default()).unwrap();
-    assert!(svc.wait_idle(Duration::from_secs(20)));
+    assert!(svc.wait_idle(Duration::from_secs(60)));
     assert!(corner(2) > 128);
     svc.restyle(OutputId(1), theme::MODERN_LIGHT, Default::default(), Default::default()).unwrap();
     svc.restyle(OutputId(2), theme::CLASSIC_DARK, Default::default(), Default::default()).unwrap();
-    assert!(svc.wait_idle(Duration::from_secs(20)));
+    assert!(svc.wait_idle(Duration::from_secs(60)));
     assert!(corner(1) > 128 && corner(2) < 128);
     svc.restyle(OutputId(2), theme::MODERN_LIGHT, Default::default(), Default::default()).unwrap();
-    assert!(svc.wait_idle(Duration::from_secs(20)));
+    assert!(svc.wait_idle(Duration::from_secs(60)));
     assert!(corner(2) > 128);
 }

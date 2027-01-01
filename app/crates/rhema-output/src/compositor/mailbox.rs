@@ -108,6 +108,8 @@ pub(crate) struct Inner {
     pub epoch: u64,
     /// When the running compositor last made progress; `None` while it waits for work.
     pub busy_since: Option<Instant>,
+    /// The running compositor has drawn with the graphics device it has now.
+    pub warm: bool,
     /// The compositor thread ended without being asked to.
     pub dead: bool,
     /// Drawing threads alive, including abandoned ones.
@@ -150,7 +152,7 @@ impl Mailbox {
             watched: true,
             count: Vec::new(),
         };
-        let inner = Inner { want, seq: 0, tick: 0, changed_at: Instant::now(), pressed: None, done: 0, fading: None, pushes: 0, force: false, epoch: 0, busy_since: None, dead: false, threads: 0, stop: false, rev: 0, faults: VecDeque::new() };
+        let inner = Inner { want, seq: 0, tick: 0, changed_at: Instant::now(), pressed: None, done: 0, fading: None, pushes: 0, force: false, epoch: 0, busy_since: None, warm: false, dead: false, threads: 0, stop: false, rev: 0, faults: VecDeque::new() };
         Mailbox { inner: Mutex::new(inner), cv: Condvar::new() }
     }
 
@@ -263,11 +265,12 @@ impl Mailbox {
         g.seq != seq && g.want.is_text_free()
     }
 
-    pub fn finish(&self, epoch: u64, seq: u64, fading: Option<Instant>) {
+    pub fn finish(&self, epoch: u64, seq: u64, fading: Option<Instant>, warm: bool) {
         self.with(|g| {
             if g.epoch == epoch {
                 g.done = seq;
                 g.fading = fading;
+                g.warm = warm;
                 g.busy_since = None;
             }
         });
