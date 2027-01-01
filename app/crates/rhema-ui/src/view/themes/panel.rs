@@ -534,6 +534,7 @@ fn reference(s: &ThemesState, b: &Builder, w: f32) -> Vec<El> {
         })));
     }
     out.push(toggle("ref-translation", "Show the translation", t.show_translation, |t, on| t.show_translation = on));
+    out.push(toggle("ref-verse", "Show the verse number", !t.hide_verse, |t, on| t.hide_verse = !on));
     style(s, b, TextPart::Reference, &mut out);
     position(b, Part::Reference, w, &mut out);
     out

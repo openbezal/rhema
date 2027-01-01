@@ -16,6 +16,7 @@ fn john(rev: u64) -> Arc<ProgramState> {
             rev: PresentRev(rev),
             content: LiveContent::Scripture {
                 passage: Passage::verse(v),
+                book: None,
                 primary: TranslationCode::new("KJV").unwrap(),
                 secondary: None,
                 verses: vec![LiveVerse { verse: v, primary: format!("For God so loved the world ({rev}).").into(), secondary: None }],
@@ -228,7 +229,7 @@ const ESTHER_8_9: &str = "Then were the king's scribes called at that time in th
 
 fn esther(rev: u64) -> Arc<ProgramState> {
     let v = PassageRef::new(17, 8, 9).unwrap();
-    let content = LiveContent::Scripture { passage: Passage::verse(v), primary: TranslationCode::new("KJV").unwrap(), secondary: None, verses: vec![LiveVerse { verse: v, primary: ESTHER_8_9.into(), secondary: None }] };
+    let content = LiveContent::Scripture { passage: Passage::verse(v), book: None, primary: TranslationCode::new("KJV").unwrap(), secondary: None, verses: vec![LiveVerse { verse: v, primary: ESTHER_8_9.into(), secondary: None }] };
     Arc::new(ProgramState { live: Live { rev: PresentRev(rev), content, by_operator: true }, on_air: true, black: false, desk: rhema_core::Desk::Bible, other: None })
 }
 

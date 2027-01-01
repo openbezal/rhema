@@ -56,7 +56,7 @@ fn reference(o: &OutputSpec) -> Reference {
         let verse = PassageRef::new(17, 8, v).unwrap();
         let text = rhema_core::VerseLookup::text(&bible, &bible.0, verse).unwrap();
         let verses = vec![LiveVerse { verse, primary: text.clone(), secondary: None }];
-        let content = LiveContent::Scripture { passage: esther(v), primary: bible.0.clone(), secondary: None, verses };
+        let content = LiveContent::Scripture { passage: esther(v), book: None, primary: bible.0.clone(), secondary: None, verses };
         let split = Pagination::compute(&content, &theme, width, height, &RuneMeasurer).unwrap();
         let words = |s: &str| s.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
         let all: Vec<String> = split.primary.iter().flat_map(|p| words(&p.text)).collect();

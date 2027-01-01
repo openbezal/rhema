@@ -14,6 +14,7 @@ pub fn words(rev: u64, text: &str) -> Arc<ProgramState> {
             rev: PresentRev(rev),
             content: LiveContent::Scripture {
                 passage: Passage::verse(v),
+                book: None,
                 primary: TranslationCode::new("KJV").unwrap(),
                 secondary: None,
                 verses: vec![LiveVerse { verse: v, primary: text.into(), secondary: None }],

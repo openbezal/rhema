@@ -5,6 +5,7 @@
 //! [`VerseLookup`] (an in-memory read of the resident translations), so a Present commits inside
 //! `apply` and cannot race. Everything the outside world must do is returned as [`Effect`]s.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::feeds::{CardKind, Feeds, Millis, RunId};
@@ -90,11 +91,16 @@ pub struct LiveVerse {
     pub secondary: Option<Arc<str>>,
 }
 
+/// The books the church renamed, by number. They keep that name in every translation.
+pub type BookNames = Arc<BTreeMap<u8, Arc<str>>>;
+
 /// What the screen shows. Immutable; replaced only by the Present and Clear paths.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LiveContent {
     Scripture {
         passage: Passage,
+        /// What the church calls the book, when it gave it a name of its own.
+        book: Option<Arc<str>>,
         primary: TranslationCode,
         secondary: Option<TranslationCode>,
         verses: Vec<LiveVerse>,
@@ -220,6 +226,7 @@ pub struct Core {
     pub on_air: bool,
     pub black: bool,
     pub clear_mode: ClearMode,
+    pub book_names: BookNames,
     pub queue: Vec<QueueItem>,
     pub queue_active: Option<u64>,
     /// The active row was the first and got removed: the next step starts at row 0 regardless of Live.
@@ -280,6 +287,7 @@ impl Core {
             on_air: false,
             black: false,
             clear_mode: ClearMode::default(),
+            book_names: BookNames::default(),
             queue: Vec::new(),
             queue_active: None,
             queue_start: false,

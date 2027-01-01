@@ -154,7 +154,7 @@ fn chapter_list(s: &AppState, book: u8, chapter: u16) -> El {
     let Some(max) = bible.max_verse(book, chapter) else {
         let msg = format!(
             "{} {chapter} isn't in this Bible yet.",
-            bible.book_name(&s.core.primary, book)
+            crate::bible::book_name(bible, &s.core.primary, &s.core.book_names, book)
         );
         return col()
             .px(sp::S4)

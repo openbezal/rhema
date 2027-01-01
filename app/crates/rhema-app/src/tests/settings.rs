@@ -90,6 +90,36 @@ fn every_setting_changes_the_app_at_once_and_comes_back() {
     quit(rt);
 }
 
+/// Issue 138.
+#[test]
+fn a_renamed_book_is_on_screen_at_once_found_by_its_name_and_comes_back() {
+    let home = Home::new();
+    let mut rt = home.launch();
+    act(&mut rt, Action::PresentPassage(v(43, 3, 16)));
+    let on_screen = |s: &AppState| match &s.core.live.content {
+        rhema_core::LiveContent::Scripture { book, .. } => book.as_deref().map(str::to_owned),
+        _ => panic!("a verse"),
+    };
+    assert_eq!(on_screen(&rt.state), None);
+    show(&mut rt, Page::Books);
+    type_in(&mut rt, "JHN", "  Johannu ");
+    assert_eq!(on_screen(&rt.state).as_deref(), Some("Johannu"));
+    assert_eq!(rt.state.label(v(43, 3, 16)), "Johannu 3:16");
+    quit(rt);
+
+    let mut rt = home.launch();
+    assert_eq!(rt.state.label(v(43, 3, 16)), "Johannu 3:16");
+    rt.update(|s, _| {
+        s.ui.search = rune::TextEdit::new("johannu 3:16".to_owned());
+        rhema_ui::submit_search(s);
+    });
+    assert_eq!(rt.state.core.preview, Some(v(43, 3, 16)));
+    // Its usual name is no name of its own.
+    rt.update(|s, _| settings::rename_book(s, 43, "John"));
+    assert!(rt.state.core.book_names.is_empty());
+    quit(rt);
+}
+
 #[test]
 fn nothing_typed_or_pressed_in_settings_reaches_the_screen() {
     let home = Home::new();

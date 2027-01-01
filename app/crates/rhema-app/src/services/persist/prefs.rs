@@ -4,10 +4,10 @@
 use std::sync::Arc;
 
 use rhema_core::feeds::ParaphraseLimits;
-use rhema_core::{ClearMode, Core, Preferences, TranslationCode};
+use rhema_core::{BookNames, ClearMode, Core, Preferences, TranslationCode};
 use rhema_store::profile::{Profile, ProfileError, Snapshot};
 use rhema_store::sections::{
-    self, BibleSection, DeviceSelection, Section, SectionError, SelectionResolution,
+    self, BibleSection, BookOverride, DeviceSelection, Section, SectionError, SelectionResolution,
     SettingsSection, ThemesSection, TranslationSelection,
 };
 use rhema_ui::settings::{Channel, MicChoice, MicOptions, Options};
@@ -25,6 +25,7 @@ pub struct Prefs {
     pub theme: Option<Arc<str>>,
     pub limits: ParaphraseLimits,
     pub clear_mode: ClearMode,
+    pub book_names: BookNames,
     pub options: Options,
 }
 
@@ -38,6 +39,7 @@ impl Prefs {
             theme: core.main_theme.clone(),
             limits: core.feeds.limits,
             clear_mode: core.clear_mode,
+            book_names: core.book_names.clone(),
             options: options.clone(),
         }
     }
@@ -124,11 +126,14 @@ pub fn load(
     }
     let themes: ThemesSection = snap.typed(Section::Themes)?;
     out.prefs.main_theme = themes.active_theme_id.map(Into::into);
+    let bible = match snap.get(Section::Bible) {
+        Some(_) => Some(snap.typed::<BibleSection>(Section::Bible)?),
+        None => None,
+    };
+    out.prefs.book_names = Some(Arc::new(
+        bible.iter().flat_map(|b| &b.book_display_overrides).map(|o| (o.book_number, o.label.as_str().into())).collect(),
+    ));
     if let Some(installed) = installed {
-        let bible = match snap.get(Section::Bible) {
-            Some(_) => Some(snap.typed::<BibleSection>(Section::Bible)?),
-            None => None,
-        };
         match BibleSection::resolve(bible.as_ref(), installed) {
             SelectionResolution::Ready { primary, secondary, missing_secondary } => {
                 out.prefs.primary = Some(primary);
@@ -188,13 +193,26 @@ pub fn save(profile: &mut Profile, old: Option<&Prefs>, new: &Prefs, translation
         });
         changes.push((Section::Settings, sections::encode(Section::Settings, &s)?));
     }
-    if translation && old.is_none_or(|o| (&o.primary, &o.secondary) != (&new.primary, &new.secondary)) {
+    let moved = translation && old.is_none_or(|o| (&o.primary, &o.secondary) != (&new.primary, &new.secondary));
+    let renamed = old.is_none_or(|o| o.book_names != new.book_names);
+    if moved || renamed {
         let mut b: BibleSection = snap.typed(Section::Bible)?;
-        b.translation_selection = Some(TranslationSelection {
-            version: 1,
-            primary: new.primary.to_string(),
-            secondary: new.secondary.as_ref().map(ToString::to_string),
-        });
+        if moved {
+            b.translation_selection = Some(TranslationSelection {
+                version: 1,
+                primary: new.primary.to_string(),
+                secondary: new.secondary.as_ref().map(ToString::to_string),
+            });
+        }
+        if renamed {
+            // The file keeps names by translation; Rhema uses them in every one.
+            let name = |(book, label): (&u8, &Arc<str>)| BookOverride {
+                translation_code: new.primary.clone(),
+                book_number: *book,
+                label: label.to_string(),
+            };
+            b.book_display_overrides = new.book_names.iter().map(name).collect();
+        }
         changes.push((Section::Bible, sections::encode(Section::Bible, &b)?));
     }
     if old.is_none_or(|o| o.theme != new.theme) && new.theme.is_some() {

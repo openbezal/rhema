@@ -2,6 +2,7 @@
 //! Sections on the left, the chosen one beside them. There is no Save button anywhere: a change applies and is kept at once.
 
 mod about;
+mod books;
 mod files;
 mod hymnals;
 mod listening;
@@ -65,6 +66,7 @@ fn screen(s: &AppState, w: f32, body_h: f32) -> El {
     let page = match section {
         Section::Listening => listening::view(s, room, body_h),
         Section::Verses => verses::view(s, room, body_h),
+        Section::Books => books::view(s, room, body_h),
         Section::Hymnals => hymnals::view(s, room, body_h),
         Section::Remote => remote::view(s, room, body_h),
         Section::Data => files::view(s, room, body_h),
@@ -85,6 +87,7 @@ fn glyph(s: Section) -> &'static Icon {
     match s {
         Section::Listening => &icons::MIC,
         Section::Verses => &icons::BOOK,
+        Section::Books => &icons::PENCIL,
         Section::Hymnals => &icons::MUSIC,
         Section::Remote => &icons::NETWORK,
         Section::Data => &icons::DRIVE,

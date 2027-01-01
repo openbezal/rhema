@@ -19,6 +19,7 @@ fn scripture(verses: Vec<LiveVerse>, secondary: Option<&str>) -> LiveContent {
     let passage = Passage::range(first, verses.last().unwrap().verse.verse).unwrap();
     LiveContent::Scripture {
         passage,
+        book: None,
         primary: TranslationCode::new("KJV").unwrap(),
         secondary: secondary.map(|c| TranslationCode::new(c).unwrap()),
         verses,

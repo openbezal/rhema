@@ -105,6 +105,14 @@ impl Passage {
     pub fn verses(&self) -> impl Iterator<Item = PassageRef> + '_ {
         (self.start..=self.end).map(|v| PassageRef { book: self.book, chapter: self.chapter, verse: v })
     }
+    /// `John 3:16` or `John 3:16–18`, with the book called `name`.
+    pub fn named(&self, name: &str) -> String {
+        if self.start == self.end {
+            format!("{name} {}:{}", self.chapter, self.start)
+        } else {
+            format!("{name} {}:{}–{}", self.chapter, self.start, self.end)
+        }
+    }
     /// Same canonical verses, regardless of translation (queue de-duplication, Live matching).
     pub fn same_as(&self, other: &Passage) -> bool {
         self == other
@@ -115,12 +123,7 @@ impl fmt::Display for Passage {
     /// English canonical form, e.g. `John 3:16` or `John 3:16–18`. Display names per translation
     /// come from the Bible store; this is for logs and fallbacks.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let name = canon::book(self.book).map_or("?", |b| b.english);
-        if self.start == self.end {
-            write!(f, "{name} {}:{}", self.chapter, self.start)
-        } else {
-            write!(f, "{name} {}:{}–{}", self.chapter, self.start, self.end)
-        }
+        f.write_str(&self.named(canon::book(self.book).map_or("?", |b| b.english)))
     }
 }
 

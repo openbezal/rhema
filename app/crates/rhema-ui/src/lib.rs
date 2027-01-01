@@ -171,7 +171,7 @@ impl AppState {
     }
 
     pub fn label(&self, p: Passage) -> String {
-        bible::passage_label(self.bible(), &self.core.primary, p)
+        bible::passage_label(self.bible(), &self.core.primary, &self.core.book_names, p)
     }
 
     pub fn toast(&mut self, msg: impl Into<String>) {
@@ -393,7 +393,7 @@ pub fn submit_search(s: &mut AppState) {
     if q.is_empty() {
         return;
     }
-    if let Some(r) = bible::parse_reference(&q) {
+    if let Some(r) = bible::parse_reference(&q, &s.core.book_names) {
         s.ui.results = None;
         s.ui.browse = Some((r.book, r.chapter));
         if r.verse.is_some()

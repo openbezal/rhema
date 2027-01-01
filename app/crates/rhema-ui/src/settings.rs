@@ -3,7 +3,7 @@
 //! [`data::ask`] and is told what they found.
 
 use rhema_core::feeds::ParaphraseLimits;
-use rhema_core::{CardKind, Input, Preferences};
+use rhema_core::{CardKind, Input, Preferences, canon};
 use rune::{Key, KeyEvent, SecretInput, TextEdit, Tx};
 
 use crate::data::{self, DataRequest, Secret};
@@ -21,6 +21,7 @@ pub enum Section {
     #[default]
     Listening,
     Verses,
+    Books,
     Hymnals,
     Remote,
     Data,
@@ -29,9 +30,10 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 7] = [
+    pub const ALL: [Section; 8] = [
         Section::Listening,
         Section::Verses,
+        Section::Books,
         Section::Hymnals,
         Section::Remote,
         Section::Data,
@@ -43,6 +45,7 @@ impl Section {
         match self {
             Section::Listening => "Listening",
             Section::Verses => "Verses",
+            Section::Books => "Book names",
             Section::Hymnals => "Bibles and hymnals",
             Section::Remote => "Remote control",
             Section::Data => "Saved data",
@@ -55,6 +58,7 @@ impl Section {
         match self {
             Section::Listening => "listening",
             Section::Verses => "verses",
+            Section::Books => "books",
             Section::Hymnals => "hymnals",
             Section::Remote => "remote",
             Section::Data => "data",
@@ -414,6 +418,24 @@ pub fn set_limits(s: &mut AppState, l: ParaphraseLimits) {
     }
 }
 
+/// The longest name a book can be given.
+const BOOK_NAME: usize = 40;
+
+/// Calls a book `name` on screen and on the desk. An empty name gives it its own back.
+pub fn rename_book(s: &mut AppState, book: u8, name: &str) {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name: String = name.chars().filter(|c| !c.is_control()).take(BOOK_NAME).collect();
+    let mut names = (*s.core.book_names).clone();
+    if name.is_empty() || canon::book(book).is_none_or(|b| b.english == name) {
+        names.remove(&book);
+    } else {
+        names.insert(book, name.trim_end().into());
+    }
+    if names != *s.core.book_names {
+        apply(s, Input::PreferencesLoaded(Preferences { book_names: Some(names.into()), ..Preferences::default() }));
+    }
+}
+
 // ---- microphone test ------------------------------------------------------------------------
 
 /// Whether listening has the microphone, so it cannot be tested.
@@ -499,6 +521,9 @@ pub fn commit(s: &mut AppState) {
     };
     if t.id == OSC_FROM_ID {
         return set_osc_from(s, &t.edit.text);
+    }
+    if let Some(b) = canon::BOOKS.iter().find(|b| b.usfm == t.id) {
+        return rename_book(s, b.number, &t.edit.text);
     }
     let clean: String = t
         .edit

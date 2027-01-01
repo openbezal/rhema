@@ -70,7 +70,7 @@ pub fn queue(core: &Core, bible: &dyn BibleView, clock: Clock) -> Value {
             QueueEntry {
                 reference,
                 end,
-                book_label: bible.book_name(&core.primary, q.passage.book),
+                book_label: rhema_ui::bible::book_name(bible, &core.primary, &core.book_names, q.passage.book),
                 text: text(core, bible, q.passage),
                 source: match q.origin {
                     QueueOrigin::Manual => QueueSource::Manual,

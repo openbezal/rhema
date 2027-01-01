@@ -16,6 +16,7 @@ fn content(verses: &[(u8, u16, u16, &str, Option<&str>)], secondary: Option<&str
     let first = vs[0].verse;
     LiveContent::Scripture {
         passage: Passage::range(first, vs.last().unwrap().verse.verse).unwrap(),
+        book: None,
         primary: TranslationCode::new("KJV").unwrap(),
         secondary: secondary.map(|c| TranslationCode::new(c).unwrap()),
         verses: vs,

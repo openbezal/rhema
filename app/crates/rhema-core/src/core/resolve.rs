@@ -15,7 +15,7 @@ impl Core {
                 LiveVerse { verse: v, primary, secondary }
             })
             .collect();
-        Some(LiveContent::Scripture { passage: p, primary: self.primary.clone(), secondary: self.secondary.clone(), verses })
+        Some(LiveContent::Scripture { passage: p, book: self.book_names.get(&p.book).cloned(), primary: self.primary.clone(), secondary: self.secondary.clone(), verses })
     }
 
     /// The verse after `r`, crossing chapters, stopping at the end of the book.

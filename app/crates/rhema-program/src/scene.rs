@@ -186,12 +186,13 @@ impl Pagination {
     }
 
     fn compute_min(content: &LiveContent, theme: &Theme, width: u32, height: u32, m: &dyn Measurer, min_pages: usize) -> Option<Pagination> {
-        let (passage, primary, secondary, verses) = match content {
-            LiveContent::Scripture { passage, primary, secondary, verses } => (passage, primary, secondary, verses),
+        let (passage, book, primary, secondary, verses) = match content {
+            LiveContent::Scripture { passage, book, primary, secondary, verses } => (passage, book, primary, secondary, verses),
             LiveContent::Song(cue) => return Self::of_song(cue, theme),
             LiveContent::Cleared(_) => return None,
         };
-        let numbers = theme.verse_numbers.show && verses.len() > 1;
+        // A verse the reference does not name is named by its words.
+        let numbers = theme.hide_verse || theme.verse_numbers.show && verses.len() > 1;
         let mut ptext = PageText::from_verses(verses.iter().map(|v| (v.verse.verse, &*v.primary)), numbers);
         let sec_verses: Vec<&LiveVerse> = verses.iter().filter(|v| v.secondary.is_some()).collect();
         let mut stext = (!sec_verses.is_empty())
@@ -204,7 +205,15 @@ impl Pagination {
         {
             *s = s.uppercased();
         }
-        let mut reference = passage.to_string();
+        let mut reference = match book {
+            Some(name) => passage.named(name),
+            None => passage.to_string(),
+        };
+        if theme.hide_verse
+            && let Some((chapter, _)) = reference.rsplit_once(':')
+        {
+            reference.truncate(chapter.len());
+        }
         if theme.show_translation {
             match (secondary, &stext) {
                 (Some(code), Some(_)) => reference.push_str(&format!(" · {primary} · {code}")),
@@ -373,6 +382,7 @@ mod tests {
             .collect();
         LiveContent::Scripture {
             passage: Passage::range(verses[0].verse, verses.last().unwrap().verse.verse).unwrap(),
+            book: None,
             primary: TranslationCode::new("KJV").unwrap(),
             secondary: Some(TranslationCode::new("YOR").unwrap()),
             verses,
@@ -383,6 +393,7 @@ mod tests {
         let verses: Vec<LiveVerse> = (1..=verses).map(|v| LiveVerse { verse: PassageRef::new(43, 3, v).unwrap(), primary: text.into(), secondary: None }).collect();
         LiveContent::Scripture {
             passage: Passage::range(verses[0].verse, verses.last().unwrap().verse.verse).unwrap(),
+            book: None,
             primary: TranslationCode::new("KJV").unwrap(),
             secondary: None,
             verses,
@@ -506,5 +517,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Issue 138: the church's own name for the book, and the verse number with the words instead.
+    #[test]
+    fn a_book_has_the_name_it_was_given_and_the_reference_can_stop_at_the_chapter() {
+        let split = |content: &LiveContent, hide: bool| {
+            let mut theme = Theme::classic_dark();
+            theme.show_translation = false;
+            theme.hide_verse = hide;
+            let p = Pagination::compute(content, &theme, 1920, 1080, &MonoMeasurer).unwrap();
+            (p.reference, p.primary[0].text.replace('\u{a0}', " "))
+        };
+        let mut one = single(1, "word");
+        assert_eq!(split(&one, false), ("John 3:1".into(), "word".into()));
+        assert_eq!(split(&one, true), ("John 3".into(), "1 word".into()));
+        assert_eq!(split(&single(2, "word"), true), ("John 3".into(), "1 word 2 word".into()));
+        if let LiveContent::Scripture { book, .. } = &mut one {
+            *book = Some("Johannu".into());
+        }
+        assert_eq!(split(&one, false).0, "Johannu 3:1");
+        assert_eq!(split(&one, true).0, "Johannu 3");
     }
 }

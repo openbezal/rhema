@@ -20,6 +20,7 @@ pub struct Preferences {
     pub main_theme: Option<Arc<str>>,
     pub limits: Option<ParaphraseLimits>,
     pub clear_mode: Option<ClearMode>,
+    pub book_names: Option<BookNames>,
 }
 
 /// A detection as it was listed before the restart.
@@ -41,7 +42,10 @@ pub struct SavedSession {
 
 impl Core {
     pub(super) fn load_preferences(&mut self, p: Preferences, bible: &dyn VerseLookup) {
-        let old = (self.primary.clone(), self.secondary.clone());
+        let old = (self.primary.clone(), self.secondary.clone(), self.book_names.clone());
+        if let Some(names) = p.book_names {
+            self.book_names = names;
+        }
         if let Some(code) = p.primary.filter(|c| bible.has_translation(c)) {
             self.primary = code;
         }
@@ -51,7 +55,7 @@ impl Core {
         if self.secondary.as_ref() == Some(&self.primary) {
             self.secondary = None;
         }
-        if old != (self.primary.clone(), self.secondary.clone()) {
+        if old != (self.primary.clone(), self.secondary.clone(), self.book_names.clone()) {
             self.rerender_live(bible);
         }
         if let Some(auto) = p.auto.filter(|a| *a != self.auto) {

@@ -66,6 +66,7 @@ impl Sample {
         };
         LiveContent::Scripture {
             passage: Passage::verse(verse),
+            book: None,
             primary,
             secondary: second.and_then(|(c, _)| TranslationCode::new(c).ok()),
             verses: vec![LiveVerse { verse, primary: text.into(), secondary: second.map(|(_, t)| t.into()) }],

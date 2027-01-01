@@ -400,6 +400,10 @@ pub struct Theme {
     /// Gap between reference and body, px at 1080.
     pub reference_gap: f32,
     pub show_translation: bool,
+    /// The reference stops at the chapter, and every verse starts with its number. Left out of the
+    /// file when off; like [`Theme::transition`] it needs no newer [`NEWEST_SCHEMA`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_verse: bool,
     pub dual: DualSpec,
     pub overflow: OverflowPolicy,
     /// Minimum body size as a fraction of `primary.size` before paging (default 0.6).
@@ -444,6 +448,7 @@ impl Theme {
             reference_position: RefPosition::Above,
             reference_gap: 28.0,
             show_translation: true,
+            hide_verse: false,
             dual: DualSpec { primary_share: 0.5, gap: 24.0, arrangement: DualArrangement::Stacked },
             overflow: OverflowPolicy::Page,
             min_font_pct: 0.6,

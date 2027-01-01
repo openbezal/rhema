@@ -110,6 +110,11 @@ pub const SCENES: &[Scene] = &[
         s.ui.settings.test = MicTest::Off;
     }),
     ("settings-verses", |s| settings(s, Section::Verses)),
+    ("settings-books", |s| {
+        settings(s, Section::Books);
+        rhema_ui::settings::rename_book(s, 19, "Psalm");
+        rhema_ui::settings::rename_book(s, 22, "Song of Songs");
+    }),
     ("settings-hymnals", crate::demo_songs::hymnal_settings),
     ("settings-remote", |s| settings(s, Section::Remote)),
     ("settings-remote-ask", |s| {

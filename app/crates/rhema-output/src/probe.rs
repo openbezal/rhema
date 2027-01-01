@@ -184,6 +184,7 @@ fn verse_state(rev: u64) -> Arc<ProgramState> {
             rev: PresentRev(rev),
             content: LiveContent::Scripture {
                 passage: Passage::verse(v),
+                book: None,
                 primary: TranslationCode::new("KJV").expect("valid code"),
                 secondary: None,
                 verses: vec![LiveVerse { verse: v, primary: text.into(), secondary: None }],

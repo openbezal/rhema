@@ -3,7 +3,7 @@
 //! `rhema-app` runs on an in-memory demo Bible.
 
 use rhema_core::canon::{self, BOOKS};
-use rhema_core::{Passage, PassageRef, TranslationCode, VerseLookup};
+use rhema_core::{BookNames, Passage, PassageRef, TranslationCode, VerseLookup};
 
 /// What Settings says about a translation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,18 +30,22 @@ pub trait BibleView: VerseLookup {
     fn keyword_search(&self, code: &TranslationCode, query: &str, limit: usize) -> Vec<PassageRef>;
 }
 
-/// `John 3:16`, `John 3:16–18`, in the translation's book names.
-pub fn passage_label(bible: &dyn BibleView, code: &TranslationCode, p: Passage) -> String {
+/// What the desk calls a book: the church's own name for it, or the translation's.
+pub fn book_name(bible: &dyn BibleView, code: &TranslationCode, names: &BookNames, book: u8) -> String {
+    names.get(&book).map_or_else(|| bible.book_name(code, book), ToString::to_string)
+}
+
+/// `John 3:16`, `John 3:16–18`, as the desk calls the book.
+pub fn passage_label(bible: &dyn BibleView, code: &TranslationCode, names: &BookNames, p: Passage) -> String {
+    if let Some(name) = names.get(&p.book) {
+        return p.named(name);
+    }
     let mut name = bible.book_name(code, p.book);
     // One psalm reads "Psalm 23:1", the book "Psalms".
     if p.book == 19 && name == "Psalms" {
         name = "Psalm".to_owned();
     }
-    if p.start == p.end {
-        format!("{name} {}:{}", p.chapter, p.start)
-    } else {
-        format!("{name} {}:{}–{}", p.chapter, p.start, p.end)
-    }
+    p.named(&name)
 }
 
 /// A typed reference: a book and chapter, optionally a verse or a verse range.
@@ -90,6 +94,21 @@ const ALIASES: &[(&str, u8)] = &[
     ("jude", 65),
 ];
 
+fn norm(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// [`match_book`], and the names the church gave its books: a whole one first, the start of one
+/// when nothing else fits.
+fn match_named(typed: &str, names: &BookNames) -> Option<u8> {
+    let key = norm(typed);
+    if key.is_empty() || key.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let named = |fits: &dyn Fn(&str) -> bool| names.iter().find(|(_, n)| fits(&norm(n))).map(|(b, _)| *b);
+    named(&|n| n == key).or_else(|| match_book(typed)).or_else(|| named(&|n| key.chars().count() >= 2 && n.starts_with(&key)))
+}
+
 /// Resolves a book from a typed name: aliases, USFM codes, then the first canon book whose
 /// English name starts with what was typed ("1 sam" → 1 Samuel, "gen" → Genesis). The number of a
 /// book can also be said or written out ("First Samuel", "1st Samuel", "II Kings").
@@ -104,23 +123,13 @@ pub fn match_book(typed: &str) -> Option<u8> {
         rest.chars().any(char::is_alphabetic).then(|| format!("{n} {rest}"))
     });
     let typed = numbered.as_deref().unwrap_or(typed);
-    let key: String = typed
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect();
+    let key = norm(typed);
     if key.is_empty() || key.chars().all(|c| c.is_ascii_digit()) {
         return None;
     }
     if let Some(&(_, n)) = ALIASES.iter().find(|(a, _)| *a == key) {
         return Some(n);
     }
-    let norm = |s: &str| {
-        s.chars()
-            .filter(|c| c.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect::<String>()
-    };
     BOOKS
         .iter()
         .find(|b| b.usfm.eq_ignore_ascii_case(&key))
@@ -133,7 +142,7 @@ pub fn match_book(typed: &str) -> Option<u8> {
 }
 
 /// Parses `john 3:16`, `Jn 3 16`, `1 sam 3`, `gen 1:9-11`, `JA 2 2`.
-pub fn parse_reference(input: &str) -> Option<TypedRef> {
+pub fn parse_reference(input: &str, names: &BookNames) -> Option<TypedRef> {
     let s = input.trim();
     // Split off the trailing numbers; a leading digit belongs to the book ("1 John").
     let bytes: Vec<char> = s.chars().collect();
@@ -150,7 +159,7 @@ pub fn parse_reference(input: &str) -> Option<TypedRef> {
     }
     let book_part: String = bytes[..idx].iter().collect();
     let nums_part: String = bytes[idx..].iter().collect();
-    let book = match_book(&book_part)?;
+    let book = match_named(&book_part, names)?;
     let nums: Vec<u16> = nums_part
         .split(|c: char| !c.is_ascii_digit())
         .filter(|t| !t.is_empty())
@@ -176,8 +185,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_renamed_book_is_found_by_either_name() {
+        let names = BookNames::new([(19, "Zaburi".into()), (66, "The Revelation".into())].into());
+        let book = |s: &str| parse_reference(s, &names).map(|t| (t.book, t.chapter, t.verse));
+        assert_eq!(book("zaburi 23:1"), Some((19, 23, Some(1))));
+        assert_eq!(book("zab 23"), Some((19, 23, None)));
+        assert_eq!(book("psalm 23:1"), Some((19, 23, Some(1))));
+        assert_eq!(book("the revelation 1 2"), Some((66, 1, Some(2))));
+        assert_eq!(book("rev 1"), Some((66, 1, None)));
+    }
+
+    #[test]
     fn parses_common_reference_shapes() {
-        let r = |s: &str| parse_reference(s).map(|t| (t.book, t.chapter, t.verse, t.end));
+        let r = |s: &str| parse_reference(s, &BookNames::default()).map(|t| (t.book, t.chapter, t.verse, t.end));
         assert_eq!(r("John 3:16"), Some((43, 3, Some(16), None)));
         assert_eq!(r("jn 3 16"), Some((43, 3, Some(16), None)));
         assert_eq!(r("1 sam 3"), Some((9, 3, None, None)));

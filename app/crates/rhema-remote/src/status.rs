@@ -99,8 +99,8 @@ impl StatusSnapshot {
         // A verse and a song can both be up, on outputs of their own.
         let mut live = LiveStatus { revision: core.seen().live.0, ..LiveStatus::default() };
         let mut live_verse = None;
-        if let Some(LiveContent::Scripture { passage, primary, secondary, verses }) = core.verse().map(|l| &l.content) {
-            let reference = passage.to_string();
+        if let Some(LiveContent::Scripture { passage, book, primary, secondary, verses }) = core.verse().map(|l| &l.content) {
+            let reference = book.as_ref().map_or_else(|| passage.to_string(), |b| passage.named(b));
             live_verse = Some(format!("{reference} ({primary})"));
             live.reference = Some(reference);
             live.translation = Some(primary.to_string());
