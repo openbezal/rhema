@@ -27,6 +27,7 @@ const VERSE_LETTERS: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
+    Pages,
     Actions,
     Verses,
     Songs,
@@ -36,6 +37,7 @@ pub enum Group {
 impl Group {
     pub fn label(self) -> &'static str {
         match self {
+            Group::Pages => "Pages",
             Group::Actions => "Actions",
             Group::Verses => "Bible",
             Group::Songs => "Songs",
@@ -103,6 +105,17 @@ fn on_bible(s: &AppState) -> bool {
     !on_songs(s)
 }
 
+/// Themes, from wherever the operator is. A theme that is not saved is asked about first.
+fn open_themes(s: &mut AppState) {
+    settings::close(s);
+    outputs::close(s);
+    if s.themes.is_open() {
+        themes::leave(s, Then::Gallery);
+    } else {
+        themes::open_gallery(s);
+    }
+}
+
 fn act(s: &mut AppState, a: Action) {
     dispatch(s, a, OperatorVia::Ui);
 }
@@ -113,10 +126,20 @@ fn songs_page(s: &mut AppState) -> bool {
     !s.themes.is_open()
 }
 
+/// Everywhere there is to go, listed first. A page's first letter is enough to find it.
+static PAGES: [Act; 5] = [
+    Act { name: |_| "Bible", also: "verses", glyph: &icons::BOOK, hint: "", when: |s| !on_page(s, Product::Bible), go: |s, _| show(s, Product::Bible) },
+    Act { name: |_| "Songs", also: "lyrics hymns", glyph: &icons::MUSIC, hint: "", when: |s| !on_page(s, Product::Songs), go: |s, _| show(s, Product::Songs) },
+    Act { name: |_| "Outputs", also: "screens projector display ndi omt monitor tv", glyph: &icons::CAST, hint: "O", when: always, go: |s, _| {
+        settings::close(s);
+        outputs::open(s, None);
+    } },
+    Act { name: |_| "Themes", also: "background look design font colour color", glyph: &icons::PALETTE, hint: "T", when: always, go: |s, _| open_themes(s) },
+    Act { name: |_| "Settings", also: "options preferences", glyph: &icons::GEAR, hint: cmd!(","), when: |s| !s.ui.settings.is_open(), go: |s, _| section(s, s.ui.settings.last) },
+];
+
 /// In the order they are listed before anything is typed. What changes the screen is not first.
-static ACTS: [Act; 26] = [
-    Act { name: |_| "Go to Bible", also: "verses page", glyph: &icons::BOOK, hint: "", when: |s| !on_page(s, Product::Bible), go: |s, _| show(s, Product::Bible) },
-    Act { name: |_| "Go to Songs", also: "lyrics hymns page", glyph: &icons::MUSIC, hint: "", when: |s| !on_page(s, Product::Songs), go: |s, _| show(s, Product::Songs) },
+static ACTS: [Act; 22] = [
     Act {
         name: |s| if s.listening.bar.is_running() { "Stop listening" } else { "Start listening" },
         also: "microphone transcript",
@@ -130,14 +153,6 @@ static ACTS: [Act; 26] = [
     Act { name: |_| "Import songs", also: "easyworship propresenter openlp videopsalm files", glyph: &icons::IMPORT, hint: "", when: always, go: |s, _| if songs_page(s) { songs::open_import(s) } },
     Act { name: |_| "New playlist", also: "running order add create", glyph: &icons::PLUS, hint: "", when: always, go: |s, tx| if songs_page(s) { songs::start_naming(s, None, tx) } },
     Act { name: |_| "Quick text", also: "announcement notice message words", glyph: &icons::TEXT, hint: "", when: always, go: |s, tx| if songs_page(s) { songs::open_quick(s, tx) } },
-    Act { name: |_| "Outputs", also: "screens projector display ndi omt monitor tv", glyph: &icons::CAST, hint: "G O", when: always, go: |s, _| {
-        settings::close(s);
-        outputs::open(s, None);
-    } },
-    Act { name: |_| "Themes", also: "background look design font colour color", glyph: &icons::PALETTE, hint: "", when: always, go: |s, _| {
-        settings::close(s);
-        if s.themes.is_open() { themes::leave(s, Then::Gallery); } else { themes::open_gallery(s) }
-    } },
     Act { name: |_| "New theme", also: "create design background", glyph: &icons::PALETTE, hint: "", when: |s| !s.themes.is_open(), go: |s, _| {
         settings::close(s);
         themes::open_gallery(s);
@@ -212,16 +227,27 @@ fn fits(typed: &str, name: &str, also: &str) -> Option<u8> {
     Some(if name.starts_with(typed) { 0 } else if typed.split_whitespace().all(|w| begins(&name, w)) { 1 } else { 2 })
 }
 
-fn actions(s: &AppState, typed: &str) -> Vec<(u8, Found)> {
-    let mut all: Vec<(u8, Found)> = ACTS
-        .iter()
+/// "Open themes" and "go to outputs" name a page as well as "themes" does.
+fn pages(s: &AppState, typed: &str) -> Vec<(u8, Found)> {
+    let typed = ["go to ", "open ", "show "].iter().find_map(|w| typed.strip_prefix(w)).unwrap_or(typed);
+    let mut all = found_in(&PAGES, Group::Pages, s, typed);
+    all.sort_by_key(|(n, _)| *n);
+    all
+}
+
+fn found_in(acts: &[Act], group: Group, s: &AppState, typed: &str) -> Vec<(u8, Found)> {
+    acts.iter()
         .filter(|a| (a.when)(s))
         .filter_map(|a| {
             let name = (a.name)(s);
-            let f = Found { group: Group::Actions, glyph: a.glyph, title: name.into(), note: String::new(), hint: a.hint, go: Do::Act(a.go) };
+            let f = Found { group, glyph: a.glyph, title: name.into(), note: String::new(), hint: a.hint, go: Do::Act(a.go) };
             Some((fits(typed, name, a.also)?, f))
         })
-        .collect();
+        .collect()
+}
+
+fn actions(s: &AppState, typed: &str) -> Vec<(u8, Found)> {
+    let mut all = found_in(&ACTS, Group::Actions, s, typed);
     if !typed.is_empty() {
         for code in s.bible().translations().into_iter().filter(|c| *c != s.core.primary) {
             let about = s.bible().about(&code).map(|a| a.title).unwrap_or_default();
@@ -270,9 +296,9 @@ fn find_songs(s: &AppState, typed: &str) -> Vec<Found> {
 
 fn look(s: &AppState, text: &str) -> Vec<Found> {
     let typed = fold(text);
-    let acts = actions(s, &typed);
+    let (pages, acts) = (pages(s, &typed), actions(s, &typed));
     if typed.is_empty() {
-        return if text.trim().is_empty() { acts.into_iter().map(|(_, f)| f).collect() } else { Vec::new() };
+        return if text.trim().is_empty() { pages.into_iter().chain(acts).map(|(_, f)| f).collect() } else { Vec::new() };
     }
     let mut verses: Vec<Found> = reference(s, text).into_iter().collect();
     // "John 3" is surely a reference; "so" may be a song, an action or Song of Solomon.
@@ -292,23 +318,30 @@ fn look(s: &AppState, text: &str) -> Vec<Found> {
     let many = if "settings".starts_with(typed.as_str()) { Section::ALL.len() } else { SECTIONS };
     let sections = sections.into_iter().take(many).map(|(_, f)| f);
 
-    // An action by its name comes first, one found by another word after what it may be instead.
+    // A page or an action by its name comes first, one found by another word after what it may be instead.
     let (named, other): (Vec<_>, Vec<_>) = acts.into_iter().partition(|(n, _)| *n < 2);
+    let page_named = pages.iter().any(|(n, _)| *n < 2);
     let plain = |v: Vec<(u8, Found)>| v.into_iter().map(|(_, f)| f);
     let mut all = Vec::new();
     if sure {
         all.append(&mut verses);
     }
     let named_any = !named.is_empty();
+    let mut pages = plain(pages).collect::<Vec<_>>();
+    if page_named {
+        all.append(&mut pages);
+    }
     all.extend(plain(named));
     if named_any {
         all.extend(plain(other));
         all.extend(songs);
         all.extend(verses);
+        all.append(&mut pages);
         all.extend(sections);
     } else {
         all.extend(songs);
         all.extend(verses);
+        all.append(&mut pages);
         all.extend(plain(other));
         all.extend(sections);
     }

@@ -66,7 +66,7 @@ fn typing_and_keys_stay_in_it() {
 #[test]
 fn actions_are_found_by_name_and_by_other_words() {
     let mut rt = super::desk(true);
-    for (words, name) in [("outp", "Outputs"), ("projector", "Outputs"), ("easyw", "Import songs"), ("stop li", "Stop listening"), ("blank", "Black"), ("keyboard", "Keyboard shortcuts"), ("go songs", "Go to Songs")] {
+    for (words, name) in [("easyw", "Import songs"), ("stop li", "Stop listening"), ("blank", "Black"), ("keyboard", "Keyboard shortcuts")] {
         open(&mut rt);
         find(&mut rt, words);
         assert!(titles(&rt).contains(&(Group::Actions, name.into())), "{words}: {:?}", titles(&rt));
@@ -80,6 +80,30 @@ fn actions_are_found_by_name_and_by_other_words() {
     open(&mut rt);
     find(&mut rt, "black");
     assert_eq!(first(&rt), "Turn Black off", "it says what it will do");
+}
+
+#[test]
+fn every_page_opens_from_every_other_by_its_first_letter() {
+    let mut rt = super::desk(true);
+    let at = |rt: &Runtime<AppState>| {
+        let s = &rt.state;
+        if s.ui.settings.is_open() { "settings" } else if s.outputs.open { "outputs" } else if s.themes.is_open() { "themes" } else if s.ui.product == Product::Songs { "songs" } else { "bible" }
+    };
+    let words = [("o", "outputs"), ("t", "themes"), ("b", "bible"), ("s", "songs"), ("sett", "settings"), ("open themes", "themes"), ("go to outputs", "outputs"), ("projector", "outputs")];
+    for (_, from) in words {
+        for (typed, to) in words {
+            for (typed, to) in [(from, from), (typed, to)] {
+                if at(&rt) == to {
+                    continue;
+                }
+                open(&mut rt);
+                find(&mut rt, typed);
+                assert_eq!(titles(&rt).first().map(|(g, t)| (*g, t.to_lowercase())), Some((Group::Pages, to.into())), "{typed:?} on {}", at(&rt));
+                press(&mut rt, Key::Enter, false);
+                assert_eq!(at(&rt), to, "{typed:?}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -129,7 +153,7 @@ fn the_arrows_choose_and_the_mouse_does_too() {
     press(&mut rt, Key::Down, false);
     assert_eq!(rt.state.ui.finder.as_ref().unwrap().at, 1);
     press(&mut rt, Key::Up, false);
-    assert!(!titles(&rt).contains(&(Group::Actions, "Go to Bible".into())), "it is there already");
+    assert!(!titles(&rt).contains(&(Group::Pages, "Bible".into())), "it is there already");
     click(&mut rt, &row_key(0));
     assert_eq!(rt.state.ui.product, Product::Songs);
     click(&mut rt, "finder-open");

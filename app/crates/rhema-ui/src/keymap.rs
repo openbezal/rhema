@@ -91,7 +91,8 @@ pub const GROUPS: [(&str, &[(&str, &str)]); 5] = [
         &[
             (cmd!("K"), "Search everything"),
             ("Esc", "Close · clear field · Clear screen"),
-            ("G O", "Outputs"),
+            ("O", "Outputs"),
+            ("T", "Themes"),
             (shift!("Esc"), "Turn off a screen that covers this window"),
             (cmd!(","), "Settings"),
             ("?", "Shortcuts"),
@@ -227,18 +228,20 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.ui.picker_open || (s.ui.help_open && !help_key) {
         return false;
     }
-    // `G` then `O` (UI-32).
     let letter = match &ev.key {
         Key::Text(t) if !ev.mods.shift => t.to_lowercase(),
         _ => String::new(),
     };
-    let chord = s.outputs.chord_until.take().is_some_and(|until| s.now < until);
-    if letter == "g" {
-        s.outputs.chord_until = Some(s.now.plus(1_500));
-        return true;
-    }
-    if chord && letter == "o" {
-        if s.outputs.open { outputs::close(s) } else { outputs::open(s, None) }
+    // The pages: the same key goes there and back.
+    if matches!(letter.as_str(), "o" | "t") {
+        if held {
+            return true;
+        }
+        match (letter.as_str(), s.outputs.open) {
+            ("o", true) => outputs::close(s),
+            ("o", false) => outputs::open(s, None),
+            _ => themes::toggle(s),
+        }
         return true;
     }
     // Only what is always safe works while the Outputs screen covers the desk.

@@ -288,7 +288,7 @@ fn top_bar(s: &AppState, w: f32, lead: f32, trail: f32) -> El {
             )
             .key("themes")
             .label("Themes")
-            .help("Themes")
+            .help("Themes (T)")
             .on_press(themes::toggle),
         )
         .child(
@@ -326,7 +326,7 @@ fn outputs_button(s: &AppState, words: bool) -> El {
         .key("outputs")
         .label("Outputs")
         .checked(s.outputs.open)
-        .help("Outputs (G O)")
+        .help("Outputs (O)")
         .on_press(|s: &mut AppState| {
             if s.outputs.open { crate::outputs::close(s) } else { crate::outputs::open(s, None) }
         });

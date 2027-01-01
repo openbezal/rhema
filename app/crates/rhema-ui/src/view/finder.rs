@@ -22,7 +22,7 @@ pub(super) fn over(f: &Finder, w: f32, hgt: f32) -> El {
             .key(FIELD_KEY)
             .label("Search everything")
             .single_line()
-            .placeholder("Verse, song, setting or action", t.mute)
+            .placeholder("Page, verse, song or action", t.mute)
             .color(t.ink)
             .grow(1.0)
             .shrink()

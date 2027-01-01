@@ -41,7 +41,6 @@ fn cap(cap: &str) -> Vec<Press> {
         "⇧ + arrow" => return ARROWS.map(|(_, k)| (k, true)).into(),
         "1–9" => return (1..=9).map(|n| typed(&n.to_string(), false)).collect(),
         "⇧1–9" => return (1..=9).map(|n| typed(&n.to_string(), true)).collect(),
-        "G O" => return vec![typed("g", false), typed("o", false)],
         "Enter" => return vec![(Key::Enter, false)],
         "Space" => return vec![typed(" ", false)],
         "Esc" => return vec![(Key::Escape, false)],
@@ -97,6 +96,9 @@ fn takes(
         s.ui.finder = None;
         s.ui.confirm = None;
         rhema_ui::outputs::close(s);
+        if s.themes.builder.is_none() {
+            s.themes.page = Default::default();
+        }
         start(s, tx);
     });
     rt.frame(1.0 / 60.0);
@@ -133,11 +135,10 @@ fn same_keys(
         .flat_map(|(_, keys)| *keys)
         .flat_map(|(k, _)| presses(k))
         .collect();
-    // `O` is only a key after `G`; `g_then_o_opens_outputs` has it. Arrows step the same with Shift.
+    // Arrows step the same with Shift.
     let plain = |p: &Press| name(&(p.0.clone(), p.1 && !ARROWS.iter().any(|(_, a)| *a == p.0)));
     let listed: BTreeSet<String> = listed
         .iter()
-        .filter(|p| p.0 != Key::Text("o".into()))
         .map(plain)
         .collect();
     let elsewhere: BTreeSet<String> = elsewhere
@@ -265,11 +266,26 @@ fn the_songs_desk_has_the_keys_it_lists() {
 }
 
 #[test]
-fn g_then_o_opens_outputs() {
+fn o_and_t_go_to_their_pages_and_back() {
     let mut rt = super::desk(true);
-    super::text_key(&mut rt, "g");
+    let live = (rt.state.core.live.clone(), rt.state.core.on_air, rt.state.core.preview);
+    let at = |rt: &Runtime<AppState>| (rt.state.outputs.open, rt.state.themes.is_open());
+    for (key, then) in [("o", (true, false)), ("o", (false, false)), ("t", (false, true)), ("t", (false, false)), ("o", (true, false)), ("t", (false, true))] {
+        super::text_key(&mut rt, key);
+        assert_eq!(at(&rt), then, "after {key}");
+    }
     super::text_key(&mut rt, "o");
-    assert!(rt.state.outputs.open);
+    assert!(rt.state.outputs.open, "from Themes to Outputs");
+    assert_eq!((rt.state.core.live.clone(), rt.state.core.on_air, rt.state.core.preview), live);
+}
+
+#[test]
+fn o_and_t_are_letters_while_typing() {
+    let mut rt = super::desk(true);
+    super::press(&mut rt, Key::Command('f'), false);
+    super::text_key(&mut rt, "t");
+    super::text_key(&mut rt, "o");
+    assert!(!rt.state.outputs.open && !rt.state.themes.is_open());
 }
 
 #[test]

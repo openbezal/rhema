@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use rhema_core::{OutputsShow, ClearMode, Desk, DisplayKey, Input, Live, LiveContent, Millis, OutputId, OutputKind, OutputSettings, OutputSpec, OutputState, Passage, PresentRev, ProgramState, SongCue, TranslationCode};
+use rhema_core::{OutputsShow, ClearMode, Desk, DisplayKey, Input, Live, LiveContent, OutputId, OutputKind, OutputSettings, OutputSpec, OutputState, Passage, PresentRev, ProgramState, SongCue, TranslationCode};
 use rhema_program::Theme;
 use rune::{Pixels, TextEdit};
 
@@ -186,8 +186,6 @@ pub struct Outputs {
     pub ask: Option<Ask>,
     /// The Main output panel's list of outputs is open.
     pub menu_open: bool,
-    /// `G` was pressed; `O` opens the screen until then.
-    pub chord_until: Option<Millis>,
     preview_key: Option<PreviewKey>,
     preview_rev: u64,
 }

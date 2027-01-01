@@ -503,7 +503,7 @@ pub(super) fn edit_draft(s: &mut AppState, group: &str, f: impl FnOnce(&mut Them
 // ---- keyboard -------------------------------------------------------------------------------
 
 /// Keys while Themes is open. `Some(consumed)` when this screen has dealt with the key; `None`
-/// leaves it to the desk. Only LIVE, Black and Clear get through: arrows, Enter and Escape must
+/// leaves it to the desk. Only LIVE, Black, Clear and the keys of other pages get through: arrows, Enter and Escape must
 /// never change what is on air from here.
 pub(crate) fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> Option<bool> {
     if s.ui.confirm.is_some() || s.ui.help_open {
@@ -555,6 +555,8 @@ pub(crate) fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> Option<boo
             Some(true)
         }
         Key::Text(t) if !ev.mods.shift && matches!(t.as_str(), "l" | "L" | "b" | "B" | "c" | "C") => None,
+        // The other pages, unless a theme is being edited.
+        Key::Text(t) if !ev.mods.shift && s.themes.page == Page::Gallery && matches!(t.as_str(), "o" | "O" | "t" | "T") => None,
         Key::Text(t) if t == "?" => None,
         _ => Some(false),
     }
@@ -580,7 +582,7 @@ fn escape(s: &mut AppState, tx: &mut Tx) {
 }
 
 /// The Themes button in the top bar.
-pub(super) fn toggle(s: &mut AppState) {
+pub(crate) fn toggle(s: &mut AppState) {
     if s.ui.settings.is_open() {
         settings::close(s);
         open_gallery(s);
