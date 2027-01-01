@@ -52,13 +52,14 @@ impl ScreenWindow for RuneWindow {
             Some(w) => match w.failure() {
                 Some(why) => WindowState::Failed(why),
                 None if w.is_closed() => WindowState::Closed,
-                None if w.is_ready() => WindowState::Ready,
-                None => WindowState::Opening,
+                // Not `is_ready`: that is its first picture, and a hidden window never draws one.
+                None => WindowState::Ready,
             },
         }
     }
     fn on(&self) -> Option<DisplayKey> {
-        self.0.as_ref()?.display().as_ref().map(key_of)
+        // Until its first picture is there, nobody can see it.
+        self.0.as_ref().filter(|w| w.is_ready())?.display().as_ref().map(key_of)
     }
     fn show(&self) {
         if let Some(w) = &self.0 {
