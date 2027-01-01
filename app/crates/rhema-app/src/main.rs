@@ -6,6 +6,8 @@
 //! Headless: `rhema --scene demo --snap desk.png --size 1512x945`.
 
 #![forbid(unsafe_code)]
+// Without this Windows opens a black console window behind the desk.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod bible;
 mod demo;
@@ -321,6 +323,8 @@ fn settled(mut args: Vec<String>) -> Vec<String> {
 }
 
 fn main() {
+    #[cfg(windows)]
+    services::windows_setup::install_if_asked();
     update::swap_if_asked();
     rhema_program::avoid_shader_cache_crash();
     let with_demo = std::env::args().any(|a| a == "--demo");

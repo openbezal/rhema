@@ -19,14 +19,12 @@ export const SITE = {
     releases: "https://github.com/openbezal/rhema/releases",
     latestRelease: "https://github.com/openbezal/rhema/releases/latest",
     // `/releases/latest` resolves to the newest published, non-prerelease
-    // release, so these track each tagged release with no hand re-upload. The
-    // release workflow ships a copy of each installer under these exact stable
-    // filenames (Tauri's own bundle names carry the version); keep them in sync
-    // with the `aliases` list in .github/workflows/build-release.yml or these
+    // release, so these track each release by themselves. Keep them in sync
+    // with the file names in .github/workflows/build-release.yml, or these
     // links 404.
     downloadWindows:
       "https://github.com/openbezal/rhema/releases/latest/download/Rhema-windows-x64-setup.exe",
-    // Apple Silicon only — the build matrix has no x86_64-apple-darwin target.
+    // Apple Silicon only — the build matrix has no Mac with Intel.
     downloadMac:
       "https://github.com/openbezal/rhema/releases/latest/download/Rhema-macos-arm64.dmg",
     discussions: "https://github.com/openbezal/rhema/discussions",

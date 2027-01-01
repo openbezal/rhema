@@ -29,7 +29,7 @@ rhema-store = { workspace = true }
 rhema-stt = { workspace = true }
 rhema-ui = { workspace = true }
 rune = { workspace = true }
-rune-update = { workspace = true }
+rune-update = { workspace = true, features = ["runtime", "in-app", "net", "tar-zst", "delta", "sha", "ed25519"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.10"
@@ -37,6 +37,14 @@ thiserror = { workspace = true }
 tokio = { version = "1.55.1", features = ["rt", "sync", "time", "macros"] }
 tracing = "0.1.45"
 uuid = { version = "1", features = ["v4"] }
+
+# Its installer is Rhema itself.
+[target.'cfg(windows)'.dependencies]
+rune-update = { workspace = true, features = ["win-install"] }
+
+# The icon, name and version of rhema.exe.
+[build-dependencies]
+rune-update = { workspace = true, features = ["win-resources"] }
 
 [dev-dependencies]
 rhema-ndi = { workspace = true }
@@ -46,7 +54,7 @@ tempfile = "3.27.0"
 [lints]
 workspace = true
 
-# Read by `rune bundle`; packaging/mac.sh adds the files.
+# Read by `rune bundle`; packaging/mac.sh and windows.sh add the files.
 [package.metadata.rune.bundle]
 name = "Rhema"
 bin = "rhema"

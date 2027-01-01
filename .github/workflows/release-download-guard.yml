@@ -35,12 +35,11 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
           RELEASE_ID: ${{ github.event.release.id }}
         run: |
-          # Keep in sync with the `aliases` list in build-release.yml and the
+          # Keep in sync with the file names in build-release.yml and the
           # download* URLs in web/app/_lib/site.ts.
           required=(
             Rhema-windows-x64-setup.exe
             Rhema-macos-arm64.dmg
-            Rhema-linux-x86_64.AppImage
           )
 
           # Never act on a failed lookup: an API hiccup would otherwise read as

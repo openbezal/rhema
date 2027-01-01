@@ -9,6 +9,8 @@ pub mod setup;
 pub mod update;
 pub mod songs;
 pub mod themes;
+#[cfg(windows)]
+pub mod windows_setup;
 
 use std::sync::Arc;
 

@@ -15,7 +15,7 @@ rune = { git = "https://github.com/anomalyco/rune.git", rev = "df5f7f73", featur
 # Its GIF reader (MIT, part of the same repository).
 rune-codecs = { git = "https://github.com/anomalyco/rune.git", rev = "df5f7f73" }
 # Replaces the app with a newer one (part of the same repository).
-rune-update = { git = "https://github.com/anomalyco/rune.git", rev = "df5f7f73" }
+rune-update = { git = "https://github.com/anomalyco/rune.git", rev = "df5f7f73", default-features = false }
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
