@@ -1,8 +1,29 @@
 diff --git a/crates/rune-media-av/src/video/linux/still.rs b/crates/rune-media-av/src/video/linux/still.rs
-index 286cc57..df44e33 100644
+index 286cc57..b9aa648 100644
 --- a/crates/rune-media-av/src/video/linux/still.rs
 +++ b/crates/rune-media-av/src/video/linux/still.rs
-@@ -169,10 +169,12 @@ impl StillDecoder {
+@@ -7,8 +7,8 @@ use super::super::{Kind, MediaSource, Meta};
+ use super::abi::{GstState, GstStateChange, gst_api};
+ use super::ffi::BusEvent;
+ use super::lifecycle::{
+-    STILL_TIMEOUT, StillPrerollEvent, StillScanEvent, drive_still_preroll, drive_still_scan,
+-    is_local_seekable_source, seek_preroll_with_retry,
++    PlaybinChoice, STILL_TIMEOUT, StillPrerollEvent, StillScanEvent, drive_still_preroll,
++    drive_still_scan, is_local_seekable_source, seek_preroll_with_retry,
+ };
+ use super::pipeline::{GstPipeline, POLL_NS};
+ use super::state::{
+@@ -74,6 +74,9 @@ impl StillDecoder {
+             local_seekable,
+             rune_core::time::now,
+             |choice| {
++                // `playbin3` can stall while it opens a file (GStreamer #5450), and closing it to
++                // try `playbin` can then wait for ever: start with `playbin`.
++                let choice = if local_seekable { PlaybinChoice::PreferPlaybin } else { choice };
+                 let pipe = GstPipeline::build(api, &resolved, headers, kind, true, choice)?;
+                 if pipe.playbin().set_state(GstState::Paused) == GstStateChange::Failure {
+                     let mut msg = "failed to open media with GStreamer".to_owned();
+@@ -169,10 +172,12 @@ impl StillDecoder {
              self.current = self.next.take();
          }
          if self.current.as_ref().is_some_and(|(t, _)| shows(*t)) {

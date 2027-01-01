@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Mends Rune's video on Linux, where a moving background could stop for ever: it limited how many
-# frames may wait before it pressed play, and the two then waited for each other. Changes the copy
-# of Rune that cargo downloaded. Once Rune has this itself, the patch no longer applies and this
-# stops the build: delete this script and the patch then.
+# Mends Rune's video on Linux, where a moving background could stop for ever:
+#
+# - It limited how many frames may wait before it pressed play, and the two then waited for each other.
+# - It opened files with GStreamer's newer player, which can stall, and then got stuck closing it.
+#
+# Changes the copy of Rune that cargo downloaded. When a newer Rune no longer fits the patch, this
+# stops the build: see whether Rune mended it itself, and if so delete this script and the patch.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 patch=$PWD/packaging/rune-linux-video.patch
