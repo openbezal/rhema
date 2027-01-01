@@ -142,14 +142,27 @@ jobs:
           New-Item $wer -Force | Out-Null
           New-ItemProperty $wer -Name DumpFolder -Value $dumps.FullName -PropertyType ExpandString | Out-Null
           New-ItemProperty $wer -Name DumpType -Value 2 -PropertyType DWord | Out-Null
-          function Show-Crashes {
+          # These computers have no graphics card, and Windows' own drawing for that case (d3d10warp)
+          # sometimes crashes by itself. That is a warning; a crash anywhere else stops the build.
+          function Stop-OnCrash($when, $code) {
             Start-Sleep 5
             $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+            $windows = $false
             foreach ($d in Get-ChildItem $dumps) {
-              "== $($d.Name) $($d.Length)"
-              if (Test-Path $cdb) { & $cdb -z $d.FullName -y "$pwd\target\x86_64-pc-windows-msvc\ship;srv*$env:RUNNER_TEMP\symbols*https://msdl.microsoft.com/download/symbols" -lines -c ".ecxr; kn 60; ~*kn 14; lm; q" | Select-Object -Last 400 }
-              else { "no debugger on this computer" }
+              Write-Host "== $($d.Name) $($d.Length)"
+              if (Test-Path $cdb) {
+                $said = & $cdb -z $d.FullName -y "$pwd\target\x86_64-pc-windows-msvc\ship;srv*$env:RUNNER_TEMP\symbols*https://msdl.microsoft.com/download/symbols" -lines -c ".echo CRASHED-AT; .ecxr; kn 40; .echo CRASHED-END; q"
+                $from = ($said | Select-String "^CRASHED-AT" | Select-Object -Last 1).LineNumber
+                $to = ($said | Select-String "^CRASHED-END" | Select-Object -Last 1).LineNumber
+                $stack = if ($from -and $to) { $said[$from..($to - 2)] } else { $said }
+                $stack | Out-Host
+                $first = $stack | Where-Object { $_ -match "^00 " } | Select-Object -First 1
+                $windows = $first -match "\sd3d10warp!"
+              } else { Write-Host "no debugger on this computer" }
+              Remove-Item $d.FullName
             }
+            if (-not $windows) { throw "Rhema closed by itself $when with $code" }
+            Write-Host "::warning::Windows' drawing without a graphics card crashed $when"
           }
           $p = Start-Process "$root\rhema.exe" -PassThru
           Start-Sleep 20
@@ -172,9 +185,11 @@ jobs:
           Save-Picture "desk"
           Get-ChildItem "$env:APPDATA", "$env:LOCALAPPDATA" -Recurse -Filter *.log -ErrorAction SilentlyContinue | Where-Object FullName -match rhema | Get-Content -Tail 40
           $p.Refresh()
-          if ($p.HasExited) { Show-Crashes; throw "Rhema closed by itself with $($p.ExitCode)" }
-          "open after 20 seconds, window: '$($p.MainWindowTitle)'"
-          Stop-Process $p
+          if ($p.HasExited) { Stop-OnCrash "at the first start" $p.ExitCode }
+          else {
+            "open after 20 seconds, window: '$($p.MainWindowTitle)'"
+            Stop-Process $p
+          }
           # A crash at the first start does not come every time.
           foreach ($n in 1..8) {
             Start-Sleep 2
@@ -182,10 +197,8 @@ jobs:
             $p = Start-Process "$root\rhema.exe" -PassThru
             Start-Sleep 15
             $p.Refresh()
-            if ($p.HasExited) { Show-Crashes; throw "Rhema closed by itself at fresh start $n with $($p.ExitCode)" }
-            Stop-Process $p
+            if ($p.HasExited) { Stop-OnCrash "at fresh start $n" $p.ExitCode } else { Stop-Process $p }
           }
-          "8 more fresh starts stayed open"
 
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && runner.os == 'Windows' }}
