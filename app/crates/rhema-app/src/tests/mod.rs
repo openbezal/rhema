@@ -4,6 +4,7 @@ use rhema_core::{CardIn, Input, LiveContent, Passage, PassageRef, Score};
 use rhema_ui::AppState;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
+mod finder;
 mod holding;
 mod keyboard;
 pub(crate) mod home;

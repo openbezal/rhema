@@ -87,6 +87,14 @@ pub const SCENES: &[Scene] = &[
         rhema_ui::present(s, Passage { book: 17, chapter: 8, start: 9, end: 9 });
         rhema_ui::dispatch(s, Action::VerseNext, OperatorVia::Ui);
     }),
+    ("finder", |s| {
+        demo::seed(s);
+        rhema_ui::finder::begin(s, "");
+    }),
+    ("finder-words", |s| {
+        crate::demo_songs::show(s);
+        rhema_ui::finder::begin(s, "mercy");
+    }),
     ("songs", crate::demo_songs::show),
     ("songs-following", crate::demo_songs::following),
     ("songs-following-lost", crate::demo_songs::following_lost),

@@ -312,8 +312,6 @@ pub(crate) fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> Option<boo
         return Some(false);
     }
     match &ev.key {
-        // The desk's own chord would focus a field that isn't on screen.
-        Key::Command('k') => Some(true),
         Key::Command(_) => Some(false),
         Key::Escape => {
             if !tx.key_repeat() {

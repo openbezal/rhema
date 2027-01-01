@@ -533,8 +533,6 @@ pub(crate) fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> Option<boo
                 }
                 Some(true)
             }
-            // The desk's own chord would focus a field that isn't on screen.
-            'k' => Some(true),
             _ => Some(false),
         },
         Key::Escape => {
@@ -603,7 +601,7 @@ pub(super) fn close(s: &mut AppState) {
 }
 
 /// A product tab in the top bar.
-pub(super) fn to_product(s: &mut AppState, p: Product) {
+pub(crate) fn to_product(s: &mut AppState, p: Product) {
     settings::close(s);
     if s.themes.is_open() {
         leave(s, Then::Desk(p));

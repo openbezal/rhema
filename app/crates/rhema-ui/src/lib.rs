@@ -8,6 +8,7 @@
 
 pub mod bible;
 pub mod data;
+pub mod finder;
 pub mod freeze;
 pub mod icons;
 pub mod keymap;
@@ -129,6 +130,8 @@ pub struct UiState {
     pub toast: Option<Toast>,
     pub picker_open: bool,
     pub help_open: bool,
+    /// Search everything, while it is open.
+    pub finder: Option<Box<finder::Finder>>,
     /// Key of the card or row under the pointer (reveals its actions).
     pub hovered: Option<String>,
     /// A row to scroll into view on the next poll (explicit navigation only, UI-77).
@@ -454,6 +457,7 @@ pub fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
     changed |= freeze::sync(s);
     songs::show_desk(s);
     changed |= songs::poll(s, tx);
+    changed |= finder::poll(s, tx);
     changed |= outputs::poll(s);
     changed |= update::poll(s);
     // A computer that falls asleep takes the screens down with it.

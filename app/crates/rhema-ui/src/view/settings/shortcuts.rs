@@ -48,7 +48,7 @@ fn group((title, keys): Group) -> El {
         [col().children(keys.iter().map(|(k, what)| {
             row()
                 .key(format!("shortcut-{title}-{k}"))
-                .h(24.0)
+                .h(22.0)
                 .gap(sp::S4)
                 .items_center()
                 .child(row().w(KEYS).gap(sp::S1).children(k.split("  ").map(cap)))

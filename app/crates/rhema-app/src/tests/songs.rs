@@ -36,7 +36,7 @@ fn type_song(rt: &mut Runtime<AppState>, title: &str, words: &str) {
     settle(rt);
 }
 
-fn add_song(rt: &mut Runtime<AppState>, title: &str, words: &str) {
+pub(super) fn add_song(rt: &mut Runtime<AppState>, title: &str, words: &str) {
     type_song(rt, title, words);
     click(rt, "save-song");
     until(rt, "the song is saved", |s| matches!(s.songs.mode, Mode::Show) && s.songs.open.as_ref().is_some_and(|o| o.stored.song.title == title));

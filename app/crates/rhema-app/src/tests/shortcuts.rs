@@ -94,6 +94,7 @@ fn takes(
     rt.update(move |s, tx| {
         s.ui.settings.open = None;
         s.ui.help_open = false;
+        s.ui.finder = None;
         s.ui.confirm = None;
         rhema_ui::outputs::close(s);
         start(s, tx);

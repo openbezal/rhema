@@ -1,6 +1,6 @@
 //! The window-wide keymap (07-control §2), installed with `App::on_key_capture`. Single-key verbs
 //! never fire while a text field has focus or a menu or dialog is open (CTL-14), nor as part of a
-//! modifier chord; ⌘K (Ctrl+K off a Mac) works everywhere.
+//! modifier chord; ⌘K (Ctrl+K off a Mac) works everywhere, and ⌘F on both desks.
 
 use rhema_core::{Action, OperatorVia};
 use rune::{Key, KeyEvent, Mods, Tx};
@@ -58,7 +58,7 @@ pub const GROUPS: [(&str, &[(&str, &str)]); 5] = [
             ("↑  ↓", "Move Preview"),
             ("Q", "Queue Preview"),
             ("[  ]", "Previous / next in Queue"),
-            (concat!("/  ", cmd!("K")), "Search the Bible"),
+            (concat!("/  ", cmd!("F")), "Search the Bible"),
         ],
     ),
     (
@@ -70,7 +70,7 @@ pub const GROUPS: [(&str, &[(&str, &str)]); 5] = [
             ("[  ]", "Previous / next song on screen"),
             ("↑  ↓  K  J", "Move Preview"),
             ("Q", "Add the open song to the playlist"),
-            (concat!("/  ", cmd!("K")), "Search songs"),
+            (concat!("/  ", cmd!("F")), "Search songs"),
             (cmd!("E"), "Edit the song"),
             (cmd!("S"), "Save the song being edited"),
             ("F", "Follow the singing"),
@@ -89,6 +89,7 @@ pub const GROUPS: [(&str, &[(&str, &str)]); 5] = [
     (
         "Rhema",
         &[
+            (cmd!("K"), "Search everything"),
             ("Esc", "Close · clear field · Clear screen"),
             ("G O", "Outputs"),
             (shift!("Esc"), "Turn off a screen that covers this window"),
@@ -129,6 +130,9 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
+    if s.ui.finder.is_some() {
+        return crate::finder::on_key(s, ev, tx);
+    }
     // A question about songs or hymnals is asked over every page, and nothing gets past it.
     if s.songs.ask.is_some() {
         if matches!(ev.key, Key::Escape) {
@@ -141,6 +145,12 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         // A question waits for its answer.
         if !tx.key_repeat() && s.ui.confirm.is_none() && s.ui.data.dialog().is_none() {
             view::settings::toggle(s);
+        }
+        return true;
+    }
+    if matches!(ev.key, Key::Command('k')) {
+        if !tx.key_repeat() {
+            crate::finder::open(s, tx);
         }
         return true;
     }
@@ -166,7 +176,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
             return true;
         }
-        if c != 'k' {
+        if c != 'f' {
             return false;
         }
         // A question waits for its answer; menus give way to the search field.

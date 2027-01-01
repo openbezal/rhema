@@ -95,7 +95,7 @@ pub fn panel(s: &AppState, width: f32) -> El {
         .px(12.0)
         .child(icon(&icons::SEARCH, sp::ICON).color(t.mute))
         .child(field)
-        .child(field_end("bible-search-clear", !s.ui.search.text.is_empty(), crate::keymap::cmd!("K"), crate::clear_search));
+        .child(field_end("bible-search-clear", !s.ui.search.text.is_empty(), crate::keymap::cmd!("F"), crate::clear_search));
     let step = |glyph: &'static rune::Icon,
                 key: &'static str,
                 label: &'static str,

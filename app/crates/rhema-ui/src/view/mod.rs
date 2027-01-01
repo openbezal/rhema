@@ -4,6 +4,7 @@ mod bible;
 pub use bible::{LIST_KEY, verse_key};
 mod data;
 mod detections;
+mod finder;
 mod hearing;
 mod outputs;
 pub use outputs::screen_window;
@@ -124,6 +125,9 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
     if let Some(a) = &s.outputs.ask {
         root = root.child(outputs::ask_dialog(a));
     }
+    if let Some(f) = &s.ui.finder {
+        root = root.child(finder::over(f, w, hgt));
+    }
     if s.setup.open {
         root = root.child(setup::screen(s));
     }
@@ -154,7 +158,7 @@ fn atmos(w: f32, hgt: f32) -> El {
 fn top_bar(s: &AppState, w: f32, lead: f32, trail: f32) -> El {
     let t = &*NAVE;
     // On a small laptop the buttons on the right are icons, and say what they are on hover.
-    let words = w - lead - trail >= 1060.0;
+    let words = w - lead - trail >= 1110.0;
     // Window controls are drawn over our bar: at the left on a Mac, at the right on Windows.
     // On a Mac, placeholders hold their place headless.
     let lights = if cfg!(target_os = "macos") && rune::is_headless() {
@@ -256,6 +260,13 @@ fn top_bar(s: &AppState, w: f32, lead: f32, trail: f32) -> El {
         .child(grow())
         .children(update_button(s))
         .child(state)
+        .child(
+            button(None, Some(&icons::SEARCH), Variant::Quiet, Size::Regular)
+                .key("finder-open")
+                .label("Search everything")
+                .help(crate::finder::TIP)
+                .on_press(crate::finder::open),
+        )
         .child(
             button(words.then_some("New session"), Some(&icons::NEW), Variant::Quiet, Size::Regular)
                 .key("new-session")
