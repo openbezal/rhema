@@ -3,7 +3,7 @@
 #
 #   packaging/windows.sh <KJV.rhbible>
 #
-# RHEMA_LIBRARY, RHEMA_UPDATE_KEY   as for mac.sh
+# RHEMA_LIBRARY, RHEMA_UPDATES, RHEMA_UPDATE_KEY   as for mac.sh
 set -eu
 cd "$(dirname "$0")/.."
 kjv=$1
@@ -24,4 +24,9 @@ set --
 for f in "$stage"/*; do set -- "$@" --resource "$f:$(basename "$f")"; done
 "$rune" bundle -p rhema-app --bin-path target/x86_64-pc-windows-msvc/ship/rhema.exe --out-dir "$out" \
   --format win-dir,win-setup --icon packaging/Rhema.ico --publisher openbezal "$@"
+# The same app, packed for the Rhemas that update themselves. updates.sh signs it.
+if [ -n "${RHEMA_UPDATE_KEY:-}" ]; then
+  "${RUNE_UPDATE_TOOLS:-target/tools/release}/rune-update-pack" --app-dir "$out/rhema-windows-x86_64" \
+    --out "$out/Rhema-windows-x64.tar.zst" --target x86_64-pc-windows-msvc --receipt "$stage/receipt.json"
+fi
 ls -l "$out"

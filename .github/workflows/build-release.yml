@@ -20,6 +20,8 @@ env:
   CARGO_TERM_COLOR: never
   # Where Rhema gets the other Bibles, the hymnals and the rest from.
   RHEMA_LIBRARY: https://rhema-library.t3.tigrisfiles.io
+  # Where every Rhema looks for a newer one: the newest release that is published.
+  RHEMA_UPDATES: https://github.com/${{ github.repository }}/releases/latest/download/latest.json
   # Public half of the key updates are signed with. Without it, Rhema does not update itself.
   RHEMA_UPDATE_KEY: ${{ vars.RHEMA_UPDATE_KEY }}
 
@@ -79,7 +81,9 @@ jobs:
           git fetch -q https://github.com/anomalyco/rune.git "+refs/heads/*:refs/remotes/origin/*"
           git checkout -q "$rev"
           cargo build --release -p rune-cli --bin rune
+          cargo build --release -p rune-update --features packaging --bin rune-update-pack
           echo "RUNE_CLI=$PWD/target/release/rune" >> "$GITHUB_ENV"
+          echo "RUNE_UPDATE_TOOLS=$PWD/target/release" >> "$GITHUB_ENV"
 
       - name: Get the KJV
         run: packaging/kjv.sh "$RUNNER_TEMP/KJV.rhbible"
@@ -91,6 +95,7 @@ jobs:
         run: |
           mkdir -p dist
           cp "${{ matrix.made }}" "dist/${{ matrix.file }}"
+          cp target/bundle/*.tar.zst dist/ 2>/dev/null || echo "no update key, so no update files"
           ls -l dist
 
       - name: Check the Mac app
@@ -112,11 +117,18 @@ jobs:
           foreach ($f in "rhema.exe", "KJV.rhbible", "Processing.NDI.Lib.x64.dll", "libomt.dll", "libvmx.dll") {
             if (-not (Test-Path "$root\$f")) { throw "$f was not installed" }
           }
-          $p = Start-Process "$root\rhema.exe" "--scene","demo","--snap","$PWD\dist\desk.png","--size","1512x945" -Wait -PassThru
-          if (-not (Test-Path "dist\desk.png")) { throw "Rhema drew nothing and ended with $($p.ExitCode)" }
+          $p = Start-Process "$root\rhema.exe" "--scene","demo","--snap","$env:RUNNER_TEMP\desk.png","--size","1512x945" -Wait -PassThru
+          if (-not (Test-Path "$env:RUNNER_TEMP\desk.png")) { throw "Rhema drew nothing and ended with $($p.ExitCode)" }
 
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        with:
+          name: picture-of-the-desk
+          path: ${{ runner.temp }}/desk.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.file }}
           path: app/dist/
@@ -134,10 +146,27 @@ jobs:
       run:
         working-directory: .
     steps:
+      - uses: actions/checkout@v5
+
       - uses: actions/download-artifact@v4
         with:
           path: files
+          pattern: Rhema-*
           merge-multiple: true
+
+      - name: Sign the update
+        if: env.RHEMA_UPDATE_KEY != ''
+        env:
+          RHEMA_UPDATE_SEED: ${{ secrets.RHEMA_UPDATE_SEED }}
+        run: |
+          [ -n "$RHEMA_UPDATE_SEED" ] || { echo "::error::RHEMA_UPDATE_KEY is set but the secret RHEMA_UPDATE_SEED is not"; exit 1; }
+          rev=$(sed -n 's/^rune = .*rev = "\([0-9a-f]*\)".*/\1/p' app/Cargo.toml)
+          git init -q "$RUNNER_TEMP/rune"
+          cd "$RUNNER_TEMP/rune"
+          git fetch -q https://github.com/anomalyco/rune.git "+refs/heads/*:refs/remotes/origin/*"
+          git checkout -q "$rev"
+          env -u RHEMA_UPDATE_SEED cargo build --release -p rune-update --features manifest-sign --bin rune-update-sign
+          RUNE_UPDATE_TOOLS=$PWD/target/release "$GITHUB_WORKSPACE/app/packaging/updates.sh" "$GITHUB_WORKSPACE/files"
 
       # The website's download buttons link to these two names (web/app/_lib/site.ts).
       - name: Make the draft release
@@ -146,7 +175,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           cd files
-          sha256sum Rhema-macos-arm64.dmg Rhema-windows-x64-setup.exe > SHA256SUMS.txt
+          sha256sum -- * > ../SHA256SUMS.txt
           cat > ../notes.md <<'EOF'
           ## Download
 
@@ -161,4 +190,4 @@ jobs:
           - **Mac:** close the warning, open **System Settings**, **Privacy & Security**, and click **Open Anyway**.
           EOF
           gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Rhema $GITHUB_REF_NAME" --notes-file ../notes.md \
-            Rhema-macos-arm64.dmg Rhema-windows-x64-setup.exe SHA256SUMS.txt
+            Rhema-* ../SHA256SUMS.txt $(ls latest.json 2>/dev/null)

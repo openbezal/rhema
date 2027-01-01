@@ -120,9 +120,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 |---|---|
 | `DEEPGRAM_API_KEY` | The key for listening, instead of the one saved in Settings |
 | `RHEMA_BIBLE_DB` | The Bible database to use |
-| `RHEMA_LIBRARY` | The `https` address Bibles, hymnals and updates come from |
+| `RHEMA_LIBRARY` | The `https` address Bibles and hymnals come from |
 
-`app/packaging/mac.sh` makes the Mac app and its installer.
+`app/packaging/mac.sh` makes the Mac installer and `app/packaging/windows.sh` the
+Windows one. GitHub runs both: see `.github/workflows/build-release.yml`.
 
 ## Where things are
 

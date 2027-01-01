@@ -19,8 +19,6 @@ use rune_update::trust::{MacTeamPolicy, TrustPolicy};
 
 /// The app's own name to the system: not that of its data folders.
 const BUNDLE_ID: &str = "com.openbezal.rhema";
-/// Where the notice of the newest version is, from the library's address.
-const NOTICE: &str = "app/latest.json";
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const FAILED: &str = "Rhema could not be updated. This version still works.";
 const UNREACHED: &str = "The new version could not be looked for. Check the internet.";
@@ -44,16 +42,16 @@ pub struct Config {
 }
 
 impl Config {
-    /// `None` when it was built without a library or without a key: it then never updates itself.
+    /// `None` when it was built without the address of the newest version's notice or without a key: it then never updates itself.
     pub fn built_in(folder: PathBuf) -> Option<Self> {
-        Self::from(option_env!("RHEMA_LIBRARY")?, option_env!("RHEMA_UPDATE_KEY")?, option_env!("RHEMA_APPLE_TEAM"), folder)
+        Self::from(option_env!("RHEMA_UPDATES")?, option_env!("RHEMA_UPDATE_KEY")?, option_env!("RHEMA_APPLE_TEAM"), folder)
     }
 
-    fn from(library: &str, key: &str, team: Option<&str>, folder: PathBuf) -> Option<Self> {
+    fn from(notice: &str, key: &str, team: Option<&str>, folder: PathBuf) -> Option<Self> {
         use base64::Engine;
         let key = base64::engine::general_purpose::STANDARD.decode(key.trim()).ok()?.try_into().ok()?;
         let team = team.map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned);
-        Some(Self { notice: format!("{}/{NOTICE}", library.trim().trim_end_matches('/')), key, team, folder })
+        Some(Self { notice: notice.trim().to_owned(), key, team, folder })
     }
 
     fn updater(&self) -> UpdaterConfig {
@@ -187,8 +185,8 @@ mod tests {
 
     #[test]
     fn trusts_only_what_is_signed() {
-        let c = Config::from("https://files.example/rhema/", KEY, Some(" "), PathBuf::new()).unwrap();
-        assert_eq!(c.notice, "https://files.example/rhema/app/latest.json");
+        let c = Config::from("https://files.example/latest.json ", KEY, Some(" "), PathBuf::new()).unwrap();
+        assert_eq!(c.notice, "https://files.example/latest.json");
         let u = c.updater();
         assert!(u.validate().is_ok());
         assert_eq!(u.trust.signature_mode, rune_update::trust::SignatureMode::Required);
