@@ -115,11 +115,29 @@ fn an_update_keeps_what_has_not_changed() {
 fn a_notice_cannot_name_a_file_outside_its_folder() {
     let notice = |file: &str| {
         let e = Entry { kind: Kind::Bible, name: "x".into(), file: file.into(), bytes: 1, sha256: "a".repeat(64) };
-        serde_json::to_vec(&Notice { format: 1, version: 1, date: String::new(), files: vec![e], hymnals: None }).unwrap()
+        serde_json::to_vec(&Notice { format: 1, version: 1, date: String::new(), files: vec![e], hymnals: None, singers: None }).unwrap()
     };
     assert!(read_notice(&notice("bible-NIV.rhbible")).is_ok());
     for file in ["../x", "a/b", "a\\b", ".x", "", "c:x", "latest.json", "a b"] {
         assert!(read_notice(&notice(file)).is_err(), "{file}");
     }
     assert!(matches!(read_notice(br#"{"format":2}"#), Err(LibraryError::TooNew)));
+}
+
+#[test]
+fn what_an_older_rhema_does_not_know_does_not_stop_its_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let items = [item(Kind::Bible, "KJV", "bible-KJV.rhbible", vec![1; 50]), item(Kind::Singers, "singers.txt", "singers.xz", vec![2; 9])];
+    let n = publish(dir.path(), "2027-01-01", &items, None).unwrap();
+    // The first Rhemas read only `files`, and refuse a kind they do not know.
+    assert_eq!((n.files.len(), n.singers.as_ref().unwrap().kind, n.all().count()), (1, Kind::Singers, 2));
+    let mut v = serde_json::to_value(&n).unwrap();
+    let mut strange = v["files"][0].clone();
+    strange["kind"] = "pictures".into();
+    v["files"].as_array_mut().unwrap().insert(0, strange);
+    v["weather"] = "fine".into();
+    assert_eq!(read_notice(&serde_json::to_vec(&v).unwrap()).unwrap(), n);
+    // But the list of singers is checked like everything else.
+    v["singers"]["file"] = "../x".into();
+    assert!(read_notice(&serde_json::to_vec(&v).unwrap()).is_err());
 }

@@ -1,16 +1,49 @@
 //! Singers and the titles of their songs, for Find online's "By singer" (SONG-139). Titles and
 //! page addresses only: the words are looked up one song at a time, when a song is picked.
 //!
-//! `data/singers.txt` has a line `@genre|genre<TAB>name` for each singer, then one line per song:
+//! The list that comes with Rhema is in `data/singers.txt`. A newer one may come from the online
+//! library ([`use_file`]); the newest wins, and a bad one is left alone.
+//!
+//! The first line is `# ` and the day the list was made: change it with every change. Then there is
+//! a line `@genre|genre<TAB>name` for each singer, then one line per song:
 //! `title<TAB>who sings it, when that is not the singer's own name<TAB>pages`, where the pages are
 //! `c:` (CeeNaija) or `a:` (AfricanGospelLyrics) and a path, with spaces between them.
 
-use std::sync::LazyLock;
+use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use crate::fold::fold;
 use crate::online::{Page, Site, Wanted};
 
-static ALL: LazyLock<Vec<Singer>> = LazyLock::new(|| read(include_str!("../data/singers.txt")));
+const BUILT_IN: &str = include_str!("../data/singers.txt");
+
+static FILE: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// Read when it is first looked at, and the same from then on: positions in it stay good.
+static ALL: LazyLock<Vec<Singer>> = LazyLock::new(|| {
+    let file = FILE.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let newer = file.and_then(|f| std::fs::read_to_string(f).ok());
+    read(newest(BUILT_IN, newer.as_deref()))
+});
+
+/// Uses the list in `file` if it is newer than the one that came with Rhema. When the list has
+/// been looked at already, that is from the next start.
+pub fn use_file(file: PathBuf) {
+    *FILE.lock().unwrap_or_else(PoisonError::into_inner) = Some(file);
+}
+
+/// Whether `data` is a list that can be used.
+pub fn is_list(data: &str) -> bool {
+    let all = read(data);
+    !made(data).is_empty() && !all.is_empty() && all.iter().all(|s| !s.songs.is_empty())
+}
+
+fn made(data: &str) -> &str {
+    data.lines().next().and_then(|l| l.strip_prefix("# ")).unwrap_or_default().trim()
+}
+
+fn newest<'a>(built_in: &'a str, other: Option<&'a str>) -> &'a str {
+    other.filter(|o| made(o) > made(built_in) && is_list(o)).unwrap_or(built_in)
+}
 
 /// What the list can be narrowed to, in the order shown. A singer can have several.
 pub const GENRES: [&str; 7] = [
@@ -97,7 +130,8 @@ pub fn search(text: &str) -> Vec<usize> {
 
 fn read(data: &str) -> Vec<Singer> {
     let mut out: Vec<Singer> = Vec::new();
-    for line in data.lines().filter(|l| !l.is_empty()) {
+    let skip = usize::from(!made(data).is_empty());
+    for line in data.lines().skip(skip).filter(|l| !l.is_empty()) {
         if let Some((kind, name)) = line.strip_prefix('@').and_then(|l| l.split_once('\t')) {
             let genres = kind.split('|').filter_map(|k| GENRES.iter().position(|g| *g == k)).collect();
             out.push(Singer { name: name.into(), genres, songs: Vec::new(), folded: fold(name) });
@@ -139,6 +173,21 @@ mod tests {
         assert_eq!(all[1].wanted(&all[1].songs[0]).singer, "Ada River");
         // Typed without accents, and by the singer's name.
         assert!(all[0].songs[1].has(&fold("imole")) && all[0].is_named(&fold("harbour")));
+    }
+
+    #[test]
+    fn a_newer_list_is_used_and_an_older_or_broken_one_is_not() {
+        let ours = format!("# 2027-01-01\n{DATA}");
+        let newer = "# 2027-02-01\n@Gospel\tAda River\nDusk\n# One\n";
+        assert_eq!(newest(&ours, Some(newer)), newer);
+        assert_eq!(read(newer)[0].songs.len(), 2, "only the first line is the day");
+        let older = newer.replace("2027-02", "2026-12");
+        let bad = ["", "# 2027-02-01\n", "# 2027-02-01\n@Gospel\tNobody\n", "<html>", older.as_str(), DATA];
+        for b in bad {
+            assert_eq!(newest(&ours, Some(b)), ours, "{b:?}");
+        }
+        assert_eq!(newest(&ours, None), ours);
+        assert!(is_list(BUILT_IN));
     }
 
     #[test]

@@ -2,6 +2,9 @@
 //! and the files that find verses by meaning. It starts by itself the first time and never holds
 //! anyone up: each part is put to use as soon as it is here, and a lost connection only means
 //! going on later.
+//!
+//! After that it looks for a newer list of singers by itself, once a day and never during a service.
+//! Everything else waits for the Update button.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -9,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use rhema_bible::write::{manifest, sha256_hex, write_db};
 use rhema_bible::{BibleDb, pack};
+use rhema_songs::singers;
 use rhema_library::{Entry, Kind, Library, LibraryError, Notice, Site, installed};
 use rhema_ui::AppState;
 use rhema_ui::data::DataRequest;
@@ -28,17 +32,32 @@ const BUNDLED: &str = "KJV.rhbible";
 /// Which of the files are in use. Written last, so it never names a file that is not whole.
 const CURRENT: &str = "current.json";
 const MAX_HYMNALS: u64 = 256 * 1024 * 1024;
+const MAX_SINGERS: u64 = 64 * 1024 * 1024;
 const TOOL: &str = concat!("rhema ", env!("CARGO_PKG_VERSION"));
 /// Waits before trying again without internet; the last one repeats.
 const AGAIN: [u64; 4] = [5, 15, 30, 60];
 /// How often the desk hears how far a download is.
 const TELL: Duration = Duration::from_millis(100);
+/// When a newer list of singers is first looked for, and how often after that.
+const FIRST_LOOK: Duration = if cfg!(test) { Duration::from_millis(50) } else { Duration::from_secs(20) };
+/// How soon after it could not be.
+const LOOK_RETRY: Duration = if cfg!(test) { Duration::from_millis(50) } else { Duration::from_secs(60 * 60) };
+const LOOK_AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Current {
     bible: Option<String>,
     model: Option<String>,
     index: Option<String>,
+    singers: Option<List>,
+}
+
+/// The list of singers in use.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct List {
+    /// Of the library it came from: an older one never replaces it.
+    version: u32,
+    file: String,
 }
 
 fn read_current(dir: &Path) -> Current {
@@ -143,7 +162,14 @@ fn site() -> Option<Site> {
 }
 
 /// The desk's end.
-pub struct Setup(flume::Sender<()>);
+pub struct Setup(flume::Sender<Ask>);
+
+enum Ask {
+    /// Look for everything that is new.
+    Update,
+    /// Whether a service is going on.
+    Quiet(bool),
+}
 
 pub struct Config {
     /// The app's data folder.
@@ -162,7 +188,12 @@ impl Setup {
 
     /// Looks for something new.
     pub fn update(&self) {
-        let _ = self.0.send(());
+        let _ = self.0.send(Ask::Update);
+    }
+
+    /// Leaves the internet alone during a service, except when asked.
+    pub fn quiet(&self, on: bool) {
+        let _ = self.0.send(Ask::Quiet(on));
     }
 }
 
@@ -171,17 +202,30 @@ struct Worker {
     cfg: Config,
     app: AppHandle<AppState>,
     parts: [Amount; 3],
+    /// A service is going on.
+    quiet: bool,
+    /// When to look for a newer list of singers.
+    look: Instant,
+}
+
+/// Why the waiting ended.
+#[derive(PartialEq, Eq)]
+enum Wake {
+    Asked,
+    Time,
+    Closed,
 }
 
 fn part(k: Kind) -> (usize, Part) {
     match k {
         Kind::Bible => (0, Part::Bibles),
-        Kind::Hymnals => (1, Part::Hymnals),
+        // The list of singers is small; it counts as part of the songs.
+        Kind::Hymnals | Kind::Singers => (1, Part::Hymnals),
         Kind::Model | Kind::Index => (2, Part::Suggestions),
     }
 }
 
-fn run(cfg: Config, app: AppHandle<AppState>, asked: &flume::Receiver<()>) {
+fn run(cfg: Config, app: AppHandle<AppState>, asked: &flume::Receiver<Ask>) {
     let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(rt) => rt,
         Err(e) => return tracing::error!(target: "setup", "set-up is off: {e}"),
@@ -196,6 +240,9 @@ fn run(cfg: Config, app: AppHandle<AppState>, asked: &flume::Receiver<()>) {
         s.setup.version = version;
     });
     forget_old_bibles(&dir);
+    if let Some(l) = read_current(&dir).singers {
+        singers::use_file(dir.join(l.file));
+    }
     let library = match Library::new(dir.clone(), cfg.site.clone(), concat!("rhema/", env!("CARGO_PKG_VERSION"))) {
         Ok(l) => l,
         Err(e) => {
@@ -203,8 +250,8 @@ fn run(cfg: Config, app: AppHandle<AppState>, asked: &flume::Receiver<()>) {
             return app.update(move |s, _| s.setup.stage = Stage::Failed(e.to_string()));
         }
     };
-    let mut w = Worker { dir, cfg, app, parts: Default::default() };
-    if !first && asked.recv().is_err() {
+    let mut w = Worker { dir, cfg, app, parts: Default::default(), quiet: false, look: Instant::now() + FIRST_LOOK };
+    if !first && !w.rest(&rt, &library, asked) {
         return;
     }
     loop {
@@ -217,7 +264,7 @@ fn run(cfg: Config, app: AppHandle<AppState>, asked: &flume::Receiver<()>) {
                     w.stage(Stage::Offline);
                     let wait = AGAIN[tries.min(AGAIN.len() - 1)];
                     tries += 1;
-                    if let Err(flume::RecvTimeoutError::Disconnected) = asked.recv_timeout(Duration::from_secs(wait)) {
+                    if w.wait(asked, Instant::now() + Duration::from_secs(wait)) == Wake::Closed {
                         return;
                     }
                 }
@@ -228,11 +275,9 @@ fn run(cfg: Config, app: AppHandle<AppState>, asked: &flume::Receiver<()>) {
                 }
             }
         }
-        // Asked twice is asked once.
-        if asked.recv().is_err() {
+        if !w.rest(&rt, &library, asked) {
             return;
         }
-        asked.drain();
     }
 }
 
@@ -248,6 +293,87 @@ fn forget_old_bibles(dir: &Path) {
 }
 
 impl Worker {
+    /// Waits to be asked for an update, until `time` at most.
+    fn wait(&mut self, asked: &flume::Receiver<Ask>, time: Instant) -> Wake {
+        loop {
+            match asked.recv_deadline(time) {
+                Ok(Ask::Quiet(on)) => self.quiet = on,
+                Ok(Ask::Update) => {
+                    // Asked twice is asked once.
+                    for a in asked.drain() {
+                        if let Ask::Quiet(on) = a {
+                            self.quiet = on;
+                        }
+                    }
+                    return Wake::Asked;
+                }
+                Err(flume::RecvTimeoutError::Timeout) => return Wake::Time,
+                Err(flume::RecvTimeoutError::Disconnected) => return Wake::Closed,
+            }
+        }
+    }
+
+    /// Until an update is asked for, looks for a newer list of singers now and then. `false` when
+    /// Rhema closes.
+    fn rest(&mut self, rt: &tokio::runtime::Runtime, library: &Library, asked: &flume::Receiver<Ask>) -> bool {
+        loop {
+            match self.wait(asked, self.look) {
+                Wake::Asked => return true,
+                Wake::Closed => return false,
+                // Soon after the service, then.
+                Wake::Time if self.quiet => self.look = Instant::now() + FIRST_LOOK,
+                Wake::Time => {
+                    self.look = Instant::now() + LOOK_AGAIN;
+                    // Nobody asked, so nobody is told.
+                    if let Err(e) = rt.block_on(self.look_for_singers(library)) {
+                        self.look = Instant::now() + LOOK_RETRY;
+                        tracing::info!(target: "setup", "no newer list of singers: {e}");
+                    }
+                }
+            }
+        }
+    }
+
+    async fn look_for_singers(&self, library: &Library) -> Result<(), SetupError> {
+        let notice = library.latest().await?;
+        if let Some(f) = &notice.singers {
+            if !library.has(f)? {
+                library.fetch(f, &mut |_| {}).await?;
+            }
+            self.singers(&mut read_current(&self.dir), f, notice.version)?;
+        }
+        Ok(())
+    }
+
+    /// Puts a list of singers to use, unless a newer one is.
+    fn singers(&self, in_use: &mut Current, f: &Entry, version: u32) -> Result<(), SetupError> {
+        let name = Path::new(&f.file).with_extension("txt").to_string_lossy().into_owned();
+        let to = self.dir.join(&name);
+        let list = List { version, file: name };
+        if in_use.singers.as_ref().is_some_and(|l| l.version > version) || in_use.singers.as_ref() == Some(&list) && to.is_file() {
+            return Ok(());
+        }
+        let bytes = pack::unsqueeze(&std::fs::read(self.dir.join(&f.file))?, MAX_SINGERS)?;
+        if !std::str::from_utf8(&bytes).is_ok_and(singers::is_list) {
+            return Err(LibraryError::Damaged(f.name.clone()).into());
+        }
+        let part = self.dir.join("singers.part");
+        std::fs::write(&part, bytes)?;
+        std::fs::rename(&part, &to)?;
+        in_use.singers = Some(list);
+        write_current(&self.dir, in_use)?;
+        singers::use_file(to.clone());
+        // Lists of earlier updates.
+        let (txt, xz) = (to, self.dir.join(&f.file));
+        for f in std::fs::read_dir(&self.dir)?.flatten().map(|f| f.path()) {
+            let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            if name.starts_with("singers-") && f != txt && f != xz {
+                let _ = std::fs::remove_file(f);
+            }
+        }
+        Ok(())
+    }
+
     fn stage(&self, stage: Stage) {
         let parts = self.parts;
         self.app.update(move |s, _| {
@@ -266,7 +392,7 @@ impl Worker {
         }
         self.parts = Default::default();
         let mut missing = Vec::new();
-        for f in &notice.files {
+        for f in notice.all() {
             let here = library.has(f)?;
             let p = &mut self.parts[part(f.kind).0];
             p.all += f.bytes;
@@ -278,7 +404,7 @@ impl Worker {
         }
         let new = !missing.is_empty();
         let mut in_use = read_current(&self.dir);
-        for kind in [Kind::Bible, Kind::Hymnals, Kind::Model, Kind::Index] {
+        for kind in [Kind::Bible, Kind::Hymnals, Kind::Singers, Kind::Model, Kind::Index] {
             for f in missing.iter().filter(|f| f.kind == kind) {
                 self.fetch(library, f).await?;
             }
@@ -289,6 +415,14 @@ impl Worker {
                     let got = missing.iter().any(|f| f.kind == kind) || had.as_ref().is_none_or(|h| h.hymnals != notice.hymnals);
                     if let (true, Some(f), Some(about)) = (got, of(kind).next(), &notice.hymnals) {
                         self.hymnals(f, about)?;
+                    }
+                }
+                // The list that came with Rhema is there if this one is no good.
+                Kind::Singers => {
+                    if let Some(f) = &notice.singers
+                        && let Err(e) = self.singers(&mut in_use, f, notice.version)
+                    {
+                        tracing::error!(target: "setup", "the list of singers: {e}");
                     }
                 }
                 Kind::Model => {}
@@ -383,7 +517,7 @@ impl Worker {
     fn forget(&self, notice: &Notice) {
         for f in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
             let name = f.file_name().to_string_lossy().into_owned();
-            let kept = name.ends_with(".sqlite3") && name.starts_with("bible-") || name.ends_with(".json") || notice.files.iter().any(|e| e.file == name);
+            let kept = name.ends_with(".sqlite3") && name.starts_with("bible-") || name.ends_with(".json") || name.starts_with("singers-") || notice.all().any(|e| e.file == name);
             if !kept {
                 let _ = std::fs::remove_file(f.path());
             }

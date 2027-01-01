@@ -142,7 +142,8 @@ fn a_video_plays_only_while_something_shows_it() {
     };
     // With the Themes screen over the desk nothing shows it, and nothing decodes.
     d.update(themes::open_gallery);
-    assert_eq!(playing(&mut d), 0);
+    // A slow computer may still be busy with the pictures it was asked for.
+    assert!((0..20).any(|_| playing(&mut d) == 0), "it never stops");
     // The builder's canvas does.
     let sea = d.rt.state.services.themes.all().iter().find(|t| t.name == "Sea").unwrap().id.clone();
     d.update(|s| themes::edit(s, &sea));
@@ -151,23 +152,23 @@ fn a_video_plays_only_while_something_shows_it() {
     assert_eq!(videos.open_files(), 1);
     d.update(themes::open_gallery);
     d.update(|s| s.outputs.settings.outputs[0].enabled = false);
-    // A slow computer may still be busy with the pictures it was asked for.
     assert!((0..20).any(|_| playing(&mut d) == 0), "it never stops");
 }
 
 #[test]
 fn a_lost_video_is_told_on_the_desk_in_plain_words() {
-    let mut d = desk_with(with(vec![ndi(1, "Hall", theme::MODERN_LIGHT)]), true);
+    let videos = rhema_output::Videos::default();
+    let mut d = desk_from(with(vec![ndi(1, "Hall", theme::MODERN_LIGHT)]), true, crate::Setup { videos: videos.clone(), ..Default::default() });
     d.on_air();
     let asset = with_video(&mut d, &clip());
     d.act(Action::PresentPassage(john(16)));
-    d.run_for(Duration::from_millis(300));
+    d.until("the video plays", |_| videos.open_files() == 1);
     assert_eq!(d.rt.state.outputs.problem, None);
     let file = d.rt.state.services.themes.video(&asset).unwrap();
     // Everything stops using it, then the file goes.
     let sea = d.rt.state.services.themes.all().iter().find(|t| t.name == "Sea").unwrap().id.clone();
     d.act(Action::ThemeSet("Modern Light".into()));
-    d.run_for(Duration::from_millis(300));
+    d.until("nothing uses the video", |_| videos.open_files() == 0);
     std::fs::remove_file(file).unwrap();
     d.update(|s| themes::use_on_main(s, &sea));
     d.until("the message", |d| d.rt.state.outputs.problem.as_ref().is_some_and(|p| p.starts_with("Sea: ")));

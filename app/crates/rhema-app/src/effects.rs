@@ -156,6 +156,9 @@ impl<O: OutputSink> EffectSink for Runner<O> {
     }
 
     fn update_app(&mut self, req: UpdateRequest) {
+        if let (UpdateRequest::Quiet(on), Some(s)) = (&req, &self.setup) {
+            s.quiet(*on);
+        }
         if let Some(u) = &self.update {
             u.ask(req);
         }

@@ -34,6 +34,16 @@ pub struct Notice {
     /// The hymnals' own notice, for the song library.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hymnals: Option<serde_json::Value>,
+    /// The list of singers. Not among the files, where the first Rhemas would not know it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub singers: Option<Entry>,
+}
+
+impl Notice {
+    /// Every file it names.
+    pub fn all(&self) -> impl Iterator<Item = &Entry> {
+        self.files.iter().chain(&self.singers)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +65,8 @@ pub enum Kind {
     /// The model that finds verses by meaning, and its index.
     Model,
     Index,
+    /// Singers and the titles of their songs.
+    Singers,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -91,13 +103,17 @@ fn plain(file: &str) -> bool {
 
 /// Reads and checks a notice.
 pub fn read_notice(bytes: &[u8]) -> Result<Notice, LibraryError> {
-    let v: serde_json::Value = serde_json::from_slice(bytes).map_err(damaged)?;
+    let mut v: serde_json::Value = serde_json::from_slice(bytes).map_err(damaged)?;
     // Looked at first, because the rest may have changed.
     if v.get("format").and_then(serde_json::Value::as_u64) > Some(u64::from(FORMAT)) {
         return Err(LibraryError::TooNew);
     }
+    // A kind of file this Rhema has never heard of is for a newer one.
+    if let Some(files) = v.get_mut("files").and_then(serde_json::Value::as_array_mut) {
+        files.retain(|f| f.get("kind").is_none_or(|k| !k.is_string() || Kind::deserialize(k).is_ok()));
+    }
     let mut n: Notice = serde_json::from_value(v).map_err(damaged)?;
-    for f in &n.files {
+    for f in n.all() {
         let sum = f.sha256.len() == 64 && f.sha256.bytes().all(|b| b.is_ascii_hexdigit());
         if !plain(&f.file) || !plain(&f.name) || !sum || f.bytes == 0 || f.bytes > MAX_FILE {
             return Err(damaged(format_args!("the notice about {:?}", f.name)));
@@ -255,7 +271,7 @@ pub fn publish(folder: &Path, date: &str, items: &[Item], hymnals: Option<serde_
         Err(e) if e.kind() == io::ErrorKind::NotFound => 1,
         Err(e) => return Err(e.into()),
     };
-    let mut files = Vec::new();
+    let (mut files, mut singers) = (Vec::new(), None);
     for i in items {
         let sha256: String = Sha256::digest(&i.bytes).iter().map(|b| format!("{b:02x}")).collect();
         let file = match i.file.rsplit_once('.') {
@@ -270,9 +286,13 @@ pub fn publish(folder: &Path, date: &str, items: &[Item], hymnals: Option<serde_
             }
             fs::write(&path, &i.bytes)?;
         }
-        files.push(e);
+        if e.kind == Kind::Singers {
+            singers = Some(e);
+        } else {
+            files.push(e);
+        }
     }
-    let notice = Notice { format: FORMAT, version, date: date.to_owned(), files, hymnals };
+    let notice = Notice { format: FORMAT, version, date: date.to_owned(), files, hymnals, singers };
     let bytes = serde_json::to_vec_pretty(&notice).map_err(damaged)?;
     let notice = read_notice(&bytes)?;
     let part = folder.join("latest.part");

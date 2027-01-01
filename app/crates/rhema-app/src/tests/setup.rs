@@ -34,6 +34,16 @@ fn bible(name: &str, john: &str) -> Vec<u8> {
     pack::pack(&text).unwrap()
 }
 
+fn singers(list: &str) -> Item {
+    Item { kind: Kind::Singers, name: "singers.txt".into(), file: "singers.xz".into(), bytes: pack::squeeze(list.as_bytes()).unwrap() }
+}
+
+/// The lists of singers on the disk.
+fn lists(home: &Home) -> Vec<String> {
+    let files = std::fs::read_dir(home.data().join(FOLDER)).unwrap().flatten().map(|f| f.path());
+    files.filter(|f| f.extension().is_some_and(|e| e == "txt")).map(|f| std::fs::read_to_string(f).unwrap()).collect()
+}
+
 /// Serves `folder` while `up`; otherwise it hangs up at once.
 fn serve(folder: PathBuf, up: Arc<AtomicBool>) -> Site {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -67,6 +77,9 @@ fn put(folder: &Path, hymnals: &Path, bibles: &[(&str, &str)]) {
     let about = rhema_songs::hymnals::latest(hymnals).unwrap();
     let bytes = pack::squeeze(&std::fs::read(hymnals.join(&about.file)).unwrap()).unwrap();
     items.push(Item { kind: Kind::Hymnals, name: about.file.clone(), file: format!("{}.xz", about.file), bytes });
+    // Made before the list that comes with Rhema, so no other test sees it.
+    let n = bibles.len();
+    items.push(singers(&format!("# 2020-01-0{n}\n@Gospel\tAda River\nDawn {n}\n")));
     publish(folder, "2026-12-31", &items, Some(serde_json::to_value(&about).unwrap())).unwrap();
 }
 
@@ -168,4 +181,45 @@ fn the_translation_of_the_previous_rhema_is_used_once_it_arrives() {
     quit(rt);
     let rt = launch(&home, &site);
     assert_eq!(rt.state.core.primary, code("NIV"));
+}
+
+#[test]
+fn a_newer_list_of_singers_comes_by_itself_but_never_during_a_service() {
+    let home = Home::new();
+    let (folder, books) = (home.path("site"), home.path("books"));
+    super::songs::publish_hymnals(&books, "Boats upon the water");
+    put(&folder, &books, &[("KJV", "Jesus wept.")]);
+    let up = Arc::new(AtomicBool::new(true));
+    let site = serve(folder.clone(), up.clone());
+    let mut rt = launch(&home, &site);
+    until(&mut rt, "everything", |s| s.setup.stage == Stage::Rest && s.setup.version.is_some());
+    assert_eq!(lists(&home), ["# 2020-01-01\n@Gospel\tAda River\nDawn 1\n"]);
+    quit(rt);
+
+    // Live from the start: the new list waits, though there is one.
+    publish(&folder, "2027-01-02", &[singers("# 2020-02-02\n@Gospel\tAda River\nDusk\n")], None).unwrap();
+    up.store(false, Ordering::SeqCst);
+    let mut rt = launch(&home, &site);
+    rt.update(|s, _| s.core.on_air = true);
+    settle(&mut rt);
+    up.store(true, Ordering::SeqCst);
+    pass(&mut rt, 500);
+    assert!(lists(&home)[0].contains("Dawn 1"));
+    rt.update(|s, _| s.core.on_air = false);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !lists(&home).iter().any(|l| l.contains("Dusk")) {
+        assert!(std::time::Instant::now() < end, "the new list did not come");
+        pass(&mut rt, 50);
+    }
+    pass(&mut rt, 200);
+    assert_eq!(lists(&home).len(), 1, "the old list is gone");
+    assert_eq!(rt.state.setup.version.as_ref().unwrap().0, 1, "nothing else is fetched unasked");
+    assert_eq!(codes(&rt.state), ["KJV"]);
+    quit(rt);
+
+    // A damaged list changes nothing.
+    publish(&folder, "2027-01-03", &[singers("<html>")], None).unwrap();
+    let mut rt = launch(&home, &site);
+    pass(&mut rt, 500);
+    assert!(lists(&home)[0].contains("Dusk"));
 }

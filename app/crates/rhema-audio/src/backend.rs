@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{SampleFormat, SizedSample};
+use cpal::{BufferSize, SampleFormat, SizedSample, SupportedBufferSize};
 
 use crate::device::{DeviceInfo, DeviceKey, HostKind};
 
@@ -176,7 +176,10 @@ impl Backend for CpalBackend {
             rate: supported.sample_rate(),
             channels: supported.channels(),
         };
-        let config = supported.config();
+        let mut config = supported.config();
+        if cfg!(target_os = "linux") {
+            config.buffer_size = often(format.rate, supported.buffer_size());
+        }
         let stream = match supported.sample_format() {
             SampleFormat::I16 => build::<i16>(&device, config, sink),
             SampleFormat::U16 => build::<u16>(&device, config, sink),
@@ -195,6 +198,15 @@ impl Backend for CpalBackend {
             format,
             guard: Box::new(stream),
         })
+    }
+}
+
+/// Sound 25 times a second. Left to itself, PulseAudio hands it over in lumps of more than a second,
+/// and every verse would come that much later.
+fn often(rate: u32, can: &SupportedBufferSize) -> BufferSize {
+    match *can {
+        SupportedBufferSize::Range { min, max } if min <= max => BufferSize::Fixed((rate / 25).clamp(min, max)),
+        _ => BufferSize::Default,
     }
 }
 
@@ -244,6 +256,15 @@ mod tests {
         assert!((max24 - 1.0).abs() < 1e-6);
         assert_eq!(cpal::I24::new(0).unwrap().to_sample::<f32>(), 0.0);
         assert_eq!(0.25f32.to_sample::<f32>(), 0.25);
+    }
+
+    #[test]
+    fn sound_is_asked_for_often_and_never_outside_what_the_device_can_do() {
+        use cpal::{BufferSize, SupportedBufferSize};
+        let can = |min, max| super::often(48_000, &SupportedBufferSize::Range { min, max });
+        assert_eq!(can(1, 1_000_000), BufferSize::Fixed(1_920));
+        assert_eq!((can(4_096, 8_192), can(64, 1_024)), (BufferSize::Fixed(4_096), BufferSize::Fixed(1_024)));
+        assert_eq!(super::often(48_000, &SupportedBufferSize::Unknown), BufferSize::Default);
     }
 
     #[test]

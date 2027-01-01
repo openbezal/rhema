@@ -96,13 +96,14 @@ pub fn receive(s: &mut AppState, stage: Stage) {
 
 /// Tells the service when a service starts or ends, and the operator once about a new version.
 pub(crate) fn poll(s: &mut AppState) -> bool {
-    if s.update.stage == Stage::Off {
-        return false;
-    }
+    // Also when Rhema can't update itself: the list of singers keeps itself up to date too.
     let quiet = service_on(s);
     if s.update.quiet != quiet {
         s.update.quiet = quiet;
         s.services.effects.update_app(UpdateRequest::Quiet(quiet));
+    }
+    if s.update.stage == Stage::Off {
+        return false;
     }
     if s.update.told || s.ui.toast.is_some() || s.setup.open {
         return false;
