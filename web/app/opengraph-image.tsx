@@ -121,7 +121,7 @@ export default async function Image() {
               border: "1px solid rgba(255,255,255,0.18)",
             }}
           >
-            Windows · macOS
+            Windows · macOS · Linux
           </span>
           <span
             style={{

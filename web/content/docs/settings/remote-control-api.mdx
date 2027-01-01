@@ -33,7 +33,7 @@ You can change the port in Settings, from 1024 to 65535.
 ### Access code
 
 With **This computer only**, no code is needed. With **Other devices too**,
-every request except `/health` needs it, also from the same Mac. Send it in one
+every request except `/health` needs it, also from the same computer. Send it in one
 of these ways:
 
 - `Authorization: Bearer <code>`
@@ -69,7 +69,7 @@ one.
 | 200 | `"success": true, "outcome": "applied"` | Done. |
 | 200 | `"success": true, "outcome": "noop"` | Nothing to do. `reason` says why, for example `already set` or `end of queue`. |
 | 409 | `"success": false, "outcome": "rejected"` | Not possible now. `reason` says why. |
-| 409 | `"success": false, "outcome": "needs_confirm"` | Rhema asks the person at the Mac first. |
+| 409 | `"success": false, "outcome": "needs_confirm"` | Rhema asks the person at the computer first. |
 
 ```json
 { "success": true, "outcome": "applied", "live_revision": 42 }
@@ -205,7 +205,7 @@ work too.
 OSC sends no replies and has no access code. See **Recent commands** in Settings
 for what happened to a command.
 
-Rhema accepts OSC only from this Mac until you choose **Other devices too** and
+Rhema accepts OSC only from this computer until you choose **Other devices too** and
 list addresses in **Other devices allowed over OSC**. From then on it accepts
-only the listed addresses. Add `127.0.0.1` if software on this Mac must keep
+only the listed addresses. Add `127.0.0.1` if software on this computer must keep
 working.

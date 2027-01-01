@@ -33,7 +33,7 @@ The card says **Sending · nobody is receiving** until another program picks up 
 
 ## Receive the feed
 
-Both computers must be on the same network. The other program can also be on this Mac.
+Both computers must be on the same network. The other program can also be on this computer.
 
 **In OBS:** OBS needs a plugin for NDI or for OMT. Once the plugin is installed, add its source to your scene and pick the feed by its name.
 
@@ -47,7 +47,9 @@ When it is connected, Rhema's card says **Sending · 1 receiver**. If the pictur
 
 - **The feed is not in the list.** Check that the output is on, and that both computers are on the same network. A firewall can also block it.
 - **Rhema says it could not start the feed.** Check the network and firewall, then choose **Try again**.
+- **On Linux, nobody finds the feed.** NDI needs Avahi. On Ubuntu, run `sudo apt install avahi-daemon`.
 - **Rhema says NDI is not installed.** Install NDI Tools from ndi.video, then choose **Try again**.
+- **There is no Add OMT feed.** There is no OMT for Linux yet. Use NDI.
 - **Rhema says OMT is missing from this copy.** Use NDI for now.
 
 <Callout>

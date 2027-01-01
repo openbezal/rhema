@@ -2,6 +2,7 @@
 
 import {
   IconBrandApple,
+  IconBrandUbuntu,
   IconBrandWindows,
   IconDownload,
   type Icon as TablerIcon,
@@ -14,12 +15,11 @@ const COPY: Record<
   "mac" | "windows" | "linux" | "other" | "default",
   { label: string; icon: TablerIcon }
 > = {
-  // Mac and Windows link straight to their installer. Linux has none, and
-  // "other" covers phones, tablets and anything unrecognised: both land on the release page
+  // "other" covers phones, tablets and anything unrecognised: they land on the release page
   // rather than being handed a file they cannot open.
   mac: { label: "Download for macOS", icon: IconBrandApple },
   windows: { label: "Download for Windows", icon: IconBrandWindows },
-  linux: { label: "Download", icon: IconDownload },
+  linux: { label: "Download for Linux", icon: IconBrandUbuntu },
   other: { label: "Download", icon: IconDownload },
   default: { label: "Download", icon: IconDownload },
 };

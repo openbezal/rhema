@@ -64,6 +64,6 @@ export const FAQS: readonly Faq[] = [
   {
     question: "What are the system requirements?",
     answer:
-      "On a Mac: an Apple chip (M1 or later) and macOS 13 or later. On Windows: Windows 10 or 11, 64-bit. There is no installer for Macs with an Intel processor or for Linux.",
+      "On a Mac: an Apple chip (M1 or later) and macOS 13 or later. On Windows: Windows 10 or 11, 64-bit. On Linux: Ubuntu 22.04, Debian 12 or another 64-bit system from 2022 or later. There is no installer for Macs with an Intel processor.",
   },
 ];

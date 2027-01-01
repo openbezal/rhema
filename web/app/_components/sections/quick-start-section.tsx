@@ -6,7 +6,7 @@ const STEPS = [
   {
     no: "1",
     title: "Download the app",
-    body: "Free for Windows and macOS",
+    body: "Free for Windows, macOS and Linux",
   },
   {
     no: "2",

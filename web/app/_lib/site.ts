@@ -11,7 +11,7 @@ export const SITE = {
   twitterHandle: "@openbezal",
   founded: "2025",
   category: "ChurchSoftware",
-  operatingSystems: ["Windows", "macOS"],
+  operatingSystems: ["Windows", "macOS", "Linux"],
   repo: {
     owner: "openbezal",
     name: "rhema",
@@ -27,6 +27,8 @@ export const SITE = {
     // Apple Silicon only — the build matrix has no Mac with Intel.
     downloadMac:
       "https://github.com/openbezal/rhema/releases/latest/download/Rhema-macos-arm64.dmg",
+    downloadLinux:
+      "https://github.com/openbezal/rhema/releases/latest/download/Rhema-linux-x86_64.AppImage",
     discussions: "https://github.com/openbezal/rhema/discussions",
     stars: { fallback: 221 },
   },
@@ -54,6 +56,8 @@ export function downloadHref(platform: string | null | undefined): string {
       return SITE.repo.downloadWindows;
     case "mac":
       return SITE.repo.downloadMac;
+    case "linux":
+      return SITE.repo.downloadLinux;
     default:
       return SITE.repo.latestRelease;
   }

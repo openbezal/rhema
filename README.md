@@ -65,6 +65,7 @@ or a livestream. You stay in control of what goes on screen.
 |---|---|
 | **Mac** | An Apple chip (M1 or later) and macOS 13 or later |
 | **Windows** | Windows 10 or 11, 64-bit |
+| **Linux** | Ubuntu 22.04, Debian 12 or another 64-bit system from 2022 or later |
 | **Listening** | A microphone or mixer, the internet, and your own [Deepgram](https://deepgram.com) key. Deepgram may charge you for using it |
 
 Everything except listening, downloads and online song search works without the
@@ -89,7 +90,8 @@ list.
 ## Build it yourself
 
 You need [Rust](https://rustup.rs). The right version is installed by itself from
-`app/rust-toolchain.toml`. On a Mac, also install Xcode.
+`app/rust-toolchain.toml`. On a Mac, also install Xcode. On
+Ubuntu, run `app/packaging/linux-needs.sh` first.
 
 ```sh
 git clone https://github.com/openbezal/rhema.git
@@ -122,8 +124,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 | `RHEMA_BIBLE_DB` | The Bible database to use |
 | `RHEMA_LIBRARY` | The `https` address Bibles and hymnals come from |
 
-`app/packaging/mac.sh` makes the Mac installer and `app/packaging/windows.sh` the
-Windows one. GitHub runs both: see `.github/workflows/build-release.yml`.
+`app/packaging/mac.sh`, `windows.sh` and `linux.sh` make the installers. GitHub
+runs all three: see `.github/workflows/build-release.yml`.
 
 ## Where things are
 

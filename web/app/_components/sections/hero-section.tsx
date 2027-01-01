@@ -45,7 +45,7 @@ export function HeroSection({ stars }: { stars: number }) {
             </Button>
           </div>
           <p className="text-[15px] leading-6 text-muted-foreground">
-            Available for Windows and macOS
+            Available for Windows, macOS and Linux
           </p>
         </div>
 

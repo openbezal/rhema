@@ -1,6 +1,6 @@
 ---
 title: Install Rhema
-description: What you need, how to install Rhema on Windows or a Mac, and what to do if your computer warns you.
+description: What you need, how to install Rhema on Windows, a Mac or Linux, and what to do if your computer warns you.
 icon: Download
 ---
 
@@ -11,10 +11,12 @@ import { Callout } from "fumadocs-ui/components/callout";
 - **Windows:** Windows 10 or 11, 64-bit.
 - **Mac:** an **Apple chip** (M1 or later) and **macOS 13** or later. To check,
   open the Apple menu and choose **About This Mac**.
+- **Linux:** a 64-bit Intel or AMD computer with Ubuntu 22.04, Debian 12,
+  Linux Mint 21, or another system from 2022 or later.
 - An internet connection the first time you open Rhema. After that, only some
   things need it, such as listening to the preacher.
 
-There is no installer for Macs with an Intel processor or for Linux.
+There is no installer for Macs with an Intel processor.
 
 ## Install it on Windows
 
@@ -39,6 +41,26 @@ to other computers with NDI or OMT, or use remote control.
 
 The words can differ a little between macOS versions.
 
+## Install it on Linux
+
+**Ubuntu, Debian or Linux Mint:**
+
+1. [Download the .deb package](https://github.com/openbezal/rhema/releases/latest/download/Rhema-linux-x86_64.deb).
+2. Open the downloaded file and choose **Install**. Or, in a terminal in your
+   downloads folder, run `sudo apt install ./Rhema-linux-x86_64.deb`.
+3. Find **Rhema** among your applications.
+
+**Any other Linux:**
+
+1. [Download the AppImage](https://github.com/openbezal/rhema/releases/latest/download/Rhema-linux-x86_64.AppImage).
+   It is one file, and nothing is installed.
+2. Right-click it, choose **Properties** and allow it to run as a program.
+3. Double-click it.
+
+On Linux, Rhema sends its picture with NDI or to a full screen. There is no OMT
+for Linux yet. Moving backgrounds need GStreamer, and NDI needs Avahi. Most
+systems already have both.
+
 <Callout title="Why does my computer warn me?" type="info">
 Rhema does not have a Microsoft or Apple certificate yet, so your computer does
 not know who made it. Download it only from openrhema.com or its
@@ -52,6 +74,8 @@ above. The first time it opens, it offers to bring your settings over.
 
 - **Windows:** the previous Rhema stays beside this one. When your settings are
   over, remove it in the **Settings** of Windows, under **Apps**.
+- **Linux:** the .deb package takes the place of the previous one. If you used
+  the AppImage, delete the old file.
 - **Mac:** choose **Replace** when you drag Rhema to **Applications**.
 
 From then on, [Rhema updates itself](/docs/settings/updates) when you click

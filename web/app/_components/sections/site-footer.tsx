@@ -3,6 +3,7 @@ import {
   IconBrandApple,
   IconBrandGithub,
   IconBrandLinkedin,
+  IconBrandUbuntu,
   IconBrandWindows,
   IconBrandX,
   IconMail,
@@ -68,6 +69,10 @@ export function SiteFooter() {
               <span className="inline-flex items-center gap-2 rounded-full border border-border-strong px-[14px] py-[6px] text-[15px] text-foreground">
                 <IconBrandApple size={16} aria-hidden stroke={2} />
                 macOS
+              </span>
+              <span className="inline-flex items-center gap-2 rounded-full border border-border-strong px-[14px] py-[6px] text-[15px] text-foreground">
+                <IconBrandUbuntu size={16} aria-hidden stroke={2} />
+                Linux
               </span>
             </div>
           </div>
