@@ -88,3 +88,44 @@ fn nothing_is_cut_off_or_out_of_line_at_the_narrowest_window() {
     assert!((clear("direct-clear") - clear("paraphrase-clear")).abs() < 0.5, "both Clear buttons share an edge");
     assert!(xs.windows(2).all(|w| (w[0] - w[1]).abs() < 0.5), "one column of buttons: {xs:?}");
 }
+
+/// Windows draws its minimize, maximize and close over the right end of the top bar.
+#[test]
+fn the_top_bar_leaves_room_for_the_windows_buttons() {
+    const BUTTONS: f32 = 3.0 * rune::Titlebar::CAPTION_BUTTON_WIDTH;
+    for size in [NARROWEST, (1512.0, 945.0)] {
+        let mut rt = at(size);
+        rt.set_chrome_insets(rune::ChromeInsets::new(0.0, 0.0, 56.0));
+        settle(&mut rt);
+        let x = |rt: &Runtime<AppState>, key: &str| rt.find(key).unwrap_or_else(|| panic!("{key} not on screen")).0;
+        let keys = ["live", "black", "clear", "new-session", "outputs", "themes", "settings"];
+        let before = keys.map(|k| x(&rt, k));
+        let songs = x(&rt, "product-songs");
+        rt.set_chrome_insets(rune::ChromeInsets::new(0.0, BUTTONS, 56.0));
+        settle(&mut rt);
+        for (key, was) in keys.into_iter().zip(before) {
+            assert!((was - x(&rt, key) - BUTTONS).abs() < 1.0, "{key} moves clear of the buttons whole at {}", size.0);
+        }
+        assert_eq!(x(&rt, "product-songs"), songs, "nothing on the left is squeezed at {}", size.0);
+        assert!(x(&rt, "live") - songs > 80.0, "Songs and Live do not meet at {}", size.0);
+    }
+}
+
+/// Off a Mac the system moves a window only by the parts of it that say so.
+#[test]
+fn the_window_moves_by_the_empty_part_of_the_top_bar() {
+    let mut rt = at(NARROWEST);
+    let (songs, y) = rt.find("product-songs").expect("Songs");
+    let live = rt.find("live").expect("Live").0;
+    let drag = |rt: &mut Runtime<AppState>, x: f32, y: f32| {
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 30.0, y);
+        let asked = rt.take_titlebar_action().is_some();
+        rt.pointer_up(x + 30.0, y);
+        settle(rt);
+        asked
+    };
+    assert!(drag(&mut rt, (songs + live) / 2.0, y), "the space between Songs and Live");
+    assert!(!drag(&mut rt, live, y), "a button keeps its press");
+    assert!(!drag(&mut rt, (songs + live) / 2.0, 300.0), "the desk below does not move the window");
+}

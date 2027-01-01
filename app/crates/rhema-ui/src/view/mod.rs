@@ -81,7 +81,7 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
     cx.keyboard_focus_only();
     let t = &*NAVE;
     let (w, hgt) = cx.window_size();
-    let lead = cx.chrome_insets().leading;
+    let chrome = cx.chrome_insets();
     let banners = data::banners(s);
     let body_h = hgt - data::BANNER * banners.len() as f32;
     let body = match s.ui.product {
@@ -97,7 +97,7 @@ pub fn desk(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .h_full()
         .fill(t.bg)
         .child(atmos(w, hgt))
-        .child(top_bar(s, lead))
+        .child(top_bar(s, chrome.leading, chrome.trailing))
         .children(banners)
         .child(body.grow(1.0).min_h(0.0));
     root = root
@@ -145,16 +145,14 @@ fn atmos(w: f32, hgt: f32) -> El {
         .child(layer(0.1, 0.0, 640.0, 400.0, t.atmos_rose))
 }
 
-fn top_bar(s: &AppState, lead: f32) -> El {
+fn top_bar(s: &AppState, lead: f32, trail: f32) -> El {
     let t = &*NAVE;
-    // Window controls: the OS draws them over our bar; placeholders hold their place headless.
-    let lights = if lead > 0.0 && !rune::is_headless() {
-        el().w((lead - sp::S5).max(68.0))
+    // Window controls are drawn over our bar: at the left on a Mac, at the right on Windows.
+    // On a Mac, placeholders hold their place headless.
+    let lights = if cfg!(target_os = "macos") && rune::is_headless() {
+        Some(row().gap(sp::S2).mr(sp::S4).children((0..3).map(|_| dot(12.0, t.dot))))
     } else {
-        row()
-            .gap(sp::S2)
-            .mr(sp::S4)
-            .children((0..3).map(|_| dot(12.0, t.dot)))
+        (lead > 0.0).then(|| el().w((lead - sp::S5).max(68.0)))
     };
     let product = |label: &'static str, glyph: &'static Icon, p: Product| {
         let on = s.ui.product == p && !s.themes.is_open() && !s.ui.settings.is_open();
@@ -241,8 +239,10 @@ fn top_bar(s: &AppState, lead: f32) -> El {
         .items_center()
         .gap(sp::S2)
         .pl(sp::S5)
-        .pr(14.0)
-        .child(lights)
+        .pr(trail + 14.0)
+        // The system's own title bar is gone, so this is what the window is moved by.
+        .window_drag()
+        .children(lights)
         .child(text("Rhema").font(ty::BRAND).color(t.ink).mr(12.0))
         .child(products)
         .child(grow())
