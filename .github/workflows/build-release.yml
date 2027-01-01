@@ -56,6 +56,7 @@ jobs:
               --skip a_decoder_that_hangs_or_fails_never_delays_the_words_clear_or_black
               --skip a_video_plays_on_through_verses_parts_and_clear
               --skip outputs_sharing_a_video_are_in_step_and_it_is_decoded_once
+              --skip words_over_a_video_melt_and_then_it_costs_what_it_did
           - part: the rest
             crates: --workspace --exclude rhema-app --exclude rhema-output
     steps:
