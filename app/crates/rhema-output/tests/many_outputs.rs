@@ -70,6 +70,33 @@ fn three_outputs_with_different_themes_run_independently() {
     Arc::try_unwrap(svc).ok().unwrap().shutdown();
 }
 
+/// Outputs of one size are drawn on the same stage, one after another: nothing of one may show on
+/// another.
+#[test]
+fn outputs_of_one_size_look_exactly_as_they_do_alone() {
+    let looks = [(theme::CLASSIC_DARK, AlphaMode::None), (theme::LOWER_THIRDS, AlphaMode::Straight), (theme::MODERN_LIGHT, AlphaMode::None)];
+    let pictures = |looks: &[(&str, AlphaMode)]| {
+        let svc = OutputService::start(ServiceOptions { cuts_only: true, ..ServiceOptions::default() }).unwrap();
+        for (i, (theme, alpha)) in (1..).zip(looks) {
+            svc.configure(OutputId(i), OutputConfig { theme: (*theme).into(), ..OutputConfig::tap(640, 360, *alpha) }).unwrap();
+        }
+        let mut all = Vec::new();
+        for state in [john(1), john(2), cleared(3, ClearMode::Background), john(4)] {
+            svc.submit(state);
+            assert!(svc.wait_idle(LONG));
+            all.push((1..).zip(looks).map(|(i, _)| svc.latest_frame(OutputId(i)).unwrap().pixels.clone()).collect::<Vec<_>>());
+        }
+        svc.shutdown();
+        all
+    };
+    let together = pictures(&looks);
+    for (i, look) in looks.iter().enumerate() {
+        for (step, (alone, all)) in pictures(&[*look]).iter().zip(&together).enumerate() {
+            assert!(alone[0] == all[i], "{} at step {step}", look.0);
+        }
+    }
+}
+
 /// Outputs start and stop on their own threads. One that starts must never drop out of the list
 /// because another one's older list was handed over later: it would look live, and never get a
 /// Clear.

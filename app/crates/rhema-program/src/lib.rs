@@ -18,6 +18,6 @@ pub use fit::PageText;
 pub use layout::{Rect, SceneLayout, layout};
 pub use measure::{Measurer, MonoMeasurer, Resolved, RuneMeasurer};
 pub use scene::{Backdrop, BackgroundImage, KeyedBlack, LookSpec, Pagination, ProgramScene, SceneText};
-pub use stage::{Stage, avoid_shader_cache_crash};
+pub use stage::{Stage, avoid_shader_cache_crash, release_readback};
 pub use theme::{Background, FracRect, FreeBoxes, Rgba, Theme, Transition};
 pub use view::{decode_stamp, scene_el};

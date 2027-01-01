@@ -39,6 +39,12 @@ pub fn avoid_shader_cache_crash() {
     }
 }
 
+/// Let go of the copy a stepper keeps of the last picture read from it, in case it is read again:
+/// 8 MB at 1920×1080. Its next step would drop it anyway, but a verse can stand for an hour.
+pub fn release_readback<S>(stepper: &mut HeadlessStepper<S>) {
+    stepper.inner.cached_raw_readback = None;
+}
+
 /// Offscreen renderer for one output size.
 pub struct Stage {
     stepper: HeadlessStepper<StageState>,
@@ -85,7 +91,8 @@ impl Stage {
             s.scene = Some(scene);
             tx.settle();
         });
-        let (frame, _) = self.stepper.step_and_read_rgba()?;
-        Ok(frame)
+        let read = self.stepper.step_and_read_rgba();
+        release_readback(&mut self.stepper);
+        Ok(read?.0)
     }
 }

@@ -82,7 +82,9 @@ impl Decoder for Clip {
         if let PlayerState::Failed(why) = self.player.state() {
             return Err(why);
         }
-        let f = self.stage.read_rgba_buffer()?;
+        let read = self.stage.read_rgba_buffer();
+        rhema_program::release_readback(&mut self.stage);
+        let f = read?;
         if self.stage.gpu().device.is_lost() {
             return Err("the graphics device was lost".into());
         }

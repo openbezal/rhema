@@ -1,5 +1,5 @@
-//! The compositor (OUT-01..03, ARCH §6): one thread that owns a headless `Stage` per distinct
-//! Look, draws only when a Look's scene changes, converts alpha once per Look, and fans the
+//! The compositor (OUT-01..03, ARCH §6): one thread that owns a headless `Stage` per picture
+//! size, draws only when a Look's scene changes, converts alpha once per Look, and fans the
 //! same `Arc<Frame>` out to every sink of that Look.
 //!
 //! Clear and Black must always reach every output, so pictures without words never depend on
@@ -8,6 +8,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Weak};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -281,7 +282,6 @@ pub(crate) fn spawn_watchdog(shared: &Arc<Shared>, limits: Limits) -> std::io::R
 #[derive(Default)]
 struct LookState {
     id: LookId,
-    stage: Option<Stage>,
     last: Option<Shown>,
     /// The outputs it is drawn for.
     outputs: Vec<OutputId>,
@@ -329,6 +329,9 @@ struct Compositor {
     epoch: u64,
     looks: HashMap<LookKey, LookState>,
     next_look: u32,
+    /// What Looks are drawn on, by size. Each costs four pictures' worth of memory, and every
+    /// draw replaces all there was, so Looks of one size share it.
+    stages: HashMap<(u32, u32), Stage>,
     gpu: Option<Arc<Gpu>>,
     /// An output was given its first picture in this turn.
     first_picture: bool,
@@ -360,7 +363,7 @@ enum DrawError {
 
 impl Compositor {
     fn new(shared: Arc<Shared>, epoch: u64) -> Self {
-        Compositor { shared, epoch, looks: HashMap::new(), next_look: 1, gpu: None, first_picture: false, told: Default::default(), films: films::Films::default(), only_moving: false, pressed: None, pushes: 0 }
+        Compositor { shared, epoch, looks: HashMap::new(), next_look: 1, stages: HashMap::new(), gpu: None, first_picture: false, told: Default::default(), films: films::Films::default(), only_moving: false, pressed: None, pushes: 0 }
     }
 
     fn run(mut self) {
@@ -459,7 +462,7 @@ impl Compositor {
             let last = self.looks.iter().find(|(k, l)| was(k, l)).and_then(|(_, l)| l.last.as_ref());
             let last = last.filter(|_| theirs.iter().all(|b| b.sink.snapshot().last_rev.is_some()));
             let last = last.map(|l| Shown { scene: l.scene.clone(), opacity: l.opacity, frame: l.frame.clone(), problem: l.problem, fade: None, overtaken: l.overtaken });
-            new.push((key, LookState { id: LookId(self.next_look), stage: None, last, outputs, gap }));
+            new.push((key, LookState { id: LookId(self.next_look), last, outputs, gap }));
             self.next_look += 1;
         }
         for (key, outputs, gap) in known {
@@ -469,6 +472,7 @@ impl Compositor {
         }
         self.looks.extend(new);
         self.looks.retain(|k, _| want.bindings.iter().any(|b| b.look == *k));
+        self.stages.retain(|size, _| self.looks.keys().any(|k| (k.width, k.height) == *size));
     }
 
     /// Bring every output up to date with `job`. Returns what the operator must know.
@@ -609,12 +613,11 @@ impl Compositor {
         if fault == Some(Fault::Error) {
             return Err(DrawError::Failed);
         }
-        let Some(ls) = self.looks.get_mut(key) else { return Err(DrawError::Failed) };
-        let gpu = &mut self.gpu;
+        let (stages, gpu) = (&mut self.stages, &mut self.gpu);
         let drawn = catch_unwind(AssertUnwindSafe(|| {
-            let stage = match &mut ls.stage {
-                Some(s) => s,
-                none => none.insert(Stage::new(key.width, key.height, gpu.clone())?),
+            let stage = match stages.entry((key.width, key.height)) {
+                Entry::Occupied(s) => s.into_mut(),
+                Entry::Vacant(none) => none.insert(Stage::new(key.width, key.height, gpu.clone())?),
             };
             let device = gpu.get_or_insert_with(|| stage.gpu());
             match fault {
@@ -638,8 +641,7 @@ impl Compositor {
 
     /// Let go of every stage and the device. They may be broken, so even this is guarded.
     fn drop_gpu(&mut self) {
-        for ls in self.looks.values_mut() {
-            let stage = ls.stage.take();
+        for (_, stage) in self.stages.drain() {
             let _ = catch_unwind(AssertUnwindSafe(|| drop(stage)));
         }
         let gpu = self.gpu.take();
