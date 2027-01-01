@@ -45,6 +45,11 @@ const MEANING_PART: f32 = 62.0;
 /// said to Moses" does not.
 const WHOLE_VERSE_PER_WORD: f32 = 2.5;
 
+/// A verse being read fits this much of what the other one does: speech is misheard here and there.
+const READ_ENOUGH: f32 = 0.7;
+/// Verses in Psalm 119.
+const LONGEST_CHAPTER: u16 = 176;
+
 /// Verses taken from the word search and from each meaning search.
 const WORD_HITS: usize = 30;
 const MEANING_HITS: usize = 8;
@@ -239,6 +244,27 @@ fn confidence(reason: Reason) -> f32 {
     c.min(CONFIDENCE_CAP)
 }
 
+/// Is an open chapter being read out? Its words fit what was said about as well as `found` does,
+/// so `found` only has the same wording ("the windows of heaven") (DET-64).
+fn being_read(job: &ParaphraseJob, said: &[Said], found: PassageRef, search: &dyn PassageSearch, bible: &dyn VerseLookup) -> bool {
+    let best = |verse: PassageRef, s: &Said| {
+        search
+            .translations()
+            .iter()
+            .filter_map(|t| bible.text(t, verse))
+            .map(|text| s.fit(&words(&text)))
+            .map(|fit| fit.run + fit.shared)
+            .fold(0.0, f32::max)
+    };
+    // What was just said decides. The phrase before it may be the end of a reading.
+    let heard = said.iter().find(|s| best(found, s) > 0.0);
+    heard.is_some_and(|s| {
+        let needed = best(found, s) * READ_ENOUGH;
+        let mut verses = job.open.iter().flat_map(|&(book, chapter)| (1..=LONGEST_CHAPTER).filter_map(move |verse| PassageRef::new(book, chapter, verse)));
+        verses.any(|verse| best(verse, s) >= needed)
+    })
+}
+
 /// Run a paraphrase job: the best verse for what was said, if any is good enough.
 pub fn run(job: &ParaphraseJob, search: &dyn PassageSearch, bible: &dyn VerseLookup) -> Option<ParaphraseCard> {
     let rarity = search.rarity();
@@ -279,6 +305,9 @@ pub fn run(job: &ParaphraseJob, search: &dyn PassageSearch, bible: &dyn VerseLoo
         }
     }
     let (_, verse, reason, cosine) = best?;
+    if being_read(job, &said, verse, search, bible) {
+        return None;
+    }
     Some(ParaphraseCard {
         verse,
         translation: job.primary.clone(),

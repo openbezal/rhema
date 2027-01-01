@@ -163,6 +163,17 @@ fn a_chapter_being_explained_is_not_suggested_until_it_is_left() {
 }
 
 #[test]
+fn reading_a_verse_out_brings_up_no_other_with_the_same_wording() {
+    // DET-64: Deuteronomy 5:17 is worded like Exodus 20:13, which is open.
+    let mut s = Session::kjv();
+    assert_eq!(d(&s.at(0).say("Exodus chapter 20 verse 13")), v(&["EXO 20:13"]));
+    assert!(paras(&s.at(5_000).say("thou shalt not kill")).is_empty());
+    // Another quotation still comes up while that chapter is open.
+    let p = paras(&s.at(10_000).say("the lord is my shepherd I shall not want"));
+    assert_eq!(p.first().map(|(r, _)| r.as_str()), Some("PSA 23:1"), "{p:?}");
+}
+
+#[test]
 fn closeness_in_meaning_lifts_a_loose_quotation_over_the_bar() {
     // Retold: too few words match for words alone.
     let said = "you see he is my shepherd and because of that nothing good is missing";
