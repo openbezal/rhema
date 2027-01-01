@@ -25,6 +25,10 @@ fn capture_three_seconds_from_default_mic() {
     println!("capturing from {}", handle.started_on().name());
     let frames = handle.frames();
     let events = handle.events();
+    // A source can be silent at first: PulseAudio's pretend one finishes what it was already playing.
+    let asked = Instant::now();
+    frames.recv_timeout(Duration::from_secs(5)).expect("sound within 5 s");
+    println!("first sound after {} ms", asked.elapsed().as_millis());
     let t = Instant::now();
     let mut count = 0u64;
     let mut nonzero = 0u64;
