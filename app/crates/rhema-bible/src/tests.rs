@@ -7,6 +7,7 @@ use rhema_core::{Passage, PassageRef, TranslationCode, VerseLookup, canon};
 use rusqlite::{Connection, params};
 
 use crate::schema::{MANIFEST_KEY, MANIFEST_VERSION, Manifest, ManifestTranslation, SCHEMA_SQL, SCHEMA_VERSION};
+use crate::store::Builder;
 use crate::{BibleDb, BibleError, ScoreKind, Tier, VerseStore};
 
 const YO_GEN_1_1: &str = "Ní ìbẹ̀rẹ̀ ohun gbogbo Ọlọ́run dá àwọn ọ̀run àti ayé.";
@@ -210,6 +211,61 @@ fn lookups_keep_identity_and_never_substitute() {
     assert_eq!(esv.passage(&p).iter().map(|(r, _)| r.verse).collect::<Vec<_>>(), [16, 18]);
     assert!(esv.passage(&Passage::verse(r(40, 17, 21))).is_empty());
     assert!(matches!(db.load_translation(&code("NIV")), Err(BibleError::NotInstalled(_))));
+}
+
+#[test]
+fn the_file_and_memory_give_the_same_verses() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = BibleDb::open(fixture_in(dir.path())).unwrap();
+    for (name, _, verses) in fixture_translations() {
+        let c = code(name);
+        let t = db.load_translation(&c).unwrap();
+        // Every place around the verses there are, in whole chapters and beside them.
+        for (b, ch, v, _) in &verses {
+            for v in 1..=v + 2 {
+                let at = PassageRef { book: *b, chapter: *ch, verse: v };
+                let has = verses.iter().find(|x| (x.0, x.1, x.2) == (*b, *ch, v)).map(|x| x.3).filter(|t| !t.is_empty());
+                assert_eq!(t.text(at).as_deref(), has, "{name} {at:?}");
+                assert_eq!(db.text(&c, at).unwrap().as_deref(), has, "{name} {at:?}");
+            }
+        }
+        let all: Vec<&str> = verses.iter().map(|v| v.3).filter(|t| !t.is_empty()).collect();
+        assert_eq!(t.texts().collect::<Vec<_>>(), all);
+        for book in [0, 1, 43, 66, 67] {
+            assert_eq!(db.book_name(&c, book).unwrap().as_deref(), t.book_name(book));
+        }
+        for outside in [(0, 1, 1), (67, 1, 1), (43, 0, 1), (43, 22, 1), (43, 3, 0)] {
+            assert_eq!(t.text(PassageRef { book: outside.0, chapter: outside.1, verse: outside.2 }), None);
+        }
+    }
+}
+
+#[test]
+fn verses_are_taken_in_order_and_only_inside_the_canon() {
+    let mut b = Builder::new();
+    assert!(b.push(1, 2, 3, "one"));
+    for (book, chapter, verse) in [(0, 1, 1), (67, 1, 1), (1, 51, 1), (1, 0, 1), (1, 2, 0), (1, 2, 3), (1, 2, 2), (1, 1, 9)] {
+        assert!(!b.push(book, chapter, verse, "no"), "{book} {chapter}:{verse}");
+    }
+    assert!(b.push(1, 2, 5, " ") && b.push(66, 22, 21, "last"));
+    let info = crate::TranslationInfo {
+        code: code("KJV"),
+        title: String::new(),
+        native_title: None,
+        language: String::new(),
+        license: String::new(),
+        public_domain: true,
+        notice_file: String::new(),
+        sort_order: 0,
+        verse_count: 3,
+    };
+    let t = b.finish(info, Vec::new()).unwrap();
+    assert_eq!(t.texts().collect::<Vec<_>>(), ["one", "last"]);
+    // Absent verses are not listed; the placeholder is, without text.
+    let listed: Vec<_> = t.chapter(1, 2).unwrap().into_iter().map(|v| (v.verse, v.text)).collect();
+    assert_eq!(listed, [(3, Some("one".into())), (5, None)]);
+    assert_eq!((t.chapter(1, 1), t.chapter(1, 3)), (None, None));
+    assert_eq!((t.chapter_count(1), t.chapter_count(2), t.chapter_count(66)), (2, 0, 22));
 }
 
 #[test]

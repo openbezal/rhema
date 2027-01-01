@@ -1,6 +1,7 @@
 //! In-memory translations and the [`VerseStore`] that Core reads during `apply` (ARCH §3).
 
 use std::collections::{HashMap, VecDeque};
+use std::ops::Range;
 use std::sync::Arc;
 
 use rhema_core::canon;
@@ -56,14 +57,17 @@ pub struct BookName {
 }
 
 /// One verse slot. Absent verses stay absent and are never synthesised (DATA-04).
-#[derive(Clone, Debug)]
-enum Slot {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Slot<'a> {
     Absent,
     /// A row the source keeps as an empty omission placeholder (e.g. Matt 17:21 in the ESV). It
     /// is never shown as a verse (§2 invariant 3); lookups treat it as missing.
     Omitted,
-    Text(Arc<str>),
+    Text(&'a str),
 }
+
+/// Set on the start of an omission placeholder, which has no text of its own.
+const OMITTED: u32 = 1 << 31;
 
 /// One verse of a chapter listing for the Bible panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,43 +77,79 @@ pub struct ChapterVerse {
     pub text: Option<Arc<str>>,
 }
 
-/// A whole translation held in memory (~5 MB), immutable once loaded.
+/// A whole translation held in memory (~4.5 MB), immutable once loaded. All its text is one block:
+/// a piece of memory for each verse would cost as much again.
 #[derive(Debug)]
 pub struct Translation {
     info: TranslationInfo,
     /// Indexed by book number − 1; always 66 entries.
     books: Vec<BookName>,
-    /// `[book − 1][chapter − 1][verse − 1]`.
-    verses: Vec<Vec<Vec<Slot>>>,
+    text: Box<str>,
+    /// Where each verse begins in `text`, perhaps [`OMITTED`]; it ends where the next begins. One
+    /// that is empty and not marked is absent.
+    starts: Box<[u32]>,
+    /// The first verse of each chapter in `starts`, chapters counted through the whole Bible.
+    chapters: Box<[u32]>,
 }
 
-impl Translation {
-    pub(crate) fn new(info: TranslationInfo, books: Vec<BookName>) -> Self {
-        let verses = canon::BOOKS.iter().map(|b| vec![Vec::new(); usize::from(b.chapters)]).collect();
-        Self { info, books, verses }
+/// Chapters in the books before `book`, which is in the canon.
+fn chapters_before(book: u8) -> usize {
+    canon::BOOKS.iter().take(usize::from(book) - 1).map(|b| usize::from(b.chapters)).sum()
+}
+
+/// A [`Translation`] being read, verse by verse in order.
+pub(crate) struct Builder {
+    text: String,
+    starts: Vec<u32>,
+    chapters: Vec<u32>,
+}
+
+impl Builder {
+    pub(crate) fn new() -> Self {
+        Self { text: String::new(), starts: Vec::new(), chapters: Vec::new() }
     }
 
-    /// Stores a verse; `text` empty (after trim) marks an omission placeholder. Returns `false`
-    /// for coordinates outside the canon.
-    pub(crate) fn put(&mut self, book: u8, chapter: u16, verse: u16, text: &str) -> bool {
-        let Some(ch) = self
-            .verses
-            .get_mut(usize::from(book).wrapping_sub(1))
-            .and_then(|b| b.get_mut(usize::from(chapter).wrapping_sub(1)))
-        else {
-            return false;
-        };
-        if verse == 0 {
+    fn end(&self) -> Option<u32> {
+        u32::try_from(self.text.len()).ok().filter(|n| n & OMITTED == 0)
+    }
+
+    /// Adds the next verse; `text` empty (after trim) marks an omission placeholder. Returns `false`
+    /// for coordinates outside the canon, or not after the verse before.
+    pub(crate) fn push(&mut self, book: u8, chapter: u16, verse: u16, text: &str) -> bool {
+        if canon::book(book).is_none_or(|b| chapter == 0 || chapter > b.chapters) || verse == 0 {
             return false;
         }
-        let i = usize::from(verse - 1);
-        if ch.len() <= i {
-            ch.resize(i + 1, Slot::Absent);
+        let (at, Some(start)) = (chapters_before(book) + usize::from(chapter), self.end()) else { return false };
+        let Ok(next) = u32::try_from(self.starts.len()) else { return false };
+        if self.chapters.len() > at {
+            return false;
         }
-        ch[i] = if text.trim().is_empty() { Slot::Omitted } else { Slot::Text(text.into()) };
+        self.chapters.resize(at, next);
+        let slot = self.chapters[at - 1] as usize + usize::from(verse - 1);
+        if slot < self.starts.len() {
+            return false;
+        }
+        self.starts.resize(slot, start);
+        if text.trim().is_empty() {
+            self.starts.push(start | OMITTED);
+        } else {
+            self.starts.push(start);
+            self.text.push_str(text);
+        }
         true
     }
 
+    /// `None` when there is more text than any Bible has.
+    pub(crate) fn finish(mut self, info: TranslationInfo, books: Vec<BookName>) -> Option<Translation> {
+        let last = u32::try_from(self.starts.len()).ok()?;
+        self.starts.push(self.end()?);
+        let chapters: usize = canon::BOOKS.iter().map(|b| usize::from(b.chapters)).sum();
+        self.chapters.resize(chapters + 1, last);
+        Some(Translation { info, books, text: self.text.into(), starts: self.starts.into(), chapters: self.chapters.into() })
+    }
+}
+
+impl Translation {
     pub fn info(&self) -> &TranslationInfo {
         &self.info
     }
@@ -142,20 +182,39 @@ impl Translation {
         }
     }
 
-    fn slot(&self, r: PassageRef) -> Option<&Slot> {
-        self.verses
-            .get(usize::from(r.book).checked_sub(1)?)?
-            .get(usize::from(r.chapter).checked_sub(1)?)?
-            .get(usize::from(r.verse).checked_sub(1)?)
+    /// The places of a chapter's verses in `starts`. `None` outside the canon.
+    fn places(&self, book: u8, chapter: u16) -> Option<Range<usize>> {
+        canon::book(book).filter(|b| (1..=b.chapters).contains(&chapter))?;
+        let at = chapters_before(book) + usize::from(chapter) - 1;
+        Some(*self.chapters.get(at)? as usize..*self.chapters.get(at + 1)? as usize)
+    }
+
+    fn slot(&self, place: usize) -> Slot<'_> {
+        let start = self.starts[place];
+        let text = &self.text[(start & !OMITTED) as usize..(self.starts[place + 1] & !OMITTED) as usize];
+        match text {
+            "" if start & OMITTED != 0 => Slot::Omitted,
+            "" => Slot::Absent,
+            text => Slot::Text(text),
+        }
     }
 
     /// The verse text, or `None` when this translation lacks it (absent or an omission
     /// placeholder). Never another translation's text (DATA-17).
     pub fn text(&self, r: PassageRef) -> Option<Arc<str>> {
-        match self.slot(r)? {
-            Slot::Text(t) => Some(t.clone()),
+        let mut places = self.places(r.book, r.chapter)?;
+        match self.slot(places.nth(usize::from(r.verse).checked_sub(1)?)?) {
+            Slot::Text(t) => Some(t.into()),
             Slot::Absent | Slot::Omitted => None,
         }
+    }
+
+    /// The text of every verse this translation has, in order.
+    pub fn texts(&self) -> impl Iterator<Item = &str> {
+        (0..self.starts.len() - 1).filter_map(|i| match self.slot(i) {
+            Slot::Text(t) => Some(t),
+            Slot::Absent | Slot::Omitted => None,
+        })
     }
 
     /// The verses of `p` this translation has, in order. Empty means the whole passage is missing.
@@ -165,24 +224,20 @@ impl Translation {
 
     /// Chapters this translation has for `book` (the canon count when the book is complete).
     pub fn chapter_count(&self, book: u8) -> u16 {
-        let Some(b) = usize::from(book).checked_sub(1).and_then(|i| self.verses.get(i)) else { return 0 };
-        b.iter().rposition(|c| !c.is_empty()).map_or(0, |i| u16::try_from(i + 1).unwrap_or(u16::MAX))
+        let Some(b) = canon::book(book) else { return 0 };
+        (1..=b.chapters).rev().find(|c| self.places(book, *c).is_some_and(|p| !p.is_empty())).unwrap_or(0)
     }
 
     /// The chapter listing for the Bible panel: every verse row the source has, in order.
     /// `None` when the chapter is not in the canon or this translation has no verse in it.
     pub fn chapter(&self, book: u8, chapter: u16) -> Option<Vec<ChapterVerse>> {
-        let ch = self.verses.get(usize::from(book).checked_sub(1)?)?.get(usize::from(chapter).checked_sub(1)?)?;
-        let out: Vec<ChapterVerse> = ch
-            .iter()
-            .enumerate()
-            .filter_map(|(i, s)| {
-                let verse = u16::try_from(i + 1).ok()?;
-                match s {
-                    Slot::Absent => None,
-                    Slot::Omitted => Some(ChapterVerse { verse, text: None }),
-                    Slot::Text(t) => Some(ChapterVerse { verse, text: Some(t.clone()) }),
-                }
+        let out: Vec<ChapterVerse> = self
+            .places(book, chapter)?
+            .zip(1..)
+            .filter_map(|(place, verse)| match self.slot(place) {
+                Slot::Absent => None,
+                Slot::Omitted => Some(ChapterVerse { verse, text: None }),
+                Slot::Text(t) => Some(ChapterVerse { verse, text: Some(t.into()) }),
             })
             .collect();
         (!out.is_empty()).then_some(out)

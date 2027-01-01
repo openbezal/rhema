@@ -8,7 +8,7 @@ use rhema_core::{PassageRef, TranslationCode, canon};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 use crate::schema::{MANIFEST_KEY, MANIFEST_VERSION, Manifest, SCHEMA_VERSION};
-use crate::store::{BookName, Catalog, Translation, TranslationInfo};
+use crate::store::{BookName, Builder, Catalog, Translation, TranslationInfo};
 use crate::BibleError;
 
 /// One read-only connection to the Bible DB plus the shared [`Catalog`].
@@ -131,7 +131,7 @@ impl BibleDb {
                 None => return Err(BibleError::Damaged(format!("{code}: book number {b} out of range"))),
             }
         }
-        let mut t = Translation::new(info, books);
+        let mut t = Builder::new();
         let mut stmt = self.conn.prepare_cached(
             "SELECT book_number, chapter, verse, text FROM verses WHERE translation_code = ?1
              ORDER BY book_number, chapter, verse",
@@ -140,9 +140,9 @@ impl BibleDb {
         let mut n: u32 = 0;
         while let Some(r) = rows.next()? {
             let (b, c, v): (i64, i64, i64) = (r.get(0)?, r.get(1)?, r.get(2)?);
-            let text: String = r.get(3)?;
+            let text = r.get_ref(3)?.as_str().map_err(rusqlite::Error::from)?;
             let ok = match (u8::try_from(b), u16::try_from(c), u16::try_from(v)) {
-                (Ok(b), Ok(c), Ok(v)) => t.put(b, c, v, &text),
+                (Ok(b), Ok(c), Ok(v)) => t.push(b, c, v, text),
                 _ => false,
             };
             if !ok {
@@ -150,10 +150,30 @@ impl BibleDb {
             }
             n += 1;
         }
-        if n != t.info().verse_count {
-            return Err(BibleError::Damaged(format!("{code}: {n} verses, expected {}", t.info().verse_count)));
+        if n != info.verse_count {
+            return Err(BibleError::Damaged(format!("{code}: {n} verses, expected {}", info.verse_count)));
         }
+        let t = t.finish(info, books).ok_or_else(|| BibleError::Damaged(format!("{code}: too much text")))?;
         Ok(Arc::new(t))
+    }
+
+    /// One verse straight from the file, as [`Translation::text`] gives it: for a translation that is
+    /// not in memory. Takes some microseconds.
+    pub fn text(&self, code: &TranslationCode, r: PassageRef) -> Result<Option<Arc<str>>, BibleError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT text FROM verses WHERE translation_code = ?1 AND book_number = ?2 AND chapter = ?3 AND verse = ?4",
+        )?;
+        let mut rows = stmt.query(params![code.as_str(), r.book, r.chapter, r.verse])?;
+        let Some(row) = rows.next()? else { return Ok(None) };
+        let text = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+        Ok((!text.trim().is_empty()).then(|| text.into()))
+    }
+
+    /// A translation's name for `book` straight from the file, as [`Translation::book_name`] gives it.
+    pub fn book_name(&self, code: &TranslationCode, book: u8) -> Result<Option<String>, BibleError> {
+        let mut stmt = self.conn.prepare_cached("SELECT name FROM books WHERE translation_code = ?1 AND book_number = ?2")?;
+        let name: Option<String> = stmt.query_row(params![code.as_str(), book], |r| r.get(0)).optional()?;
+        Ok(name.filter(|n| !n.is_empty()).or_else(|| canon::book(book).map(|b| b.english.to_owned())))
     }
 
     /// Cross-references from one verse: votes descending, then canonical order; rows with
