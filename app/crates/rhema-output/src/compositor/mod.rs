@@ -617,6 +617,9 @@ impl Compositor {
                 return Err(DrawError::Replaced);
             }
         }
+        while fault == Some(Fault::Hold) && self.shared.mail.held(self.epoch) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         if fault == Some(Fault::Error) {
             return Err(DrawError::Failed);
         }

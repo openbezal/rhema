@@ -47,6 +47,9 @@ pub enum Fault {
     Panic,
     LoseGpu,
     Stall(Duration),
+    /// Draw nothing until the next failure is injected, however long the computer takes to get
+    /// there. Unlike a stall, it is not taken for stuck drawing.
+    Hold,
 }
 
 /// What the program should show, as last told by the app.
@@ -306,6 +309,15 @@ impl Mailbox {
 
     pub fn inject(&self, fault: Fault) {
         self.inner.lock().faults.push_back(fault);
+    }
+    /// Whether a [`Fault::Hold`] goes on. Asking counts as progress, so it is never restarted.
+    pub fn held(&self, epoch: u64) -> bool {
+        let mut g = self.inner.lock();
+        let held = g.faults.is_empty() && !g.stop && g.epoch == epoch;
+        if held && g.busy_since.is_some() {
+            g.busy_since = Some(Instant::now());
+        }
+        held
     }
     pub fn pop_fault(&self) -> Option<Fault> {
         self.inner.lock().faults.pop_front()
