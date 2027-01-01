@@ -626,11 +626,19 @@ mod tests {
     #[test]
     fn set_aside_takes_the_wal_with_it() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(PROFILE_FILE);
         let mut p = fresh(dir.path());
         p.write(0, vec![(Section::Settings, obj(json!({"gain_db": 3.0})))])
             .unwrap();
-        std::mem::forget(p);
+        // What a crash leaves: the database and its WAL, with nobody holding them open.
+        let dir = {
+            let left = tempfile::tempdir().unwrap();
+            for name in [PROFILE_FILE.to_owned(), format!("{PROFILE_FILE}-wal")] {
+                fs::copy(dir.path().join(&name), left.path().join(&name)).unwrap();
+            }
+            drop(p);
+            left
+        };
+        let path = dir.path().join(PROFILE_FILE);
         let moved = set_aside(&path, "20261230").unwrap();
         assert!(!dir.path().join(format!("{PROFILE_FILE}-wal")).exists());
         // The set-aside copy is still a complete database: its WAL went with it.

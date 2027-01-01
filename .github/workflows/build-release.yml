@@ -40,7 +40,8 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: app
-      - run: cargo test --workspace --no-fail-fast
+      # GitHub's Windows computers have no graphics card, so drawing is slow: one test at a time.
+      - run: cargo test --workspace --no-fail-fast -- --test-threads=1
 
   build:
     name: Build (${{ matrix.name }})

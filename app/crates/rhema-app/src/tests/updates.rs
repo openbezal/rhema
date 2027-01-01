@@ -25,7 +25,10 @@ fn desk() -> (Runtime<AppState>, Asked) {
     let asked = Asked::default();
     let mut rt = super::desk(false);
     let sink = asked.clone();
-    rt.update(move |s, _| s.services.effects = Box::new(Recorder(sink)));
+    rt.update(move |s, _| {
+        s.services.effects = Box::new(Recorder(sink));
+        s.ui.toast = None; // without the full Bible file there is one about that
+    });
     settle(&mut rt);
     (rt, asked)
 }

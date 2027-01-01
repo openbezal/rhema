@@ -114,7 +114,7 @@ impl Home {
 pub fn until(rt: &mut Runtime<AppState>, what: &str, ready: impl Fn(&AppState) -> bool) {
     let start = Instant::now();
     while !ready(&rt.state) {
-        assert!(start.elapsed() < Duration::from_secs(10), "waited too long for: {what}; on screen: {:?}", rt.state.ui.data.dialog());
+        assert!(start.elapsed() < Duration::from_secs(40), "waited too long for: {what}; on screen: {:?}", rt.state.ui.data.dialog());
         std::thread::sleep(Duration::from_millis(2));
         rt.frame(1.0 / 60.0);
     }

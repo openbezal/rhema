@@ -9,7 +9,7 @@
 #![forbid(unsafe_code)]
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read as _, Write as _};
+use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 
 pub use rhema_web::Site;
@@ -134,6 +134,7 @@ struct Part<'a> {
 impl Take for Part<'_> {
     fn restart(&mut self) -> io::Result<()> {
         self.file.set_len(0)?;
+        self.file.rewind()?;
         self.size = 0;
         Ok(())
     }
@@ -197,12 +198,14 @@ impl Library {
     pub async fn fetch(&self, e: &Entry, progress: &mut dyn FnMut(u64)) -> Result<PathBuf, LibraryError> {
         let to = self.dir.join(&e.file);
         let part = self.dir.join(format!("{}.part", e.file));
-        let file = OpenOptions::new().create(true).append(true).open(&part)?;
+        // Not `append`: Windows then refuses to empty the file when it has to start over.
+        let mut file = OpenOptions::new().create(true).truncate(false).write(true).open(&part)?;
         let mut size = file.metadata()?.len();
         if size > e.bytes {
             file.set_len(0)?;
             size = 0;
         }
+        file.seek(SeekFrom::Start(size))?;
         progress(size);
         let mut take = Part { file, size, most: e.bytes, progress };
         if size < e.bytes {
