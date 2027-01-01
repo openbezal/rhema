@@ -209,6 +209,20 @@ impl Mailbox {
         }
     }
 
+    /// Wait for `rest` to pass with nothing new since `seen`. `false` as soon as there is.
+    pub fn stays_quiet(&self, epoch: u64, seen: (u64, u64), rest: Duration) -> bool {
+        let end = Instant::now() + rest;
+        let mut g = self.inner.lock();
+        loop {
+            if g.stop || g.epoch != epoch || g.force || (g.seq, g.tick) != seen {
+                return false;
+            }
+            if self.cv.wait_until(&mut g, end).timed_out() {
+                return !g.stop && g.epoch == epoch && !g.force && (g.seq, g.tick) == seen;
+            }
+        }
+    }
+
     /// A revision for a frame about to be drawn. It is taken *before* drawing, so a Clear pushed
     /// meanwhile by the watchdog always beats the slower, older picture. `None` if this
     /// compositor thread has been replaced. Also how many pictures the watchdog has sent.

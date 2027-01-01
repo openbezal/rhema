@@ -28,6 +28,10 @@ pub trait VideoOut: Send {
     fn connections(&mut self) -> Option<u32> {
         None
     }
+    /// Whether nothing at all is sent before the first receiver comes.
+    fn waits_for_receiver(&self) -> bool {
+        false
+    }
 }
 
 /// Builds the transport on the sender thread (so SDK create/destroy never run on the caller's
@@ -126,7 +130,7 @@ fn nobody(core: &SinkCore, out: &mut dyn VideoOut, turned: &dyn Fn()) -> bool {
 /// The sender loop. Waits (condvar) while it has nothing to send; once it has a frame it sends
 /// at every tick, replacing the cached frame with the newest pending one, repeating otherwise.
 /// Resting, it sends only what is new, a picture a second, and the newest one as soon as
-/// somebody connects.
+/// somebody connects. A transport that asks for it gets nothing before its first receiver.
 pub fn run<C: Clock>(core: &SinkCore, stop: &AtomicBool, out: &mut dyn VideoOut, rate: FrameRate, clock: &mut C, max_sends: Option<u64>, turned: &dyn Fn()) {
     let period = Duration::from_nanos(rate.period_ns());
     let mut cached: Option<Arc<Frame>> = None;
@@ -137,6 +141,7 @@ pub fn run<C: Clock>(core: &SinkCore, stop: &AtomicBool, out: &mut dyn VideoOut,
     let mut failures = 0u32;
     let mut resting = false;
     let mut sent_at = clock.now();
+    let mut waiting = out.waits_for_receiver();
     while !stop.load(Relaxed) && max_sends.is_none_or(|m| sends < m) {
         if cached.is_none() {
             // Idle: a new frame is sent immediately when it arrives.
@@ -148,6 +153,17 @@ pub fn run<C: Clock>(core: &SinkCore, stop: &AtomicBool, out: &mut dyn VideoOut,
                 }
                 None => continue,
             }
+        }
+        if waiting {
+            if nobody(core, out, turned) {
+                let next = clock.now() + LOOK;
+                if let Some(f) = clock.wait_take(&core.slot, next) {
+                    cached = Some(f);
+                }
+                continue;
+            }
+            waiting = false;
+            pacer = Pacer::new(period, clock.now());
         }
         if resting {
             if let Some(f) = clock.wait_take(&core.slot, next_poll.min(pacer.deadline())) {
@@ -338,6 +354,7 @@ mod tests {
         log: Vec<(Duration, FrameRev)>,
         asked: u32,
         fails: bool,
+        waits: bool,
     }
 
     impl Crowd {
@@ -356,15 +373,22 @@ mod tests {
             let now = self.at();
             self.here.iter().rev().find(|(t, _)| *t <= now).and_then(|(_, n)| *n)
         }
+        fn waits_for_receiver(&self) -> bool {
+            self.waits
+        }
     }
 
     /// Returns what was sent, and how often somebody came or everybody left.
     fn crowd(here: Vec<(Duration, Option<u32>)>, sends: u64, fails: bool) -> (Crowd, u32) {
+        crowd_for(here, sends, fails, false)
+    }
+
+    fn crowd_for(here: Vec<(Duration, Option<u32>)>, sends: u64, fails: bool, waits: bool) -> (Crowd, u32) {
         let core = Arc::new(SinkCore::new());
         core.slot.offer(frame(1));
         let began = Instant::now();
         let clock = Arc::new(Mutex::new(FakeClock::new(began)));
-        let mut out = Crowd { clock: clock.clone(), began, here, log: Vec::new(), asked: 0, fails };
+        let mut out = Crowd { clock: clock.clone(), began, here, log: Vec::new(), asked: 0, fails, waits };
         let turns = std::cell::Cell::new(0);
         run(&core, &AtomicBool::new(false), &mut out, FrameRate::Fps30, &mut Shared(clock), Some(sends), &|| turns.set(turns.get() + 1));
         (out, turns.get())
@@ -381,6 +405,19 @@ mod tests {
         }
         assert!((95..=125).contains(&out.asked), "asked {} times in ten seconds", out.asked);
         assert_eq!(turns, 1);
+    }
+
+    #[test]
+    fn a_transport_that_waits_sends_nothing_until_somebody_comes_and_then_at_full_speed() {
+        let came = Duration::from_millis(3250);
+        let (out, turns) = crowd_for(vec![(Duration::ZERO, Some(0)), (came, Some(1))], 50, false, true);
+        assert!(out.log[0].0 >= came && out.log[0].0 - came <= LOOK, "the first one went at {:?}", out.log[0].0);
+        assert!(out.log.windows(2).all(|w| w[1].0 - w[0].0 == PERIOD));
+        assert_eq!(turns, 2);
+        // One that left is rested as ever: it must not come back to old words.
+        let (out, _) = crowd_for(vec![(Duration::ZERO, Some(1)), (came, Some(0))], 135, false, true);
+        let end = &out.log[out.log.len() - 2..];
+        assert_eq!(end[1].0 - end[0].0, RESTING);
     }
 
     #[test]

@@ -1,8 +1,9 @@
 //! Pictures without words, filled on the CPU: Clear and Black never depend on the graphics
 //! device, a theme, or text layout.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
+use parking_lot::Mutex;
 use rhema_ndi::AlphaMode;
 use rhema_program::theme::Background;
 use rhema_program::view::{STAMP_BITS, STAMP_BLOCK};
@@ -59,6 +60,25 @@ pub(crate) fn finish(mut px: Vec<u8>, opacity: u16, alpha: AlphaMode) -> Arc<[u8
     Arc::from(px)
 }
 
+/// The one-colour pictures some output shows now, whichever compositor it belongs to.
+static FLAT: Mutex<Vec<Weak<[u8]>>> = Mutex::new(Vec::new());
+
+/// A picture of one colour, as an output of this kind is given it. When cleared, most outputs show
+/// the same one: a single copy, of 8 MB at 1920×1080, then does for all of them.
+pub(crate) fn flat(width: u32, height: u32, colour: Rgba, opacity: u16, alpha: AlphaMode) -> Arc<[u8]> {
+    let pixel = finish(colour.0.to_vec(), opacity, alpha);
+    let size = width as usize * height as usize * 4;
+    let mut all = FLAT.lock();
+    all.retain(|p| p.strong_count() > 0);
+    // Only one-colour pictures are kept here, and never written to: their first pixel tells.
+    if let Some(same) = all.iter().filter_map(Weak::upgrade).find(|p| p.len() == size && p.starts_with(&pixel)) {
+        return same;
+    }
+    let new: Arc<[u8]> = pixel.repeat(width as usize * height as usize).into();
+    all.push(Arc::downgrade(&new));
+    new
+}
+
 /// Master program opacity (thousandths), on straight-alpha pixels.
 pub(crate) fn fade(rgba: &mut [u8], thousandths: u16) {
     if thousandths < 1000 {
@@ -79,6 +99,19 @@ mod tests {
                 let px = fill(w, h, Rgba::BLACK, Some(v));
                 assert_eq!(rhema_program::decode_stamp(&px, w as usize * 4, h), Some(v), "{w}x{h}");
             }
+        }
+    }
+
+    #[test]
+    fn outputs_of_one_colour_share_one_picture() {
+        let of = |w, c, opacity, alpha| flat(w, 90, c, opacity, alpha);
+        let black = of(160, Rgba::BLACK, 1000, AlphaMode::None);
+        assert!(Arc::ptr_eq(&black, &of(160, Rgba::BLACK, 1000, AlphaMode::None)));
+        assert_eq!(*black, *finish(fill(160, 90, Rgba::BLACK, None), 1000, AlphaMode::None));
+        for (w, c, opacity, alpha) in [(80, Rgba::BLACK, 1000, AlphaMode::None), (160, Rgba::WHITE, 1000, AlphaMode::None), (160, Rgba::WHITE, 500, AlphaMode::Straight)] {
+            let other = of(w, c, opacity, alpha);
+            assert!(!Arc::ptr_eq(&black, &other));
+            assert_eq!(*other, *finish(fill(w, 90, c, None), opacity, alpha));
         }
     }
 

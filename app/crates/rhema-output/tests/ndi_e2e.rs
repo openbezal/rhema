@@ -74,7 +74,9 @@ fn a_resting_feed_is_found_and_is_at_full_speed_for_every_receiver() {
         let before = sends();
         std::thread::sleep(Duration::from_secs(4));
         let resting = sends() - before;
-        assert!((3..=5).contains(&resting), "{resting} pictures in four seconds for nobody");
+        // The SDK is given nothing to keep before its first receiver, and then a picture a second.
+        let expected = if round == 1 { 0..=0 } else { 3..=5 };
+        assert!(expected.contains(&resting), "{resting} pictures in four seconds for nobody");
         svc.submit(john(round * 10));
         // NDI greets a receiver with the last picture it was given: a new one is sent at once.
         std::thread::sleep(Duration::from_millis(300));

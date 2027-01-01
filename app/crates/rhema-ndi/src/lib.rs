@@ -13,6 +13,7 @@
 pub mod alpha;
 mod ffi;
 pub mod loader;
+pub mod memory;
 mod recv;
 mod send;
 pub mod thread_qos;

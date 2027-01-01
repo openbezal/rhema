@@ -131,8 +131,12 @@ fn push_clear(shared: &Shared, want: &Desired) {
             continue;
         }
         let rev = shared.mail.watchdog_rev();
-        let px = picture::fill(key.width, key.height, picture::nearest_colour(&scene), key.stamp.then_some(rev as u16));
-        let px = picture::finish(px, want.fade, key.alpha);
+        let colour = picture::nearest_colour(&scene);
+        let px = if key.stamp {
+            picture::finish(picture::fill(key.width, key.height, colour, Some(rev as u16)), want.fade, key.alpha)
+        } else {
+            picture::flat(key.width, key.height, colour, want.fade, key.alpha)
+        };
         let frame = shared.frame(want, &key, LookId(0), rev, (0, 1), px, Instant::now(), Motion::None);
         for b in want.bindings.iter().filter(|b| b.look == key) {
             b.sink.submit(frame.clone());

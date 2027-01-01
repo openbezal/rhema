@@ -323,6 +323,9 @@ struct SplitKey {
 
 /// How long after a picture failed completely to try it again.
 const RETRY: Duration = Duration::from_secs(1);
+/// How long nothing must change before the stages go. Making one again adds about 5 ms to the
+/// next picture, and keeping it costs 30 MB.
+const REST: Duration = Duration::from_secs(5);
 
 struct Compositor {
     shared: Arc<Shared>,
@@ -401,6 +404,9 @@ impl Compositor {
             let fades = || self.looks.values().filter_map(|l| l.last.as_ref()?.fade.as_ref());
             step = fades().map(|f| f.next).min();
             self.shared.mail.finish(self.epoch, seen.0, fades().map(Fade::ends).max());
+            if retry.is_none() && step.is_none() && self.shared.mail.stays_quiet(self.epoch, seen, REST) {
+                self.rest();
+            }
         }
     }
 
@@ -527,7 +533,7 @@ impl Compositor {
             match picture::flat_colour(&scene) {
                 Some(colour) => {
                     let rev = self.next_rev()?; // (this thread was replaced)
-                    self.show(want, &key, scene, rev, picture::fill(key.width, key.height, colour, key.stamp.then_some(rev as u16)), Instant::now(), None);
+                    self.show(want, &key, scene, rev, picture::flat(key.width, key.height, colour, want.fade, key.alpha), Instant::now(), None);
                 }
                 None => todo.push((key, scene, Todo::Draw)),
             }
@@ -575,6 +581,7 @@ impl Compositor {
             drawn.stamp = key.stamp.then_some(rev as u16);
             match self.try_draw(key, drawn) {
                 Ok(px) => {
+                    let px = picture::finish(px, want.fade, key.alpha);
                     self.show(want, key, scene, rev, px, started, problem);
                     return Ok(problem);
                 }
@@ -595,7 +602,7 @@ impl Compositor {
         if scene.text.is_none() {
             // A Clear that shows the theme background: its nearest colour, never the old words.
             let Some(rev) = self.next_rev() else { return Err(()) };
-            let px = picture::fill(key.width, key.height, picture::nearest_colour(&scene), key.stamp.then_some(rev as u16));
+            let px = picture::flat(key.width, key.height, picture::nearest_colour(&scene), want.fade, key.alpha);
             self.show(want, key, scene, rev, px, started, Some(Problem::PlainTheme));
             return Ok(Some(Problem::PlainTheme));
         }
@@ -639,6 +646,14 @@ impl Compositor {
         }
     }
 
+    /// Nothing is changing: keep the pictures and the device, and let go of the rest.
+    fn rest(&mut self) {
+        for (_, stage) in self.stages.drain() {
+            let _ = catch_unwind(AssertUnwindSafe(|| drop(stage)));
+        }
+        rhema_ndi::memory::give_back();
+    }
+
     /// Let go of every stage and the device. They may be broken, so even this is guarded.
     fn drop_gpu(&mut self) {
         for (_, stage) in self.stages.drain() {
@@ -648,10 +663,9 @@ impl Compositor {
         let _ = catch_unwind(AssertUnwindSafe(|| drop(gpu)));
     }
 
-    /// Show a new picture, given in straight alpha: at once, or as the end of a fade.
+    /// Show a new picture, as its outputs are given it: at once, or as the end of a fade.
     #[allow(clippy::too_many_arguments)]
-    fn show(&mut self, want: &Desired, key: &LookKey, scene: ProgramScene, rev: u64, px: Vec<u8>, started: Instant, problem: Option<Problem>) {
-        let to = picture::finish(px, want.fade, key.alpha);
+    fn show(&mut self, want: &Desired, key: &LookKey, scene: ProgramScene, rev: u64, to: Arc<[u8]>, started: Instant, problem: Option<Problem>) {
         let Some(look) = self.looks.get_mut(key) else { return };
         let mut motion = Motion::None;
         let mut fade = match (&mut look.last, self.pressed) {

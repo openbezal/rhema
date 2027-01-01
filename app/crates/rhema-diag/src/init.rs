@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use tracing::Level;
 use tracing::level_filters::LevelFilter;
-use tracing_appender::non_blocking::{ErrorCounter, NonBlocking, WorkerGuard};
+use tracing_appender::non_blocking::{ErrorCounter, NonBlocking, NonBlockingBuilder, WorkerGuard};
 use tracing_subscriber::Layer;
 use tracing_subscriber::filter::Targets;
 use tracing_subscriber::fmt::MakeWriter;
@@ -28,6 +28,10 @@ pub const NOISY_TARGETS: &[&str] = &[
     "tungstenite",
     "tokio_tungstenite",
 ];
+
+/// Lines that may wait for the disk. Room for all of them is set aside at the start; the usual
+/// 128,000 take 4 MB.
+const QUEUE: usize = 8_000;
 
 /// Log file stem: the live file is `rhema.log`.
 pub const LOG_STEM: &str = "rhema";
@@ -111,7 +115,7 @@ where
 /// Installs the global logger and panic hook. Call once, first thing in `main`.
 pub fn init(cfg: &LogConfig) -> Result<LogGuard, InitError> {
     let file = RotatingFile::open(&cfg.dir, LOG_STEM, cfg.max_bytes, cfg.keep)?;
-    let (writer, guard): (NonBlocking, WorkerGuard) = tracing_appender::non_blocking(file);
+    let (writer, guard): (NonBlocking, WorkerGuard) = NonBlockingBuilder::default().buffered_lines_limit(QUEUE).finish(file);
     let dropped = writer.error_counter();
     tracing::subscriber::set_global_default(subscriber(writer, cfg.level, cfg.stdout))
         .map_err(|_| InitError::AlreadySet)?;

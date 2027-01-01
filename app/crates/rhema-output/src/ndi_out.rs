@@ -36,6 +36,11 @@ impl VideoOut for NdiOut {
             .map_err(|e| e.to_string())
     }
 
+    /// The SDK sets aside about 20 MB for each sender with its first picture.
+    fn waits_for_receiver(&self) -> bool {
+        true
+    }
+
     fn connections(&mut self) -> Option<u32> {
         Some(self.sender.connections(0))
     }
