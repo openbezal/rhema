@@ -22,6 +22,8 @@ const BUNDLE_ID: &str = "com.openbezal.rhema";
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const FAILED: &str = "Rhema could not be updated. This version still works.";
 const UNREACHED: &str = "The new version could not be looked for. Check the internet.";
+const NONE_YET: &str = "No new version has been published yet.";
+const UNREADABLE: &str = "The new version could not be looked for. Try again later.";
 
 /// First thing in `main`: Rhema is also the program that swaps itself for the new one.
 pub fn swap_if_asked() {
@@ -172,8 +174,17 @@ fn stage(service: &UpdaterService) -> Stage {
         View::DownloadRequired(v) => Stage::ByHand(v.clone()),
         View::Error(why) => {
             tracing::warn!(target: "update", "{why}");
-            Stage::Failed(UNREACHED.into())
+            Stage::Failed(wording(&why.to_string()).into())
         }
+    }
+}
+
+/// An answer that is no use still came over the internet, so that is not to blame.
+fn wording(why: &str) -> &'static str {
+    match why.split_once("HTTP status ") {
+        Some((_, code)) if code.starts_with("404") => NONE_YET,
+        Some(_) => UNREADABLE,
+        None => UNREACHED,
     }
 }
 
@@ -182,6 +193,13 @@ mod tests {
     use super::*;
 
     const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+
+    #[test]
+    fn the_internet_is_blamed_only_when_nothing_answered() {
+        assert_eq!(wording("manifest fetch failed with HTTP status 404"), NONE_YET);
+        assert_eq!(wording("manifest fetch failed with HTTP status 503"), UNREADABLE);
+        assert_eq!(wording("dns error"), UNREACHED);
+    }
 
     #[test]
     fn trusts_only_what_is_signed() {
