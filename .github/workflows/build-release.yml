@@ -103,6 +103,9 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: app
+          key: ${{ hashFiles('app/packaging/*.patch') }}
+      - name: Mend Rune's video
+        run: packaging/linux-rune.sh
       - run: cargo test ${{ matrix.crates }} --no-fail-fast -- --test-threads=1 ${{ matrix.skip }}
 
       # A feed sent over the real NDI, and received again on the same computer.
@@ -141,6 +144,9 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: app
+          key: ${{ hashFiles('app/packaging/*.patch') }}
+      - name: Mend Rune's video
+        run: packaging/linux-rune.sh
       - run: packaging/linux-videos.sh "$MINUTES"
         env:
           MINUTES: ${{ inputs.videos }}
@@ -190,6 +196,7 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: app
+          key: ${{ hashFiles('app/packaging/*.patch') }}
 
       - name: Get Rune's bundler
         run: |

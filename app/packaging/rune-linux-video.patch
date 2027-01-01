@@ -1,0 +1,18 @@
+diff --git a/crates/rune-media-av/src/video/linux/still.rs b/crates/rune-media-av/src/video/linux/still.rs
+index 286cc57..df44e33 100644
+--- a/crates/rune-media-av/src/video/linux/still.rs
++++ b/crates/rune-media-av/src/video/linux/still.rs
+@@ -169,10 +169,12 @@ impl StillDecoder {
+             self.current = self.next.take();
+         }
+         if self.current.as_ref().is_some_and(|(t, _)| shows(*t)) {
++            // Play first, then limit: a frame that arrives in between would wait for room while
++            // holding the lock that the change to playing needs, and both would wait for ever.
++            let _state = self.pipe.playbin().set_state(GstState::Playing);
+             if let Some(sink) = &self.pipe.appsink {
+                 sink.appsink_set_max_buffers(1);
+             }
+-            let _state = self.pipe.playbin().set_state(GstState::Playing);
+             let scan_res = self.scan_until(at);
+             if let Some(sink) = &self.pipe.appsink {
+                 sink.appsink_set_max_buffers(0);

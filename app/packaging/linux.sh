@@ -17,6 +17,7 @@ id=com.openbezal.rhema
 
 [ -n "${RHEMA_LIBRARY:-}" ] || echo "linux.sh: no RHEMA_LIBRARY, so this app will only ever have the KJV" >&2
 [ -n "${RHEMA_UPDATE_KEY:-}" ] || echo "linux.sh: no RHEMA_UPDATE_KEY, so this app will not update itself" >&2
+packaging/linux-rune.sh
 cargo build --profile ship -p rhema-app
 rm -rf "$out"
 "$rune" bundle -p rhema-app --bin-path target/ship/rhema --out-dir "$out" --format linux-dir \
