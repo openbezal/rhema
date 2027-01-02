@@ -17,7 +17,7 @@ Rhema puts Bible verses and songs on your church's screens. It listens to the
 preacher, finds the verses as they are said, and shows them on a projector, a TV
 or a livestream. You stay in control of what goes on screen.
 
-![The Bible page during a service: the live transcript, the verses Rhema found, the Bible, and what is on screen](web/public/docs/screenshots/demo.png)
+![The Bible page during a service: the live transcript, the verses Rhema found, the Bible, and what is on screen](web/public/docs/screenshots/demo.webp)
 
 > [!NOTE]
 > Rhema has been rebuilt from the ground up as one native app, written in Rust.
@@ -55,7 +55,7 @@ or a livestream. You stay in control of what goes on screen.
 - **Remote control** from a Stream Deck, Bitfocus Companion or any tool that
   speaks HTTP or OSC.
 
-![Three outputs showing the same verse, each with its own look](web/public/docs/screenshots/outputs.png)
+![Three outputs showing the same verse, each with its own look](web/public/docs/screenshots/outputs.webp)
 
 ## What you need
 
