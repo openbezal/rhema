@@ -2,7 +2,7 @@
 
 Hi! We're really excited that you're interested in contributing to Rhema. Before submitting your contribution, please read through this guide.
 
-Rhema is a Tauri v2 desktop app. The frontend is React 19 + TypeScript + Tailwind + Zustand; the backend is a Rust workspace with seven crates under `src-tauri/crates/` (audio, STT, Bible/FTS, verse detection, NDI broadcast, Tauri command API, and notes). Bun is the package manager and the runtime for the data pipeline scripts. Contributions on either side are welcome.
+Rhema is one native app written in Rust. Its window and outputs are drawn with [Rune](https://github.com/anomalyco/rune). The website and the guide are in `web`.
 
 ## Table of contents
 
@@ -19,100 +19,75 @@ Rhema is a Tauri v2 desktop app. The frontend is React 19 + TypeScript + Tailwin
 
 ## Getting started
 
-1. Install the platform prerequisites. See [Prerequisites](../README.md#prerequisites) and [Platform-specific setup](../README.md#platform-specific-setup) in the README. Windows needs an extra LLVM + CMake bootstrap before anything else will compile — don't skip it.
+1. Install [Rust](https://rustup.rs). The right version is installed by itself from `app/rust-toolchain.toml`. On a Mac, also install Xcode. On Ubuntu, run `app/packaging/linux-needs.sh`.
 
-2. [Fork](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks/fork-a-repo) the repository, clone your fork, and install JavaScript dependencies:
+2. [Fork](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks/fork-a-repo) the repository and clone your fork.
 
-   ```sh
-   bun install
-   ```
-
-3. Run the Tauri dev shell:
+3. Start Rhema from the `app` folder:
 
    ```sh
-   bun run tauri dev
+   RHEMA_LIBRARY=https://rhema-library.t3.tigrisfiles.io cargo run -p rhema-app
    ```
 
-   This starts the Vite dev server and launches the desktop app. The first Rust build takes a while; later runs are incremental.
+   In PowerShell on Windows:
 
-### Bible data, models, and embeddings
+   ```powershell
+   $env:RHEMA_LIBRARY = "https://rhema-library.t3.tigrisfiles.io"
+   cargo run -p rhema-app
+   ```
 
-Much of Rhema's behavior depends on artifacts that aren't checked into the repo: the SQLite Bible database, copyrighted translations, the Qwen3 ONNX embedding model, and precomputed verse embeddings. For anything touching verse detection, Bible search, or rendering, you'll want these in place.
+   The first build takes a while. Later ones only build what changed.
 
-One command sets everything up (idempotent — it skips phases that are already complete):
+If Rhema is also installed on your computer, both use the same songs, settings and sessions. To keep your work apart, set `RUNE_DIRS_ROOT` to an empty folder before you start it.
+
+### Bibles, hymnals and the online library
+
+The Bibles, the hymnals and the files for finding paraphrases are not in this repository. Rhema downloads them from the address in `RHEMA_LIBRARY` the first time it opens. Anyone can download from it, with no account or password. Without it, Rhema opens with a small sample of the King James Version, which is enough for work on screens, themes and outputs.
+
+Only the maintainers can add or change files there, because every church's Rhema downloads from it. To suggest a Bible or a hymnal, [open an issue](https://github.com/openbezal/rhema/issues/new/choose) that says where the text comes from and who allows it to be shared.
+
+### Listening
+
+Listening needs your own [Deepgram](https://deepgram.com) key. Add it in **Settings**, or set `DEEPGRAM_API_KEY` before you start Rhema. Never put a key in a commit, an issue or a screenshot.
+
+To look at the app with made-up content and no microphone:
 
 ```sh
-bun run setup:all
-```
-
-See [Quick Setup](../README.md#quick-setup-recommended) for the full phase-by-phase breakdown and [Running individual setup steps](../README.md#running-individual-setup-steps) to rebuild only one piece (e.g. the SQLite DB or the ONNX model).
-
-If you're only changing UI code or Rust logic that doesn't need real verse data, you can skip the heavy setup.
-
-### Optional: NDI SDK
-
-Broadcast output via NDI requires the NDI 6 SDK. It's only needed if you're working on `rhema-broadcast` or the Theme Designer's live output path.
-
-```sh
-bun run download:ndi-sdk
+cargo run -p rhema-app -- --demo
 ```
 
 ## Repository layout
 
-```
-rhema/
-├── src/              React frontend (components, hooks, Zustand stores, lib)
-├── src-tauri/        Rust workspace
-│   ├── crates/
-│   │   ├── audio         cpal-based capture, VAD, metering
-│   │   ├── stt           Deepgram (WS + REST), local Whisper
-│   │   ├── bible         SQLite + FTS5, cross-references
-│   │   ├── detection     Direct parsing, semantic search, ensemble merger
-│   │   ├── broadcast     NDI output via FFI
-│   │   ├── api           Tauri command layer
-│   │   └── notes         (placeholder)
-│   └── tauri.conf.json
-├── data/             Bible + model data pipeline (TypeScript + Python)
-└── documentation/    Feature-level docs (e.g. remote-control.md)
-```
+| Folder | What is in it |
+|---|---|
+| `app/crates/rhema-app` | The app itself: starts everything and connects it |
+| `app/crates/rhema-ui` | The pages, panels and settings |
+| `app/crates/rhema-core` | What Rhema knows and how it changes. No files, network or drawing |
+| `app/crates/rhema-audio`, `rhema-stt` | Microphones, and turning speech into text |
+| `app/crates/rhema-detect`, `rhema-meaning` | Finding verses: references and paraphrases |
+| `app/crates/rhema-bible`, `rhema-songs` | Bibles, and songs and hymnals |
+| `app/crates/rhema-program`, `rhema-output` | Themes, and drawing each output |
+| `app/crates/rhema-ndi`, `rhema-omt` | NDI and OMT |
+| `app/crates/rhema-remote` | Remote control over HTTP and OSC |
+| `app/crates/rhema-store`, `rhema-library` | Saving, and downloading from the online library |
+| `app/tools` | Tools that prepare Bibles and the files churches download |
+| `app/packaging` | Making the installers |
+| `web` | [openrhema.com](https://openrhema.com) and the guide |
 
-The README has a deeper [Project Structure](../README.md#project-structure) tree and a [Tech Stack](../README.md#tech-stack) table if you need more orientation.
+Every change to the screen goes through `rhema-core`. [How Rhema works](../web/content/docs/how-it-works.mdx) explains the parts.
 
 ## Development workflow
 
-Frontend and top-level commands:
+Run these from `app`:
 
 | Command | What it does |
 |---|---|
-| `bun run tauri dev` | Run the full app (Vite + Tauri) |
-| `bun run tauri build` | Produce a platform installer |
-| `bun run dev` | Run the frontend only on the Vite dev server |
-| `bun run build` | `tsc -b && vite build` |
-| `bun run typecheck` | `tsc --noEmit` |
-| `bun run lint` | ESLint |
-| `bun run format` | Prettier (with the Tailwind plugin) |
-| `bun run test` | Vitest (frontend unit tests) |
+| `cargo check --workspace` | Quickly check that everything compiles |
+| `cargo test -p rhema-detect` | Test one part |
+| `cargo test --workspace` | Test everything |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Look for common mistakes |
 
-Rust commands — run from `src-tauri/`:
-
-| Command | What it does |
-|---|---|
-| `cargo check` | Fast compile check across the workspace |
-| `cargo clippy --all-targets` | Lint the whole workspace |
-| `cargo fmt` | rustfmt |
-| `cargo test` | Unit tests across all crates |
-| `cargo test -p rhema-detection` | Tests for one crate |
-
-### Debugging
-
-- **Frontend**: open devtools in the Tauri window (`Cmd/Option+I` on macOS, `F12` elsewhere) to inspect React state, Zustand stores, and the console.
-- **Rust / Tauri commands**: commands log through the `log` crate via `tauri-plugin-log`. Turn on verbose logging with `RUST_LOG`:
-
-  ```sh
-  RUST_LOG=rhema_detection=debug,rhema_stt=debug bun run tauri dev
-  ```
-
-- **STT and verse detection pipelines** are async and streaming. Filtering logs by module (`RUST_LOG=rhema_detection=trace`) is usually faster than stepping through a debugger.
+For the website, run `bun install` and then `bun run dev` in `web`.
 
 ## Commit message format
 
@@ -157,36 +132,30 @@ fix: voice navigation skipping last verse in chapter (fix #42)
 
 Run these before you open a PR. There are no pre-commit hooks wired up, so the responsibility is on you.
 
-**Frontend**
+From `app`:
 
 ```sh
-bun run typecheck
-bun run lint
-bun run test            # if your change affects tested code
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ```
 
-**Rust** (from `src-tauri/`)
-
-```sh
-cargo clippy --all-targets -- -D warnings
-cargo fmt --check
-cargo test
-```
+If you changed the website, run `bun run build` in `web`.
 
 **Manual**
 
-- If the change affects UI, run `bun run tauri dev` and exercise the feature. Type checks don't catch visual regressions.
+- If the change affects UI, start Rhema and use the feature. Tests don't catch everything you can see.
 - If you touch audio, STT, or detection, run at least one end-to-end pass with a real audio input — the pipelines are timing-sensitive and easy to break subtly.
-- If you touch broadcast/NDI, verify the output in a receiver (OBS NDI plugin, Studio Monitor, etc.) on the platform you changed.
+- If you touch the NDI or OMT output, verify the output in a receiver (OBS NDI plugin, Studio Monitor, etc.) on the platform you changed.
 
 ## Code standards
 
-- **TypeScript / React**: Prettier (with `prettier-plugin-tailwindcss`) handles formatting; ESLint handles lint. Follow the patterns already in the codebase — Zustand for state, `@/` path alias for imports, shadcn/ui primitives in `src/components/ui/`, hooks under `src/hooks/`.
-- **Rust**: `cargo fmt` formats, `cargo clippy` lints. Treat clippy warnings as errors for contributed code. Prefer the ownership and error patterns already present in the workspace; don't introduce a new async runtime, error-handling crate, or serialization library without discussing it first.
+- **Rust**: treat clippy warnings as errors. Follow the ownership and error patterns already in the code; don't introduce a new async runtime, error-handling crate, or serialization library without discussing it first.
+- **Formatting**: match the code around your change. Don't reformat whole files.
+- **File names** in `web` are in kebab-case.
 - **Comments**: write them only when the *why* is non-obvious. Don't restate what the code does. Don't reference the issue, PR, or AI tooling — that context belongs in the PR description.
 - **Stylistic refactors**: PRs that rearrange code purely for "readability" are usually declined. Readability is subjective, the diffs are noisy, and `git blame` suffers. Refactors that fix a bug, unblock a feature, or measurably improve performance are welcome — ideally as a separate PR.
-- **Dependencies**: adding a new runtime dependency (either a JS package or a Rust crate) is a commitment. Prefer a few lines of direct code over a transitive dependency tree. If a dep genuinely belongs, call it out in the PR description with the reason.
-- **Security**: treat `src-tauri/tauri.conf.json` (CSP, capabilities) and the Tauri command surface as security boundaries. See [SECURITY.md](./SECURITY.md) — don't loosen the CSP to unblock a dev tool.
+- **Dependencies**: adding a new runtime dependency is a commitment. Prefer a few lines of direct code over a transitive dependency tree. If a dep genuinely belongs, call it out in the PR description with the reason.
+- **Security**: see [SECURITY.md](./SECURITY.md). Keys belong in the computer's own key store, never in files or logs.
 
 ## How to pick up an issue
 
