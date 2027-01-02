@@ -17,21 +17,24 @@
 
 <!-- Check all that apply: -->
 
-- [ ] Frontend (React / TypeScript)
-- [ ] Backend (Rust / Tauri commands)
+- [ ] Pages, panels and settings
 - [ ] Rust crate: <!-- specify which crate(s) -->
 - [ ] Remote control (OSC / HTTP)
-- [ ] Broadcast / NDI
-- [ ] Theme Designer
+- [ ] Outputs / NDI / OMT
+- [ ] Themes
+- [ ] Songs
 - [ ] Bible data / search
-- [ ] Audio / STT
+- [ ] Verse finding
+- [ ] Audio / speech-to-text
+- [ ] Installer / updates
+- [ ] Website or guide
 
 ## Checklist
 
 - [ ] I have tested this change locally
-- [ ] `bun run typecheck` passes
-- [ ] `cargo clippy` passes without warnings
-- [ ] `bun run test` passes (if applicable)
+- [ ] `cargo clippy --workspace --all-targets -- -D warnings` passes
+- [ ] `cargo test --workspace` passes
+- [ ] `bun run build` passes in `web` (if the website changed)
 - [ ] I have added tests for new functionality (if applicable)
 - [ ] UI changes include a screenshot or recording below
 
