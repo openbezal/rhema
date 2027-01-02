@@ -94,11 +94,21 @@ Ubuntu, run `app/packaging/linux-needs.sh` first.
 ```sh
 git clone https://github.com/openbezal/rhema.git
 cd rhema/app
+RHEMA_LIBRARY=https://rhema-library.t3.tigrisfiles.io cargo run -p rhema-app
+```
+
+In PowerShell on Windows, the last line is two:
+
+```powershell
+$env:RHEMA_LIBRARY = "https://rhema-library.t3.tigrisfiles.io"
 cargo run -p rhema-app
 ```
 
-Without a Bible database, Rhema opens with a small sample of the King James
-Version. Listening needs a Deepgram key: add it in **Settings**, or set
+`RHEMA_LIBRARY` is where Rhema downloads the Bibles, the hymnals and the files
+for finding paraphrases. Anyone can download from it, with no account. Without
+it, Rhema opens with a small sample of the King James Version.
+
+Listening needs a Deepgram key: add it in **Settings**, or set
 `DEEPGRAM_API_KEY` before you start Rhema.
 
 To look at the app with made-up content and no microphone:
@@ -153,7 +163,8 @@ bun run dev
 
 Ask questions in [Discussions](https://github.com/openbezal/rhema/discussions)
 and report problems in [Issues](https://github.com/openbezal/rhema/issues).
-To report a security problem, see [SECURITY.md](.github/SECURITY.md).
+To report a security problem, see [SECURITY.md](.github/SECURITY.md). To change
+something yourself, read the [contributing guide](.github/CONTRIBUTING.md).
 
 ## Licence
 
