@@ -12,17 +12,20 @@ body:
       label: Affected area
       description: Which part of Rhema is affected?
       options:
-        - Frontend UI
-        - Broadcast / NDI output
-        - Theme Designer
+        - Pages, panels and buttons
+        - Outputs (projector, NDI, OMT)
+        - Themes
+        - Songs and hymnals
         - Bible search / data
-        - Audio / speech-to-text
-        - Verse detection
+        - Microphone / speech-to-text
+        - Verse finding
         - Remote control (OSC)
         - Remote control (HTTP API)
         - Queue management
         - Settings / preferences
-        - Build / installation
+        - Installing or updating
+        - Building from source
+        - Website or guide
         - Other
     validations:
       required: true
@@ -54,36 +57,38 @@ body:
     attributes:
       label: Environment
       description: |
-        Please provide the following information. You can find the Rhema and Tauri versions in the app's About screen.
+        Please provide the following information. The version of Rhema is in **Settings → About**.
       value: |
         - **OS**: [e.g., macOS 15.2, Windows 11, Ubuntu 24.04]
-        - **Rhema version**: [e.g., 0.1.0]
-        - **Installation method**: [e.g., .dmg, .msi, built from source]
+        - **Rhema version**: [e.g., 0.4.0]
+        - **Installation method**: [e.g., .exe, .dmg, .deb, AppImage, built from source]
       render: markdown
     validations:
       required: true
   - type: markdown
     attributes:
       value: |
-        ### Attaching logs
+        ### Problem report
 
-        Logs are the fastest way for us to see what actually happened — they
-        carry the transcript and the detections that led to the problem.
+        A problem report is the fastest way for us to see what happened. Save
+        it soon after the problem, because its log covers the last two hours.
 
-        In Rhema, open **Settings → Diagnostics**, choose a time range that
-        covers when the issue happened (**Last hour** is usually right), and
-        click **Save logs…**. Drag the saved `.log` file onto this issue.
+        In Rhema, open **Settings → Saved data**. Next to **Problem report**,
+        click **Save…**. Then drag the file, **Rhema diagnostics.txt**, into
+        the box below.
 
-        The file contains short fragments of speech picked up by
-        transcription, so give it a glance before sharing. It never contains
-        your API keys.
+        Read the file before you share it, because issues are public. It can
+        hold short pieces of what was said near the microphone, and the names
+        of your devices. Your Deepgram key and access code are left out.
   - type: textarea
     id: logs
     attributes:
-      label: Logs
+      label: Problem report
       description: |
-        Attach the file from Settings → Diagnostics (see above), or paste relevant output here. If you can't reach Settings, the log file lives in `~/Library/Logs/com.openbezal.rhema/` on macOS and `%LOCALAPPDATA%\com.openbezal.rhema\logs\` on Windows.
-      render: shell
+        Drag **Rhema diagnostics.txt** here. If Rhema does not open, its log is in one of these folders. Read it before you share it:
+        - **Mac:** `~/Library/Logs/com.openbezal.rhema.live`
+        - **Windows:** `%LOCALAPPDATA%\com.openbezal.rhema.live\Logs`
+        - **Linux:** `~/.local/state/com.openbezal.rhema.live/logs`
   - type: textarea
     id: screenshots
     attributes:
