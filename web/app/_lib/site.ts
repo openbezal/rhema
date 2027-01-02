@@ -1,11 +1,11 @@
 export const SITE = {
   name: "Rhema",
   legalName: "openbezal",
-  tagline: "Your Pastor speaks. Rhema finds the verse.",
+  tagline: "Your Pastor speaks. Your choir sings. Rhema finds the words.",
   shortDescription:
-    "Bible verses and songs on your church's screens. Rhema listens to the sermon and finds the verses as they are said. Free and open source.",
+    "Bible verses and songs on your church's screens. Rhema finds the verses as they are said, and follows the singing. Free and open source.",
   description:
-    "Rhema listens to the sermon, finds the Bible verses as they are said, and puts them on your projector, TV or livestream. It shows songs too, and follows the singing.",
+    "Bible verses and songs on your projector, TV or livestream. Rhema listens to the sermon and finds the verses as they are said. It follows the singing and moves the song slides for you.",
   url: "https://openrhema.com",
   locale: "en_US",
   twitterHandle: "@FOjebiyi",

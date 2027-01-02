@@ -18,13 +18,12 @@ export function HeroSection({ stars }: { stars: number }) {
       >
         <div className="flex max-w-[830px] flex-col items-center gap-6">
           <h1 className="text-balance font-medium tracking-[-0.035em] text-foreground text-[44px] leading-[1.05] sm:text-[56px] md:text-[72px] lg:text-[84px] lg:tracking-[-0.05em]">
-            <span>Your Pastor speaks. </span>
-            <span className="text-accent">Rhema finds the verse.</span>
+            <span>Your Pastor speaks. Your choir sings. </span>
+            <span className="text-accent">Rhema finds the words.</span>
           </h1>
           <p className="text-pretty text-base leading-[1.5] text-muted-foreground sm:text-lg md:text-xl lg:text-2xl lg:leading-8">
-            Rhema listens to the sermon, finds the Bible verses as they are
-            said, and puts them on your screens. It shows your songs too, and
-            follows the singing.
+            Bible verses and songs on your church&apos;s screens. Rhema finds
+            the verses as they are said, and follows the singing.
           </p>
         </div>
 

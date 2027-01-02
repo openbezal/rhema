@@ -61,13 +61,15 @@ export function StructuredData() {
         featureList: [
           "Real-time speech transcription from live sermon audio",
           "Automatic Bible verse detection from explicit citations and quoted passages",
-          "Broadcast-ready scripture overlays via NDI",
+          "Song lyrics on slides that follow the singing",
+          "Hymnals, playlists, and songs brought in from EasyWorship, ProPresenter, OpenLP and VideoPsalm",
+          "Broadcast-ready scripture and lyrics overlays via NDI",
           "Multi-translation support: KJV, ESV, NIV, NKJV, NLT",
           "Direct integration with OBS Studio and vMix",
           "Free and open source",
         ],
         keywords:
-          "Bible verse detection, sermon transcription, NDI overlay, church broadcast, live scripture",
+          "Bible verse detection, sermon transcription, NDI overlay, church broadcast, live scripture, worship song lyrics",
       },
       {
         "@type": "FAQPage",

@@ -48,12 +48,13 @@ async function* walkHtml(dir) {
 
 async function patchHtml() {
   // Matches /opengraph-image, /twitter-image, or /apple-icon followed by an
-  // optional ?<hex hash> query string. Strips the query, appends .png.
+  // optional ?<hex hash> query string. Adds .png and keeps the query, so that
+  // apps which remember a picture by its address fetch a changed one again.
   const re = /\/(opengraph-image|twitter-image|apple-icon)(\?[A-Fa-f0-9]+)?(?=["'\s>])/g;
   let touched = 0;
   for await (const file of walkHtml(OUT_DIR)) {
     const original = await readFile(file, "utf8");
-    const next = original.replace(re, "/$1.png");
+    const next = original.replace(re, (_, name, query = "") => `/${name}.png${query}`);
     if (next !== original) {
       await writeFile(file, next);
       touched++;
