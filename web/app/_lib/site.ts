@@ -8,7 +8,7 @@ export const SITE = {
     "Rhema listens to the sermon, finds the Bible verses as they are said, and puts them on your projector, TV or livestream. It shows songs too, and follows the singing.",
   url: "https://openrhema.com",
   locale: "en_US",
-  twitterHandle: "@openbezal",
+  twitterHandle: "@FOjebiyi",
   founded: "2025",
   category: "ChurchSoftware",
   operatingSystems: ["Windows", "macOS", "Linux"],
@@ -34,9 +34,9 @@ export const SITE = {
   },
   socials: {
     github: "https://github.com/openbezal/rhema",
-    twitter: "https://x.com/openbezal",
-    linkedin: "https://www.linkedin.com/company/openbezal",
-    email: "mailto:hello@openbezal.com",
+    twitter: "https://x.com/FOjebiyi",
+    linkedin: "https://www.linkedin.com/in/faithful-ojebiyi-909644145/",
+    email: "mailto:faithfulojebiyi@gmail.com",
   },
   stats: {
     languages: "6",
