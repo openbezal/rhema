@@ -1,0 +1,106 @@
+---
+title: How Rhema works
+description: What happens between the preacher's words and the screen, and what goes over the internet.
+icon: Workflow
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+![The Bible page, read from left to right: the transcript, the verses that were found, the Bible, and the outputs](/docs/screenshots/demo.png)
+
+*The page follows the same path as the words: heard, found, checked, shown.*
+
+## From the preacher to the screen
+
+### 1. Rhema listens
+
+Your computer takes in the sound from the microphone or mixer. Rhema sends it to
+Deepgram, an online service that turns speech into text. The text comes back as
+the preacher speaks and appears in **Live transcript**.
+
+### 2. Rhema finds the verses
+
+This happens on your computer, in two ways:
+
+- **References.** Rhema looks for the name of a book with a chapter and verse,
+  also when they are said as words. These go to **Direct references**.
+- **Quotes.** Rhema compares each sentence with the Bible, by its words and by
+  its meaning. A good match goes to **Paraphrases**.
+
+The words of a verse always come from a Bible on your computer. Rhema never makes up
+Bible text.
+
+### 3. You check
+
+A verse you click goes to **Preview**. If **Auto** is on, references that Rhema
+is sure about skip this step. Paraphrases never do.
+
+### 4. Your outputs show it
+
+Each output draws the verse with its own theme. An output can be a screen
+connected to your computer, or a video feed to another computer in the building. See
+[Outputs](/docs/screens/outputs) and [NDI and OMT](/docs/screens/ndi-and-omt).
+
+Songs take the same path: Preview first, then your outputs. Rhema can also
+[follow the singing](/docs/songs/following-the-singing).
+
+## What goes over the internet
+
+| What | When |
+| --- | --- |
+| The sound from the microphone, to Deepgram | Only while Rhema is listening |
+| Your Deepgram key, to Deepgram | When Rhema listens, or when you click **Check key** |
+| A song search, to websites with song words | When you use [Find online](/docs/songs/find-online) |
+| Downloads of Bibles, hymnals and suggestion files | On the first start, and when you ask for an update |
+| A check for a newer Rhema | See [Updates](/docs/settings/updates) |
+
+## What stays on your computer
+
+- The Bibles, hymnals and your own songs.
+- The search for verses.
+- The transcript, the Queue and your sessions.
+- Your settings and themes.
+- Your Deepgram key, in your computer's password store.
+
+A microphone test in Settings also stays on your computer.
+
+<Callout type="info">
+Video feeds and [remote control](/docs/settings/remote-control) use your
+building's own network. Both are off until you turn them on.
+</Callout>
+
+## If the internet stops
+
+Verses, songs you already have and your outputs keep working. Listening pauses
+and shows **Reconnecting…**. It goes on by itself when the internet is back.
+Until then, look up verses yourself.
+
+## For the technically curious
+
+Rhema is written in Rust. Its window and outputs are drawn with a toolkit
+called Rune. The code is in `app/crates` and is split into parts, called
+crates:
+
+| Crate | What it does |
+| --- | --- |
+| `rhema-app` | Starts the app and connects all the parts |
+| `rhema-ui` | The window you work in |
+| `rhema-core` | The rules: what is in Preview, on screen and in the Queue |
+| `rhema-audio` | Microphones and sound levels |
+| `rhema-stt` | Speech to text with Deepgram |
+| `rhema-detect` | Finds references and quotes, and follows a reading |
+| `rhema-meaning` | Compares sentences with verses by meaning |
+| `rhema-bible` | Reads and searches the Bibles |
+| `rhema-songs` | Keeps, searches and imports songs |
+| `rhema-program` | Themes, and how words are laid out on a screen |
+| `rhema-output` | Draws the outputs and sends the pictures |
+| `rhema-ndi`, `rhema-omt` | The two kinds of network video |
+| `rhema-remote` | Remote control over HTTP and OSC |
+| `rhema-store` | Saves settings and sessions |
+| `rhema-library` | Downloads Bibles, hymnals and suggestion files |
+| `rhema-web` | The secure connection those downloads and online song searches use |
+| `rhema-diag` | Logs and the diagnostics file |
+
+Every change to the screen goes through `rhema-core`, whether it comes from a
+click, a key, the preacher's voice or a remote control. That is why something
+you just did is not undone by a verse that was heard a moment earlier.

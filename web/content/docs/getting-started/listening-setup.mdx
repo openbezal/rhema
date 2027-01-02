@@ -1,0 +1,123 @@
+---
+title: Set up listening
+description: Add a Deepgram key, choose the microphone and pick the language, so Rhema can hear the preacher.
+icon: Mic
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Rhema can write down what the preacher says and find the Bible verses in it.
+For this it needs three things: a key, a microphone and the internet.
+
+You can skip this page if you want to look up verses yourself.
+
+## Get a Deepgram key
+
+Deepgram is the online service that turns speech into text. It is not part of
+Rhema. You need your own account there, and Deepgram may charge you for using
+it.
+
+1. Go to [deepgram.com](https://deepgram.com) and make an account.
+2. Create an API key in your account.
+3. Copy the key.
+
+Treat the key like a password. Anyone who has it can use your account.
+
+## Add the key to Rhema
+
+![Settings, Listening, without a key: under Deepgram key it says No key yet. Rhema cannot listen without one, with a field Paste your key and the button Save key](/docs/screenshots/settings-no-key.png)
+
+*Without a key, Rhema cannot listen. Everything else still works.*
+
+1. Click the gear at the top right to open **Settings**.
+2. Choose **Listening**.
+3. Under **Deepgram key**, paste the key into **Paste your key**.
+4. Click **Save key**.
+5. Click **Check key**. It should say **Deepgram accepts this key.**
+
+Rhema keeps the key in your computer's password store. To change it later, click
+**Replace…**. To take it out, click **Remove**.
+
+## Choose the microphone
+
+![Settings, Listening, with a saved key: the list of microphones, the Sound panel with a green level in the Good part, the Volume slider, the Channel buttons, the language and the key](/docs/screenshots/settings.png)
+
+*Speech should land in the part called Good.*
+
+1. In **Settings**, choose **Listening**.
+2. Under **Listen with**, click the microphone or mixer that carries the
+   preacher's voice. **This computer's choice** follows what your computer uses.
+3. If yours is missing, plug it in and click **Look again**.
+4. Click **Test** and speak as you would in the service. If your computer asks whether
+   Rhema may use the microphone, allow it.
+5. Watch the bar. If speech stays in **Quiet**, move **Volume** up. If it
+   reaches **Loud**, move it down.
+6. Click **Stop test**.
+
+Nothing leaves your computer during a test. You cannot test while Rhema is
+listening.
+
+<Callout type="info">
+A direct sound from the mixer usually works better than a microphone in the
+room, because it carries less noise.
+</Callout>
+
+### Channel
+
+Some mixers send the pulpit on one side only. Leave **Channel** on
+**Automatic** first. If Rhema hears the wrong side, choose **Left**,
+**Right** or **Both**.
+
+### If the microphone stops
+
+Keep **Use another microphone if this one stops** on. Rhema then listens with
+another microphone and tells you so. It goes back to yours when it works again.
+
+## Choose the language
+
+![The open Language spoken menu with English, Yoruba, Hausa, Akan (Twi), Swahili, Amharic, Zulu, Afrikaans, French, Portuguese, Spanish, German and English mixed with French, Spanish or others](/docs/screenshots/settings-language.png)
+
+*Yoruba is chosen here. Igbo is not in the list because Deepgram cannot write it down yet.*
+
+1. Under **Language spoken**, open the menu.
+2. Click the language the preacher speaks.
+
+Choose **English mixed with French, Spanish or others** if the preacher moves
+between those languages.
+
+<Callout title="Verses are found in English only" type="warn">
+In other languages, Rhema writes the words down and can follow songs. It only
+finds Bible verses that are said in English.
+</Callout>
+
+If you change the language or the microphone while Rhema is listening, the
+change starts the next time you press **Start**.
+
+## Start listening
+
+1. On the **Bible** page, go to the bar under **Live transcript**.
+2. Click **Start**, or press **S**.
+3. Wait until it says **Listening**. The words appear above it as they are
+   said.
+4. Click **Stop**, or press **S** again, when the service is over.
+
+Sound is sent to Deepgram only while Rhema is listening.
+
+## What the listening bar tells you
+
+| It says | What to do |
+| --- | --- |
+| **Not listening** | Click **Start**. |
+| **Open Settings** (a button) | A key or a microphone is missing. The panel says which one. |
+| **Connecting…** | Wait a moment. |
+| **Listening** | All is well. |
+| **Mic is very quiet** | Turn the microphone up, or raise **Volume** in Settings. |
+| **No sound from mic** | Check that the microphone is on, and that your computer lets Rhema use it. |
+| **Mic stopped** | Rhema is looking for a microphone. Check the cable. |
+| **Reconnecting…** | The internet dropped. Rhema keeps trying by itself. |
+| **Not transcribing** | Read the reason above the bar, then click **Retry**. |
+
+To allow the microphone later on a Mac, open **System Settings**, then
+**Privacy & Security**, then **Microphone**, and turn on **Rhema**.
+
+More help is in [Troubleshooting](/docs/settings/troubleshooting).

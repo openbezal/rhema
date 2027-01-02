@@ -1,0 +1,7 @@
+{ "after": "utt:1", "list": "paraphrase", "first": "PSA 23:1", "reason": "exact_verse" }
+{ "after": "utt:2", "list": "paraphrase", "first": "JHN 11:35", "reason": "exact_verse" }
+{ "after": "utt:3", "list": "paraphrase", "first": "ROM 3:23", "reason": "phrase" }
+{ "after": "utt:4", "list": "paraphrase", "none": true }
+{ "after": "utt:5", "list": "paraphrase", "none": true }
+{ "after": "utt:5", "list": "direct", "must": ["REV 3:4"] }
+{ "window_ms": [0, 19000], "live_changes": { "max": 0 } }

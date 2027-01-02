@@ -1,0 +1,12 @@
+{
+  "deepgramApiKey": "dg-SECRET-legacy-0123456789abcdef",
+  "openaiApiKey": "sk-legacy-unused-key",
+  "claudeApiKey": null,
+  "audioDeviceId": "MacBook Pro Microphone",
+  "gain": 1.5,
+  "autoMode": true,
+  "confidenceThreshold": 0.85,
+  "cooldownMs": 3000,
+  "onboardingComplete": true,
+  "sttProvider": "whisper"
+}

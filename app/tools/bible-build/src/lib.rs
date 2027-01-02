@@ -1,0 +1,173 @@
+//! `bible-build`: builds the bundled Bible database (06-data §1.1, §4.3).
+//!
+//! Pipeline: each translation the spec names is read from its file ([`source`]) and validated
+//! ([`validate`]) → the manifest is computed → if the existing output carries the same manifest
+//! the build is skipped → otherwise the DB is written to a temp file, checked, closed, fsynced
+//! and renamed over the output ([`rhema_bible::write`]).
+
+#![forbid(unsafe_code)]
+
+pub mod source;
+pub mod spec;
+pub mod validate;
+pub mod xref;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use rhema_bible::pack;
+use rhema_bible::schema::{MANIFEST_KEY, Manifest};
+use rhema_bible::write::{self, TranslationText, WriteError, sha256_hex};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
+
+pub use spec::Spec;
+
+/// `tool` field of the manifest.
+pub const TOOL: &str = concat!("bible-build ", env!("CARGO_PKG_VERSION"));
+
+#[derive(Debug, thiserror::Error)]
+pub enum BuildError {
+    #[error("I/O: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("spec: {0}")]
+    Spec(String),
+    #[error("input: {0}")]
+    Input(String),
+    #[error("validation failed:\n  {}", .0.join("\n  "))]
+    Validation(Vec<String>),
+    #[error("cross_references line {line}: {msg}")]
+    CrossReference { line: usize, msg: String },
+    #[error("{file} changed: spec pins sha256 {expected}, file has {actual}")]
+    HashMismatch { file: String, expected: String, actual: String },
+    #[error(transparent)]
+    Write(#[from] WriteError),
+}
+
+/// What to build.
+pub struct BuildOptions<'a> {
+    /// The folder with the files the spec names.
+    pub sources: PathBuf,
+    /// Spec JSON text; its sha256 goes into the manifest.
+    pub spec_text: &'a str,
+    pub cross_references: Option<PathBuf>,
+    pub out: PathBuf,
+    /// Also writes each translation as a pack into this folder.
+    pub packs: Option<PathBuf>,
+    /// Rebuild even when the output is up to date.
+    pub force: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Built,
+    UpToDate,
+}
+
+#[derive(Debug)]
+pub struct BuildReport {
+    pub outcome: Outcome,
+    pub manifest: Manifest,
+    /// Verses whose text NFC normalisation changed, per code.
+    pub normalized: Vec<(String, usize)>,
+    pub cross_references: usize,
+    pub load: Duration,
+    pub validate: Duration,
+    pub write: Duration,
+}
+
+/// The manifest stored in an existing output, if it is readable.
+fn existing_manifest(out: &Path) -> Option<Manifest> {
+    if !out.is_file() {
+        return None;
+    }
+    let uri = rhema_bible::immutable_uri(out).ok()?;
+    let conn = Connection::open_with_flags(uri, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI).ok()?;
+    let raw: String = conn
+        .query_row("SELECT value FROM rhema_metadata WHERE key = ?1", [MANIFEST_KEY], |r| r.get(0))
+        .optional()
+        .ok()??;
+    serde_json::from_str(&raw).ok()
+}
+
+pub fn build(opts: &BuildOptions<'_>) -> Result<BuildReport, BuildError> {
+    let spec = Spec::parse(opts.spec_text)?;
+
+    let t0 = Instant::now();
+    let loaded = spec.translations.iter().map(|t| source::load(&opts.sources, t)).collect::<Result<Vec<_>, _>>()?;
+    let xref_input = match &opts.cross_references {
+        Some(p) => {
+            let bytes = std::fs::read(p).map_err(|e| BuildError::Input(format!("{}: {e}", p.display())))?;
+            let actual = sha256_hex(&bytes);
+            if let Some(pin) = &spec.cross_references
+                && !pin.sha256.eq_ignore_ascii_case(&actual)
+            {
+                return Err(BuildError::HashMismatch { file: p.display().to_string(), expected: pin.sha256.clone(), actual });
+            }
+            let text = String::from_utf8(bytes).map_err(|_| BuildError::Input(format!("{}: not UTF-8", p.display())))?;
+            Some((actual, text))
+        }
+        None => None,
+    };
+    let load = t0.elapsed();
+
+    // Every problem of every translation is reported at once; nothing is skipped (DATA-01).
+    let t1 = Instant::now();
+    let mut errors = Vec::new();
+    let mut valid = Vec::new();
+    for (t, source) in spec.translations.iter().zip(loaded) {
+        match validate::validate(t, source) {
+            Ok(v) => valid.push(v),
+            Err(BuildError::Validation(list)) => errors.extend(list),
+            Err(e) => return Err(e),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(BuildError::Validation(errors));
+    }
+    let xrefs = match &xref_input {
+        Some((_, text)) => {
+            // Versification of what is being built: the last verse of each book's last chapter,
+            // maximised over translations (as `chapter_max_verse`).
+            let mut last: BTreeMap<u8, (u16, u16)> = BTreeMap::new();
+            for t in &valid {
+                for &(b, c, v, _) in &t.text.verses {
+                    let e = last.entry(b).or_insert((c, v));
+                    *e = (*e).max((c, v));
+                }
+            }
+            xref::parse(text, &|b| last.get(&b).copied())?
+        }
+        None => Vec::new(),
+    };
+    let validate = t1.elapsed();
+
+    let normalized = valid.iter().map(|t| (t.text.code.as_str().to_owned(), t.normalized)).collect();
+    let valid: Vec<TranslationText> = valid.into_iter().map(|t| t.text).collect();
+    let xref_sha256 = xref_input.as_ref().map(|(h, _)| h.clone());
+    let manifest = write::manifest(TOOL, sha256_hex(opts.spec_text.as_bytes()), &valid, xref_sha256);
+
+    let t2 = Instant::now();
+    let outcome = if !opts.force && existing_manifest(&opts.out).as_ref() == Some(&manifest) {
+        Outcome::UpToDate
+    } else {
+        write::write_db(&opts.out, &valid, &xrefs, &manifest)?;
+        Outcome::Built
+    };
+    if let Some(dir) = &opts.packs {
+        std::fs::create_dir_all(dir)?;
+        for t in &valid {
+            let bytes = pack::pack(t).map_err(|e| BuildError::Input(format!("{}: {e}", t.code)))?;
+            std::fs::write(dir.join(format!("{}.rhbible", t.code)), bytes)?;
+        }
+    }
+    Ok(BuildReport { outcome, manifest, normalized, cross_references: xrefs.len(), load, validate, write: t2.elapsed() })
+}
+
+/// Input names → hashes for every translation, for callers that want to print them.
+pub fn input_summary(m: &Manifest) -> BTreeMap<String, String> {
+    m.translations.iter().flat_map(|t| t.inputs.clone()).collect()
+}
+
+#[cfg(test)]
+mod tests;

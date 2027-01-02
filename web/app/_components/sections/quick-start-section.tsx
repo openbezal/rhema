@@ -6,17 +6,17 @@ const STEPS = [
   {
     no: "1",
     title: "Download the app",
-    body: "Free for Windows and macOS",
+    body: "Free for Windows, macOS and Linux",
   },
   {
     no: "2",
-    title: "Connect your audio input",
-    body: "Works with any audio setup",
+    title: "Connect your sound",
+    body: "A microphone or your mixer, and a Deepgram key",
   },
   {
     no: "3",
     title: "Start your service",
-    body: "Verses appear automatically",
+    body: "Verses appear as they are said",
   },
 ] as const;
 
@@ -31,9 +31,9 @@ export function QuickStartSection() {
         <Reveal>
           <SectionHeading
             id="quick-start-heading"
-            subtitle="No account. No subscription to start. Just download, connect your audio feed, and Rhema handles everything else from the moment your service begins."
+            subtitle="Rhema is free. Look up verses and show songs straight away. To let it listen, add your own Deepgram key."
           >
-            Ready in under five minutes.
+            Ready before the service starts.
           </SectionHeading>
         </Reveal>
         <div className="grid grid-cols-1 md:grid-cols-3 md:[&>*]:-ml-px md:[&>*]:-mt-px">

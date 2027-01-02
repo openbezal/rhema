@@ -3,8 +3,8 @@ import { Container } from "../ui/container";
 import { Reveal } from "../ui/reveal";
 import { SectionHeading } from "./section-heading";
 
-const WITHOUT = ["Manual verse typing", "Delays", "Missed references"];
-const WITH = ["Automatic detection", "Instant display", "Smooth live flow"];
+const WITHOUT = ["Typing every verse by hand", "Songs and verses in different apps", "Missed references"];
+const WITH = ["Verses found as they are said", "Bible and songs in one app", "Every screen up to date"];
 
 export function ComparisonSection() {
   return (

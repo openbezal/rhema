@@ -1,0 +1,10 @@
+{ "after": "utt:1", "list": "direct", "must": ["1KI 18:1"] }
+{ "after": "utt:2", "list": "direct", "none": true }
+{ "after": "utt:2", "reading": "1KI 18:1" }
+{ "after": "utt:3", "list": "direct", "must_not": [{ "book": "TIT" }] }
+{ "by_ms": 54100, "list": "direct", "must": ["1KI 18:6"] }
+{ "after": "utt:4", "list": "direct", "must_not": [{ "book": "OBA" }] }
+{ "after": "utt:4", "reading": "1KI 18:6" }
+{ "after": "utt:6", "list": "direct", "none": true }
+{ "window_ms": [0, 160000], "live_changes": { "max": 2 } }
+{ "at_end": true, "live": "1KI 18:6" }

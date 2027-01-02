@@ -1,0 +1,13 @@
+{
+  "type": "Metadata",
+  "transaction_key": "deprecated",
+  "request_id": "3c1f0d3e-5a4b-4f43-9d0e-2b7f8e0a1c11",
+  "sha256": "1dbaef6c5ab5f8b04e4b0b1d4d3d1d6f4c0e3a2b9f8e7d6c5b4a39281706f5e4",
+  "created": "2026-12-27T09:02:11.204Z",
+  "duration": 3725.4,
+  "channels": 1,
+  "models": ["1dbdfb4d-85b2-4659-9e5b-7ab8a7ee1b2c"],
+  "model_info": {
+    "1dbdfb4d-85b2-4659-9e5b-7ab8a7ee1b2c": { "name": "general-nova-3", "version": "2025-04-17.21547", "arch": "nova-3" }
+  }
+}

@@ -1,0 +1,2 @@
+{ "format": "rhema-replay/1", "name": "rc-100-follow-the-reading", "primary_translation": "KJV",
+  "installed": ["KJV"], "settings": { "auto": true, "follow_reading": true }, "source": "RC-100, RC-101, RC-108" }

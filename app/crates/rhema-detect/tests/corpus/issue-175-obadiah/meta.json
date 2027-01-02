@@ -1,0 +1,4 @@
+{ "format": "rhema-replay/1", "name": "issue-175-obadiah", "language": "en",
+  "primary_translation": "KJV", "installed": ["KJV", "NIV", "NKJV"],
+  "settings": { "auto": true, "follow": false, "follow_reading": true, "embeddings": false },
+  "source": "#175 log (minimised); RC-80, RC-81, RC-84", "duration_ms": 160000 }

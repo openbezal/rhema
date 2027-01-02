@@ -1,0 +1,107 @@
+---
+title: Add and edit songs
+description: Paste words, bring in songs from another program, and change or delete a song.
+icon: FilePlus
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+There are three ways to add songs. All three buttons are at the bottom of the **Songs** list on the Songs page.
+
+- **Paste words** when you have the words of one song.
+- **Import** when your songs are in another program or in files.
+- **Find online** when you only know the name. See [Find a song online](/docs/songs/find-online).
+
+Songs are saved on this computer.
+
+<Callout>
+  Your church is responsible for having the right licence to show the words of a
+  song.
+</Callout>
+
+## Paste the words of a song
+
+![The song editor with the title, the words, a live view of the slides and the song details](/docs/screenshots/songs-edit.png)
+
+1. Choose **Paste words**.
+2. Type the song title.
+3. Paste or type the words under **Words**. The slides appear beside them as you go.
+4. Choose how many lines go on each slide, from 1 to 4.
+5. Check the slides, then choose **Save song**.
+
+If you need the song right now and do not want to keep it, choose **Show without saving**.
+
+### Mark the verses and chorus
+
+Put the name of each part in square brackets, on a line of its own:
+
+```
+[Verse 1]
+First line of the verse
+Second line of the verse
+
+[Chorus]
+First line of the chorus
+Second line of the chorus
+
+[Verse 2]
+First line of the next verse
+Second line of the next verse
+
+[Chorus]
+```
+
+You only need to write the chorus once. After that, `[Chorus]` by itself repeats it.
+
+Rhema leaves out lines that are not sung, such as chords and links. It tells you how many lines it left out, so check that nothing is missing.
+
+### Change the order
+
+**Sung in this order** shows the parts in the order you will sing them. Use the x on a part to take it out, and **Add part** to add one again.
+
+### Fill in the details
+
+You can add the singer, writers, hymn number, CCLI number and copyright. They are all optional. Put a comma between writers.
+
+## Import songs
+
+Rhema copies the songs. Nothing changes in the other program.
+
+![The Import songs window listing the programs and files Rhema can read](/docs/screenshots/songs-import.png)
+
+1. Choose **Import**.
+2. Choose **Choose files**, then pick the files or folder for your program from the table below.
+3. If some songs are already in your library, choose **Skip them**, **Keep both** or **Replace**.
+
+| Where your songs are | What to choose |
+| --- | --- |
+| EasyWorship | Its data folder, or the files `Songs.db` and `SongWords.db`. Saved schedules also work: `.ewsx` and `.ews` |
+| ProPresenter | Its Libraries folder, or song files from version 4 and later |
+| OpenLP | The file `songs.sqlite` |
+| VideoPsalm | Its Songbooks folder, or one songbook |
+| OpenLyrics | The song files |
+| Text files | One or more text files |
+| A hymn book | A JSON file, or a folder with one text file for each hymn. See [Hymnals](/docs/songs/hymnals#add-your-own-hymn-book) |
+
+You can choose up to 5,000 files at a time. If Rhema cannot use a file, it lists it under **These were left out:** with the reason.
+
+Open a few of the songs afterwards and check the slides before you use them in a service.
+
+## Edit a song
+
+1. Open the song.
+2. Choose **Edit** above the slides, or press ⌘E.
+3. Make your changes.
+4. Choose **Save song**, or press ⌘S.
+5. Choose **Show** to go back to the slides.
+
+Editing does not change the slide that is on screen at that moment. If you leave before saving, Rhema asks whether to keep editing or discard your changes.
+
+## Delete a song
+
+1. Move the pointer over the song in the **Songs** list.
+2. Press the trash button.
+3. Choose **Delete song**.
+
+The song is also taken out of every playlist. You cannot undo this. You cannot delete a
+song while one of its slides is on screen.

@@ -4,8 +4,10 @@
   "pages": [
     "index",
     "getting-started",
-    "features",
-    "architecture",
-    "reference"
+    "bible",
+    "songs",
+    "screens",
+    "settings",
+    "how-it-works"
   ]
 }

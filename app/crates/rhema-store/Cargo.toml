@@ -1,0 +1,26 @@
+[package]
+name = "rhema-store"
+description = "Operator profile, transcript journal, atomic files, export and import."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rhema-core = { workspace = true }
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+# UTC calendar fields for RFC 3339 timestamps (no local-offset feature: callers pass offsets).
+time = { version = "0.3.55", default-features = false, features = ["std"] }
+# UUIDv7 session ids (STT-60), v4 for fresh theme ids and temp-file names.
+uuid = { version = "1.30.0", default-features = false, features = ["std", "v4", "v7"] }
+# NFC for book display-name labels (DATA-35).
+unicode-normalization = "0.1.26"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[lints]
+workspace = true

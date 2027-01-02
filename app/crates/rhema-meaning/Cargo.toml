@@ -1,0 +1,22 @@
+[package]
+name = "rhema-meaning"
+description = "Finds verses by what they mean: the sentence model and the index of Bible verses."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Matrix products, in Rust: the model needs no other engine.
+ndarray = { version = "0.17", default-features = false, features = ["std"] }
+rhema-bible = { workspace = true }
+rhema-core = { workspace = true }
+sha2 = "0.10"
+thiserror = { workspace = true }
+unicode-normalization = "0.1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

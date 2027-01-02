@@ -8,17 +8,17 @@ const STEPS = [
   {
     icon: IconMicrophone,
     title: "Listen",
-    body: "Rhema connects to your sermon audio and transcribes it in real time.",
+    body: "Connect a microphone or your mixer. Rhema writes down what is said as it is said.",
   },
   {
     icon: IconSearch,
     title: "Detect",
-    body: "It identifies Bible verses — whether quoted or referenced.",
+    body: "It finds the verse, whether the preacher gives the reference or only says the words.",
   },
   {
     icon: IconScreenShare,
     title: "Display",
-    body: "Verses appear instantly as broadcast-ready overlays via NDI.",
+    body: "One click puts it on your projector and your livestream, each with its own look.",
   },
 ] as const;
 

@@ -1,0 +1,96 @@
+{
+  "customThemes": [
+    {
+      "id": "3b8f2c1e-6a3d-4b7e-9c2a-1f0e5d4c3b2a",
+      "name": "Vespers",
+      "builtin": false,
+      "pinned": true,
+      "createdAt": 1766400000000,
+      "updatedAt": 1766486400000,
+      "resolution": { "width": 1920, "height": 1080 },
+      "background": {
+        "type": "gradient",
+        "color": "#1a1a3e",
+        "gradient": {
+          "type": "linear",
+          "angle": 180,
+          "stops": [
+            { "color": "#1a1a3e", "position": 0 },
+            { "color": "#0a0a1a", "position": 100 }
+          ]
+        },
+        "image": null
+      },
+      "textBox": { "enabled": true, "color": "#000000", "opacity": 0.4, "borderRadius": 12, "padding": 24, "image": null },
+      "verseText": {
+        "fontFamily": "Source Serif 4 Variable",
+        "fontSize": 64,
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "horizontalAlign": "center",
+        "verticalAlign": "middle",
+        "textTransform": "none",
+        "textDecoration": "none",
+        "lineHeight": 1.4,
+        "letterSpacing": 0,
+        "shadow": { "color": "#000000", "blur": 8, "x": 0, "y": 2 },
+        "outline": null
+      },
+      "verseNumbers": { "visible": true, "fontSize": 20, "color": "#d4a574", "superscript": true },
+      "reference": {
+        "fontFamily": "Geist Variable",
+        "fontSize": 40,
+        "fontWeight": 500,
+        "color": "#d4a574",
+        "horizontalAlign": "center",
+        "uppercase": true,
+        "letterSpacing": 2,
+        "position": "below"
+      },
+      "layout": {
+        "anchor": "bottom-center",
+        "offsetX": 0,
+        "offsetY": -40,
+        "padding": { "top": 40, "right": 80, "bottom": 40, "left": 80 },
+        "textAlign": "center",
+        "backgroundWidth": 100,
+        "backgroundHeight": 100,
+        "textAreaWidth": 80,
+        "textAreaHeight": 30,
+        "referenceGap": 16,
+        "mode": "stacked"
+      },
+      "transition": { "type": "fade", "duration": 300, "easing": "ease-in-out", "direction": "up" }
+    },
+    {
+      "id": "c0ffee00-0000-4000-8000-000000000001",
+      "name": "Half Finished",
+      "builtin": false,
+      "pinned": false,
+      "createdAt": 1766400000000,
+      "updatedAt": 1766400000000,
+      "background": { "type": "solid", "color": "#000000", "gradient": null, "image": null }
+    },
+    {
+      "id": "builtin-classic-dark",
+      "name": "Classic Dark",
+      "builtin": true,
+      "pinned": false,
+      "createdAt": 0,
+      "updatedAt": 0,
+      "resolution": { "width": 1920, "height": 1080 }
+    }
+  ],
+  "outputs": [
+    {
+      "id": "main",
+      "name": "Main",
+      "type": "window",
+      "themeId": "3b8f2c1e-6a3d-4b7e-9c2a-1f0e5d4c3b2a",
+      "monitorIndex": 1,
+      "ndi": { "sourceName": "Rhema", "resolution": "1080p", "frameRate": 30, "alphaMode": "none" }
+    }
+  ],
+  "activeThemeId": "3b8f2c1e-6a3d-4b7e-9c2a-1f0e5d4c3b2a",
+  "autoLive": false
+}

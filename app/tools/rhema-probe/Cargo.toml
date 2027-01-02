@@ -1,0 +1,15 @@
+[package]
+name = "rhema-probe"
+description = "NDI receiver latency probe."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rhema-core = { workspace = true }
+rhema-ndi = { workspace = true }
+rhema-output = { workspace = true }
+
+[lints]
+workspace = true

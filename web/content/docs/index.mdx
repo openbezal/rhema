@@ -1,137 +1,86 @@
 ---
-title: Introduction
-description: Real-time AI Bible verse detection for live sermons and broadcasts — a Tauri v2 desktop app with a React frontend and Rust backend.
-icon: Sparkles
+title: Welcome to Rhema
+description: Rhema is an app that puts Bible verses and songs on your church's screens.
+icon: House
 ---
 
-import { Card, Cards } from "fumadocs-ui/components/card";
 import { Callout } from "fumadocs-ui/components/callout";
-import {
-  Mic,
-  Radio,
-  Search,
-  Languages,
-  Palette,
-  Sliders,
-  Cpu,
-  Database,
-  Rocket,
-} from "lucide-react";
 
-Rhema listens to a live sermon audio feed, transcribes speech in real time,
-detects Bible verse references — both explicit citations and quoted
-passages — and renders them as broadcast-ready overlays via NDI for live
-production.
+Rhema is an app for the person who looks after the screens in a church
+service. It shows Bible verses and song words on a projector, a TV or a
+livestream.
 
-![Rhema desktop app — live transcript on the left, detections in the centre, queue and live preview on the right](/docs/screenshots/dashboard-overview.png)
+It can also listen to the preacher. When the preacher says "John three
+sixteen", the verse appears in a list in front of you. You decide whether it
+goes on screen.
 
-*The Rhema dashboard during a service: live transcript on the left, detected verses in the centre column, and the verse queue plus broadcast preview on the right. **Click to expand.***
+![The Bible page of Rhema during a service: the live transcript and Queue on the left, Direct references and Paraphrases next to them, Genesis 1 in the middle, and Main output, Preview and Live display on the right](/docs/screenshots/demo.png)
 
-## What you can do with Rhema
+*The Bible page during a service. Genesis 1:9 is on screen and Genesis 1:10 is ready in Preview.*
 
-<Cards>
-  <Card
-    icon={<Mic />}
-    title="Hear the sermon"
-    description="Capture audio from any input device and transcribe it locally with Whisper or via Deepgram's streaming WebSocket API."
-  />
-  <Card
-    icon={<Search />}
-    title="Find the verse"
-    description="A multi-strategy detector combines Aho-Corasick reference parsing, Qwen3 ONNX semantic search, and quotation matching."
-  />
-  <Card
-    icon={<Radio />}
-    title="Render broadcast overlays"
-    description="Send verse overlays to vMix, OBS, or any NDI consumer with the built-in theme designer for typography and backgrounds."
-  />
-  <Card
-    icon={<Languages />}
-    title="Switch translations on the fly"
-    description='Say "read in NIV" mid-sermon and Rhema swaps the active translation without breaking the queue.'
-  />
-</Cards>
-
-## Download the app
-
-<Callout title="Windows" type="info">
-[**Download the latest Windows installer**](https://github.com/openbezal/rhema/releases/download/nightly/Rhema-windows-x64-setup.exe)
-— built automatically from the newest `main`. It is unsigned, so Windows
-SmartScreen warns on first run (*More info → Run anyway*).
-
-The Bible database and AI models are not bundled with the installer. Build from
-source below if you want verse detection and local speech-to-text. macOS and
-Linux have no prebuilt binary yet — build from source there too.
+<Callout title="This version is new" type="info">
+These pages describe the rebuilt Rhema, for Windows, Linux and Macs with
+an Apple chip. If you have version 0.3.2 or older, [install this one](/docs/getting-started/installation).
 </Callout>
 
-## Build from source in two commands
+## What it does in a service
 
-<Callout title="Prerequisites" type="info">
-You'll need [Bun](https://bun.sh), the [Rust toolchain](https://rustup.rs),
-[Python 3](https://www.python.org/), and your platform's
-[Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/) installed
-first. See [Prerequisites](/docs/getting-started/prerequisites) for the full
-list.
-</Callout>
+- **Writes down what is said.** The words appear as the preacher speaks.
+- **Finds the verses.** It lists the references it hears. It also suggests
+  verses that are quoted without a reference.
+- **Lets you check first.** A verse you click goes to **Preview**. Only you
+  see it there.
+- **Shows it on your screens.** Each screen can have its own look.
+- **Shows songs.** You can keep your own songs, use hymnals, and let Rhema
+  follow the singing.
 
-```bash
-git clone https://github.com/openbezal/rhema.git && cd rhema
-bun install && bun run setup:all
-bun run tauri dev
-```
+You can also use Rhema without listening. Look up a verse, click it, and show
+it.
 
-That's it. `setup:all` runs seven idempotent phases — Python venv, Bible
-downloads, SQLite build, ONNX export, embeddings — and `tauri dev` boots the
-desktop app. See the [installation guide](/docs/getting-started/installation)
-for a guided walkthrough.
+## Start here
 
-## How it's built
+1. [Install Rhema](/docs/getting-started/installation).
+2. [Open it for the first time](/docs/getting-started/first-start).
+3. [Set up listening](/docs/getting-started/listening-setup), if you want
+   Rhema to find verses by itself.
+4. [Set up your screens](/docs/screens/outputs).
+5. [Put a verse on screen](/docs/bible/going-live).
 
-![Rhema pipeline — audio capture flows through speech-to-text, the detection pipeline, the queue, and finally the NDI sender that downstream switchers consume](/docs/diagrams/diagram-pipeline-flow.svg)
+## Find your way around
 
-*The five stages, in order: capture → transcribe → detect → curate → broadcast. The detection stage is the one that runs all four strategies in parallel and merges them. **Click to expand.***
+**Bible**
 
+- [The Bible page](/docs/bible/bible-page): what every panel is for.
+- [Find a verse](/docs/bible/finding-verses): look up a reference or words.
+- [Suggested verses](/docs/bible/suggestions): what Rhema hears, and **Auto**.
+- [Go live](/docs/bible/going-live): show, hide and move through verses.
+- [Queue and sessions](/docs/bible/queue-and-sessions): line up verses, and
+  start fresh for the next service.
 
-<Cards>
-  <Card
-    icon={<Cpu />}
-    title="Rust workspace, 7 crates"
-    description="Audio capture, STT streaming, Bible DB, detection pipeline, NDI broadcast, Tauri command layer."
-    href="/docs/architecture/rust-crates"
-  />
-  <Card
-    icon={<Database />}
-    title="SQLite + FTS5"
-    description="Bundled rusqlite database with full-text search, BM25 ranking, and 340k+ cross-references."
-    href="/docs/architecture/tech-stack"
-  />
-  <Card
-    icon={<Sliders />}
-    title="React 19 + Tauri v2"
-    description="Tailwind v4, shadcn/ui, and Zustand on the frontend; Tauri v2 with a restrictive CSP on the backend."
-    href="/docs/architecture/tech-stack"
-  />
-  <Card
-    icon={<Palette />}
-    title="ONNX-quantized embeddings"
-    description="Qwen3-Embedding-0.6B exported to INT8 ONNX with brute-force cosine similarity over ~31k verse vectors — fast enough on CPU without an HNSW index."
-    href="/docs/features/verse-detection"
-  />
-</Cards>
+**Songs**
 
-## Where to go next
+- [The Songs page](/docs/songs/songs-page)
+- [Add songs](/docs/songs/adding-songs)
+- [Find songs online](/docs/songs/find-online)
+- [Hymnals](/docs/songs/hymnals)
+- [Follow the singing](/docs/songs/following-the-singing)
 
-<Cards>
-  <Card
-    icon={<Rocket />}
-    title="Install Rhema"
-    description="Step-by-step guide from clone through first run — including platform-specific build tools."
-    href="/docs/getting-started/installation"
-  />
-  <Card
-    icon={<Search />}
-    title="How verse detection works"
-    description="Read about the multi-strategy detection pipeline: direct, semantic, quotation, and ensemble merging."
-    href="/docs/features/verse-detection"
-  />
-</Cards>
+**Screens**
+
+- [Outputs](/docs/screens/outputs)
+- [Separate outputs for the Bible and songs](/docs/screens/separate-outputs)
+- [NDI and OMT](/docs/screens/ndi-and-omt)
+- [Themes](/docs/screens/themes)
+
+**Settings and help**
+
+- [Settings](/docs/settings/settings)
+- [Updates](/docs/settings/updates)
+- [Remote control](/docs/settings/remote-control)
+- [Remote control for developers](/docs/settings/remote-control-api)
+- [Keyboard shortcuts](/docs/settings/shortcuts)
+- [Your data](/docs/settings/your-data)
+- [Troubleshooting](/docs/settings/troubleshooting)
+
+To learn what happens behind the screen, and what is sent over the internet,
+read [How Rhema works](/docs/how-it-works).

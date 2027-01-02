@@ -1,0 +1,17 @@
+[package]
+name = "rhema-core"
+description = "Domain types, actions, Core state and the pure reducer. No I/O, no Rune."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+serde_json = { workspace = true }

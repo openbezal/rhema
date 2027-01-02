@@ -1,0 +1,24 @@
+[package]
+name = "rhema-bible"
+description = "Read-only Bible database, in-memory VerseStore, versification and search."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Packs are xz: half the size of gzip on Bible text.
+lzma-rust2 = { version = "0.15.8", default-features = false, features = ["std", "encoder", "xz"] }
+sha2 = "0.10"
+rhema-core = { workspace = true }
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+unicode-normalization = "0.1.24"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile = "3"

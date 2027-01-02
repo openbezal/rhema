@@ -1,0 +1,16 @@
+[package]
+name = "rhema-detect"
+description = "Direct reference parser, context, reading mode, merger and fusion."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rhema-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

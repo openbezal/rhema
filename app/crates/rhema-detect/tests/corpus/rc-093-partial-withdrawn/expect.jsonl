@@ -1,0 +1,4 @@
+{ "after": "utt:1", "withdrawn": ["JHN 3:16"] }
+{ "after": "utt:1", "live": "JHN 3:18" }
+{ "after": "utt:2", "list": "direct", "count": 1, "must": ["ROM 8:28"] }
+{ "window_ms": [5000, 6000], "live_changes": { "max": 1 } }

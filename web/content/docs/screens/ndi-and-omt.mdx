@@ -1,0 +1,59 @@
+---
+title: NDI and OMT
+description: Send Rhema's picture over the network to OBS, vMix or another computer.
+icon: Cast
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+NDI and OMT send Rhema's picture over your network, with no video cable. Use one of them to put verses and songs into your livestream.
+
+OMT is short for Open Media Transport. It does the same job as NDI. Choose the one your streaming software can receive.
+
+![The Outputs screen with a new OMT feed selected](/docs/screenshots/outputs-omt.png)
+
+## Send a feed
+
+1. Choose **Outputs**, then **Add NDI feed** or **Add OMT feed**.
+2. Type a **Name**. This is the name you will look for in the other program.
+3. Choose the **Picture size** and **Frames per second**. If you are not sure, keep 1080p and 30.
+4. Choose the **Background**: **Solid** for a full picture, or **See-through** to lay the words over your camera.
+5. Pick the themes for the Bible and songs.
+6. Choose **Save**, then turn on the output's switch.
+
+The card says **Sending · nobody is receiving** until another program picks up the feed.
+
+## Lay the words over your camera
+
+1. Set the feed's **Background** to **See-through**.
+2. Give it a theme with no background, such as **Lower Thirds**. See [Themes](/docs/screens/themes).
+3. In the other program, put the Rhema feed on a layer above the camera.
+
+**When Black is on** lets you choose what a see-through feed does when you press **Black**. **Show nothing** leaves your camera picture as it is. **Solid black** covers it.
+
+## Receive the feed
+
+Both computers must be on the same network. The other program can also be on this computer.
+
+**In OBS:** OBS needs a plugin for NDI or for OMT. Once the plugin is installed, add its source to your scene and pick the feed by its name.
+
+**In vMix:** add an NDI input and pick the feed by its name. For OMT, you need vMix 29.
+
+Menus change between versions, so check the help pages of your program or plugin if yours looks different.
+
+When it is connected, Rhema's card says **Sending · 1 receiver**. If the picture is empty, check that **LIVE** is on and that a verse or song is showing.
+
+## If it does not work
+
+- **The feed is not in the list.** Check that the output is on, and that both computers are on the same network. A firewall can also block it.
+- **Rhema says it could not start the feed.** Check the network and firewall, then choose **Try again**.
+- **On Linux, nobody finds the feed.** NDI needs Avahi. On Ubuntu, run `sudo apt install avahi-daemon`.
+- **Rhema says NDI is not installed.** Install NDI Tools from ndi.video, then choose **Try again**.
+- **There is no Add OMT feed.** There is no OMT for Linux yet. Use NDI.
+- **Rhema says OMT is missing from this copy.** Use NDI for now.
+
+<Callout>
+  The feed carries the picture only. Send your sound to the stream another way.
+</Callout>
+
+NDI® is a registered trademark of Vizrt NDI AB.

@@ -1,454 +1,410 @@
 name: Build, Bundle and Release
 
+# A tag such as v0.4.0 builds every installer and puts them in a draft release, which a person then
+# publishes. Started by hand, it only builds: the installers are under "Artifacts" of the run.
+
 on:
   push:
     tags:
       - v*
   workflow_dispatch:
+    inputs:
+      try:
+        description: "Only try the Linux packages of this earlier run (its number). Empty: build everything."
+        default: ""
+      videos:
+        description: "Only play the test videos on Linux for this many minutes, to catch one that sticks."
+        default: ""
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.ref_type == 'tag' && github.ref || github.run_id }}
   cancel-in-progress: true
 
-jobs:
-  build:
-    name: Build (${{ matrix.target }})
-    timeout-minutes: 45
+env:
+  CARGO_TERM_COLOR: never
+  # Where Rhema gets the other Bibles, the hymnals and the rest from.
+  RHEMA_LIBRARY: https://rhema-library.t3.tigrisfiles.io
+  # Where every Rhema looks for a newer one: the newest release that is published.
+  RHEMA_UPDATES: https://github.com/${{ github.repository }}/releases/latest/download/latest.json
+  # Public half of the key updates are signed with. Without it, Rhema does not update itself.
+  RHEMA_UPDATE_KEY: ${{ vars.RHEMA_UPDATE_KEY }}
 
+defaults:
+  run:
+    shell: bash
+    working-directory: app
+
+jobs:
+  test-windows:
+    name: Test (Windows, ${{ matrix.part }})
+    if: ${{ !inputs.try && !inputs.videos }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: app
+            crates: -p rhema-app
+          - part: outputs
+            crates: -p rhema-output
+            # These measure smooth video, or drawing that is quick to start: not without a graphics card.
+            skip: >-
+              --skip a_video_plays_on_through_a_fade_without_a_ghost
+              --skip clear_is_finished_by_the_watchdog_when_a_fade_gets_stuck
+              --skip stuck_drawing_is_restarted_and_then_given_up_until_asked
+              --skip a_decoder_that_hangs_or_fails_never_delays_the_words_clear_or_black
+              --skip a_video_plays_on_through_verses_parts_and_clear
+              --skip outputs_sharing_a_video_are_in_step_and_it_is_decoded_once
+              --skip words_over_a_video_melt_and_then_it_costs_what_it_did
+          - part: the rest
+            crates: --workspace --exclude rhema-app --exclude rhema-output
+    steps:
+      - uses: actions/checkout@v5
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: app
+      # GitHub's Windows computers have no graphics card, so drawing is slow: one test at a time.
+      - run: cargo test ${{ matrix.crates }} --no-fail-fast -- --test-threads=1 ${{ matrix.skip }}
+
+  test-linux:
+    name: Test (Linux, ${{ matrix.part }})
+    if: ${{ !inputs.try && !inputs.videos }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: app
+            crates: -p rhema-app
+          - part: outputs
+            crates: -p rhema-output
+            # As on Windows: how fast video moves, without a graphics card.
+            skip: >-
+              --skip a_video_plays_on_through_a_fade_without_a_ghost
+              --skip clear_is_finished_by_the_watchdog_when_a_fade_gets_stuck
+              --skip stuck_drawing_is_restarted_and_then_given_up_until_asked
+              --skip a_decoder_that_hangs_or_fails_never_delays_the_words_clear_or_black
+              --skip a_video_plays_on_through_verses_parts_and_clear
+              --skip outputs_sharing_a_video_are_in_step_and_it_is_decoded_once
+              --skip words_over_a_video_melt_and_then_it_costs_what_it_did
+              --skip a_video_moves_at_full_speed_only_while_somebody_receives_it
+              --skip operator_monitors_follow_a_video_at_a_modest_rate_and_the_words_at_once
+          - part: the rest
+            crates: --workspace --exclude rhema-app --exclude rhema-output
+    steps:
+      - uses: actions/checkout@v5
+      - name: Get what Linux needs
+        run: packaging/linux-needs.sh
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: app
+          key: ${{ hashFiles('app/packaging/*.patch') }}
+      - name: Mend Rune's video
+        run: packaging/linux-rune.sh
+      - run: cargo test ${{ matrix.crates }} --no-fail-fast -- --test-threads=1 ${{ matrix.skip }}
+
+      # A feed sent over the real NDI, and received again on the same computer.
+      - name: Send a verse over NDI
+        if: ${{ !cancelled() && matrix.part == 'app' }}
+        run: |
+          sudo apt-get install -y --no-install-recommends avahi-daemon dbus
+          sudo service dbus start
+          sudo service avahi-daemon start
+          RHEMA_NDI_RUNTIME="$PWD/../sdk/ndi/linux/libndi.so" cargo test -p rhema-app ndi_e2e -- --ignored --nocapture
+
+      # A microphone that hears one steady tone.
+      - name: Listen to a microphone
+        if: ${{ !cancelled() && matrix.part == 'the rest' }}
+        run: |
+          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils libasound2-plugins
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=desk
+          pactl load-module module-sine sink=desk frequency=440
+          pactl set-default-source desk.monitor
+          cargo test -p rhema-audio --test manual_mic -- --ignored --nocapture | tee "$RUNNER_TEMP/mic.txt"
+          grep -E "frames received \([1-9][0-9]* with signal\)" "$RUNNER_TEMP/mic.txt"
+
+  videos-linux:
+    name: Play videos on Linux
+    if: ${{ inputs.videos }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        computer: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v5
+      - run: packaging/linux-needs.sh
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: app
+          key: ${{ hashFiles('app/packaging/*.patch') }}
+      - name: Mend Rune's video
+        run: packaging/linux-rune.sh
+      - run: packaging/linux-videos.sh "$MINUTES"
+        env:
+          MINUTES: ${{ inputs.videos }}
+
+  build:
+    name: Build (${{ matrix.name }})
+    if: ${{ !inputs.try && !inputs.videos }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: macos-latest
-            target: aarch64-apple-darwin
-            platform: macOS Apple Silicon
-
-          - os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-            platform: Linux x64
-
+            name: Mac
+            script: mac.sh
+            made: target/bundle/rhema-macos-aarch64.dmg
+            file: Rhema-macos-arm64.dmg
           - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            platform: Windows x64
-
+            name: Windows
+            script: windows.sh
+            made: target/bundle/rhema-windows-x86_64-setup.exe
+            file: Rhema-windows-x64-setup.exe
+          # The oldest one there is: Rhema runs only on a Linux as new as the one it was built on.
+          - os: ubuntu-22.04
+            name: Linux
+            script: linux.sh
+            made: target/bundle/Rhema-linux-x86_64.AppImage
+            file: Rhema-linux-x86_64.AppImage
     runs-on: ${{ matrix.os }}
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
+      - uses: actions/checkout@v5
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
+      - name: The tag must be the app's version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' Cargo.toml | head -1)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::the tag is $GITHUB_REF_NAME, app/Cargo.toml says $version"; exit 1; }
 
-      - name: Install Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: "1.2.21"
-
-      # Bounded on purpose. An apt mirror stalling here has twice eaten the
-      # whole 45-minute job budget before Rust ever compiled (v0.2.0 and
-      # v0.3.1), which marks the job cancelled and skips the release. Ten
-      # minutes is ~4x the normal duration; the connection timeouts turn a hung
-      # mirror into an error instead of a hang, and the retry rides out a single
-      # flaky mirror.
-      - name: Install Linux dependencies
+      - name: Get what Linux needs
         if: runner.os == 'Linux'
-        timeout-minutes: 10
-        env:
-          DEBIAN_FRONTEND: noninteractive
-          APT_OPTS: >-
-            -o Acquire::Retries=3
-            -o Acquire::http::Timeout=20
-            -o Acquire::https::Timeout=20
         run: |
-          sudo apt-get update $APT_OPTS || {
-            echo "::warning::apt-get update failed, retrying once"
-            sleep 5
-            sudo apt-get update $APT_OPTS
-          }
+          packaging/linux-needs.sh
+          packaging/appimage-tool.sh "$RUNNER_TEMP/appimage"
+          echo "APPIMAGETOOL=$RUNNER_TEMP/appimage/appimagetool" >> "$GITHUB_ENV"
+          echo "APPIMAGE_RUNTIME=$RUNNER_TEMP/appimage/runtime" >> "$GITHUB_ENV"
 
-          sudo apt-get install -y $APT_OPTS \
-            libwebkit2gtk-4.1-dev \
-            libgtk-3-dev \
-            librsvg2-dev \
-            libssl-dev \
-            libasound2-dev \
-            libudev-dev \
-            patchelf
-
-      - name: Cache Rust dependencies
-        uses: swatinem/rust-cache@v2
+      - uses: swatinem/rust-cache@v2
         with:
-          workspaces: |
-            ./src-tauri
+          workspaces: app
+          key: ${{ hashFiles('app/packaging/*.patch') }}
 
-      - name: Install frontend dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Prepare application assets
-        run: bun run setup:bundle
-
-      - name: Read application version
-        id: version
-        shell: bash
+      - name: Get Rune's bundler
         run: |
-          VERSION=$(grep '^version = ' src-tauri/Cargo.toml | head -1 | sed 's/version = "\(.*\)"/\1/')
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Rhema version: $VERSION"
+          rev=$(sed -n 's/^rune = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
+          git init -q "$RUNNER_TEMP/rune"
+          cd "$RUNNER_TEMP/rune"
+          git fetch -q https://github.com/anomalyco/rune.git "+refs/heads/*:refs/remotes/origin/*"
+          git checkout -q "$rev"
+          cargo build --release -p rune-cli --bin rune
+          cargo build --release -p rune-update --features packaging --bin rune-update-pack
+          echo "RUNE_CLI=$PWD/target/release/rune" >> "$GITHUB_ENV"
+          echo "RUNE_UPDATE_TOOLS=$PWD/target/release" >> "$GITHUB_ENV"
 
-      - name: Pre-build Rust (workaround for whisper-rs-sys env issue)
-        run: cargo build --release --target ${{ matrix.target }}
-        working-directory: src-tauri
+      - name: Get the KJV
+        run: packaging/kjv.sh "$RUNNER_TEMP/KJV.rhbible"
 
-      - name: Build Tauri application
-        uses: tauri-apps/tauri-action@v0
-        env:
-          MACOSX_DEPLOYMENT_TARGET: "11.0"
+      - name: Make the installer
+        run: packaging/${{ matrix.script }} "$RUNNER_TEMP/KJV.rhbible"
 
-          # Tauri build only — release creation happens in the release job.
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Keep the installer
+        run: |
+          mkdir -p dist
+          cp "${{ matrix.made }}" "dist/${{ matrix.file }}"
+          cp target/bundle/*.deb dist/ 2>/dev/null || true
+          cp target/bundle/*.tar.zst dist/ 2>/dev/null || echo "no separate update files"
+          ls -l dist
 
-          # macOS signing (optional)
-          # APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          # APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          # APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          # APPLE_ID: ${{ secrets.APPLE_ID }}
-          # APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          # APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-
-          # Auto-updater signing (optional)
-          # TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          # TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-
-        with:
-          args: --target ${{ matrix.target }}
-
-      # ---------------------------------------------------------------
-      # Collect the distributable files produced by Tauri.
-      # ---------------------------------------------------------------
-
-      - name: Collect macOS artifacts
+      - name: Check the Mac app
         if: runner.os == 'macOS'
-        shell: bash
         run: |
-          mkdir -p dist
+          hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/rhema" "dist/${{ matrix.file }}"
+          codesign --verify --deep --strict "$RUNNER_TEMP/rhema/Rhema.app"
+          ls "$RUNNER_TEMP/rhema/Rhema.app/Contents/Resources"
 
-          find "src-tauri/target/${{ matrix.target }}/release/bundle" \
-            -type f \
-            \( -name "*.dmg" -o -name "*.app.tar.gz" -o -name "*.app.tar.gz.sig" \) \
-            -exec cp {} dist/ \;
-
-      - name: Collect Linux artifacts
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          mkdir -p dist
-
-          find "src-tauri/target/${{ matrix.target }}/release/bundle" \
-            -type f \
-            \( -name "*.AppImage" -o -name "*.deb" -o -name "*.rpm" \) \
-            -exec cp {} dist/ \;
-
-      - name: Collect Windows artifacts
+      # Installs it the way a church would, without the questions, and looks at the desk.
+      - name: Try the Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $p = Start-Process "dist/${{ matrix.file }}" "--quiet","--no-launch" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the installer ended with $($p.ExitCode)" }
+          $root = "$env:LOCALAPPDATA\Programs\Rhema"
+          Get-ChildItem $root -Recurse | Select-Object Length, FullName | Format-Table -AutoSize
+          foreach ($f in "rhema.exe", "KJV.rhbible", "Processing.NDI.Lib.x64.dll", "libomt.dll", "libvmx.dll") {
+            if (-not (Test-Path "$root\$f")) { throw "$f was not installed" }
+          }
+          # If Rhema crashes, Windows keeps what it was doing.
+          $dumps = New-Item -ItemType Directory "$env:RUNNER_TEMP\crashes"
+          $wer = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\rhema.exe"
+          New-Item $wer -Force | Out-Null
+          New-ItemProperty $wer -Name DumpFolder -Value $dumps.FullName -PropertyType ExpandString | Out-Null
+          New-ItemProperty $wer -Name DumpType -Value 2 -PropertyType DWord | Out-Null
+          # These computers have no graphics card, and Windows' own drawing for that case (d3d10warp)
+          # sometimes crashes by itself. That is a warning; a crash anywhere else stops the build.
+          function Stop-OnCrash($when, $code) {
+            Start-Sleep 5
+            $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+            $windows = $false
+            foreach ($d in Get-ChildItem $dumps) {
+              Write-Host "== $($d.Name) $($d.Length)"
+              if (Test-Path $cdb) {
+                $said = & $cdb -z $d.FullName -y "$pwd\target\x86_64-pc-windows-msvc\ship;srv*$env:RUNNER_TEMP\symbols*https://msdl.microsoft.com/download/symbols" -lines -c ".echo CRASHED-AT; .ecxr; kn 40; .echo CRASHED-END; q"
+                $from = ($said | Select-String "^CRASHED-AT" | Select-Object -Last 1).LineNumber
+                $to = ($said | Select-String "^CRASHED-END" | Select-Object -Last 1).LineNumber
+                $stack = if ($from -and $to) { $said[$from..($to - 2)] } else { $said }
+                $stack | Out-Host
+                $first = $stack | Where-Object { $_ -match "^00 " } | Select-Object -First 1
+                $windows = $first -match "\sd3d10warp!"
+              } else { Write-Host "no debugger on this computer" }
+              Remove-Item $d.FullName
+            }
+            if (-not $windows) { throw "Rhema closed by itself $when with $code" }
+            Write-Host "::warning::Windows' drawing without a graphics card crashed $when"
+          }
+          $p = Start-Process "$root\rhema.exe" -PassThru
+          Start-Sleep 20
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type -Namespace Win -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, System.IntPtr e);'
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          function Save-Picture($name) {
+            $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $i.Save("$env:RUNNER_TEMP\pictures\$name.png")
+          }
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\pictures" | Out-Null
+          Save-Picture "first-start"
+          # "Start using Rhema", in the middle of GitHub's 1024 by 768 screen.
+          [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point 512, 477
+          Start-Sleep 1
+          [Win.Mouse]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
+          [Win.Mouse]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+          Start-Sleep 5
+          Save-Picture "desk"
+          Get-ChildItem "$env:APPDATA", "$env:LOCALAPPDATA" -Recurse -Filter *.log -ErrorAction SilentlyContinue | Where-Object FullName -match rhema | Get-Content -Tail 40
+          $p.Refresh()
+          if ($p.HasExited) { Stop-OnCrash "at the first start" $p.ExitCode }
+          else {
+            "open after 20 seconds, window: '$($p.MainWindowTitle)'"
+            Stop-Process $p
+          }
+          # A crash at the first start does not come every time.
+          foreach ($n in 1..8) {
+            Start-Sleep 2
+            Get-ChildItem "$env:APPDATA", "$env:LOCALAPPDATA" -Recurse -Directory -Filter "com.openbezal.rhema.live" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+            $p = Start-Process "$root\rhema.exe" -PassThru
+            Start-Sleep 15
+            $p.Refresh()
+            if ($p.HasExited) { Stop-OnCrash "at fresh start $n" $p.ExitCode } else { Stop-Process $p }
+          }
 
-          Get-ChildItem `
-            -Path "src-tauri\target\${{ matrix.target }}\release\bundle" `
-            -Recurse `
-            -File |
-            Where-Object {
-              $_.Extension -in ".exe", ".msi"
-            } |
-            Copy-Item -Destination dist
-
-      - name: List collected artifacts
-        shell: bash
-        run: |
-          echo "Collected artifacts:"
-          ls -lh dist
-
-      # ---------------------------------------------------------------
-      # Calculate SHA-256 and file sizes.
-      # ---------------------------------------------------------------
-
-      - name: Generate artifact metadata
-        shell: bash
-        run: |
-          echo "${{ steps.version.outputs.version }}" > dist/version.txt
-
-          echo "# ${{ matrix.platform }}" > dist/checksums.txt
-          echo "" >> dist/checksums.txt
-
-          echo "# ${{ matrix.platform }}" > dist/sizes.txt
-          echo "" >> dist/sizes.txt
-
-          for file in dist/*; do
-            if [[ -f "$file" ]] &&
-               [[ "$file" != "dist/version.txt" ]] &&
-               [[ "$file" != "dist/checksums.txt" ]] &&
-               [[ "$file" != "dist/sizes.txt" ]]; then
-
-              filename=$(basename "$file")
-
-              if command -v sha256sum >/dev/null 2>&1; then
-                sha256=$(sha256sum "$file" | awk '{print $1}')
-              else
-                sha256=$(shasum -a 256 "$file" | awk '{print $1}')
-              fi
-
-              if command -v stat >/dev/null 2>&1; then
-                if [[ "$RUNNER_OS" == "macOS" ]]; then
-                  size_bytes=$(stat -f "%z" "$file")
-                else
-                  size_bytes=$(stat -c "%s" "$file")
-                fi
-              fi
-
-              size_mb=$(awk "BEGIN {printf \"%.2f\", $size_bytes / 1024 / 1024}")
-
-              echo "$sha256  $filename" >> dist/checksums.txt
-              echo "$filename|$size_mb MB|$sha256" >> dist/sizes.txt
-            fi
-          done
-
-          echo ""
-          echo "Checksums:"
-          cat dist/checksums.txt
-
-          echo ""
-          echo "Sizes:"
-          cat dist/sizes.txt
-
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
         with:
-          name: rhema-${{ matrix.target }}
-          path: dist/
+          name: pictures-of-the-desk
+          path: ${{ runner.temp }}/pictures/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.file }}
+          path: app/dist/
           if-no-files-found: error
           retention-days: 7
 
-  # =====================================================================
-  # RELEASE
-  # =====================================================================
+  # On a newer Ubuntu than the one that built it, with two screens that exist only in memory.
+  try-linux:
+    name: Try the Linux packages
+    needs: build
+    if: ${{ !cancelled() && !inputs.videos && (inputs.try || needs.build.result == 'success') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: Rhema-linux-x86_64.AppImage
+          path: files
+          run-id: ${{ inputs.try || github.run_id }}
+          github-token: ${{ github.token }}
+      - run: packaging/linux-try.sh ../files "$RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-of-the-desk-linux
+          path: ${{ runner.temp }}/pictures/
+          if-no-files-found: ignore
+          retention-days: 7
 
   release:
-    name: Create GitHub Release
-    needs: build
-    # Assemble a release from whatever platforms did build. `needs: build` alone
-    # skipped this job whenever one matrix leg failed or timed out, so a single
-    # stalled apt mirror threw away two good platform builds (v0.2.0, v0.3.1).
-    # The release is a draft and the notes list any missing platform, so a human
-    # decides whether to publish or re-run. `!cancelled()` still respects a
-    # manual cancel of the whole run.
-    if: ${{ !cancelled() }}
+    name: Make the draft release
+    needs: [build, test-windows, test-linux, try-linux]
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
-
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: .
     steps:
-      - name: Download all build artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
         with:
-          pattern: rhema-*
-          path: artifacts
-          merge-multiple: false
+          path: files
+          pattern: Rhema-*
+          merge-multiple: true
 
-      - name: Inspect downloaded artifacts
-        run: |
-          echo "Downloaded artifacts:"
-          find artifacts -type f -maxdepth 3 -print
-
-      - name: Determine version
-        id: version
-        shell: bash
-        run: |
-          VERSION=$(find artifacts -name version.txt -type f | head -1 | xargs cat)
-
-          if [[ -z "$VERSION" ]]; then
-            echo "Could not determine Rhema version."
-            exit 1
-          fi
-
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Rhema version: $VERSION"
-
-      - name: Prepare release assets
-        id: assets
-        shell: bash
-        run: |
-          mkdir -p release-assets
-
-          find artifacts \
-            -type f \
-            \( \
-              -name "*.dmg" \
-              -o -name "*.AppImage" \
-              -o -name "*.deb" \
-              -o -name "*.rpm" \
-              -o -name "*.exe" \
-              -o -name "*.msi" \
-              -o -name "*.tar.gz" \
-              -o -name "*.sig" \
-            \) \
-            -exec cp {} release-assets/ \;
-
-          # The site's download buttons link to fixed filenames under
-          # /releases/latest/download so a visitor gets the right file in one
-          # click (web/app/_lib/site.ts). Tauri stamps the version into every
-          # bundle name, so ship stable-named copies alongside the versioned
-          # ones — otherwise those links need a hand re-upload every release.
-          aliases=(
-            "*_x64-setup.exe:Rhema-windows-x64-setup.exe"
-            "*_aarch64.dmg:Rhema-macos-arm64.dmg"
-            "*_amd64.AppImage:Rhema-linux-x86_64.AppImage"
-          )
-
-          missing=()
-          for entry in "${aliases[@]}"; do
-            pattern="${entry%%:*}"
-            alias_name="${entry##*:}"
-            match=$(find release-assets -maxdepth 1 -name "$pattern" | head -1)
-
-            if [[ -n "$match" ]]; then
-              cp "$match" "release-assets/$alias_name"
-              echo "Stable alias: $alias_name -> $(basename "$match")"
-            else
-              missing+=("$alias_name")
-            fi
-          done
-
-          # Record rather than fail: the release is a draft, and half a release
-          # beats none when one platform's build stalls. The notes carry the
-          # warning so nobody publishes a 404-ing download button by accident.
-          # Re-running the failed build and this job fills the gap in place
-          # (overwrite_files is on).
-          if [[ ${#missing[@]} -gt 0 ]]; then
-            echo "::warning::Missing artifacts, no stable alias for: ${missing[*]}." \
-                 "The site's download buttons link to those filenames. Use 'Re-run" \
-                 "failed jobs' on this run before publishing — not 'Re-run all" \
-                 "jobs', which deletes the artifacts the other platforms produced." \
-                 "Artifacts are kept for 7 days; after that, re-tag instead."
-          fi
-          echo "missing=${missing[*]}" >> "$GITHUB_OUTPUT"
-
-          echo "Release assets:"
-          ls -lh release-assets
-
-      - name: Generate release metadata
-        id: metadata
-        shell: bash
+      - name: Sign the update
+        if: env.RHEMA_UPDATE_KEY != ''
         env:
-          MISSING_ALIASES: ${{ steps.assets.outputs.missing }}
+          RHEMA_UPDATE_SEED: ${{ secrets.RHEMA_UPDATE_SEED }}
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
+          [ -n "$RHEMA_UPDATE_SEED" ] || { echo "::error::RHEMA_UPDATE_KEY is set but the secret RHEMA_UPDATE_SEED is not"; exit 1; }
+          rev=$(sed -n 's/^rune = .*rev = "\([0-9a-f]*\)".*/\1/p' app/Cargo.toml)
+          git init -q "$RUNNER_TEMP/rune"
+          cd "$RUNNER_TEMP/rune"
+          git fetch -q https://github.com/anomalyco/rune.git "+refs/heads/*:refs/remotes/origin/*"
+          git checkout -q "$rev"
+          env -u RHEMA_UPDATE_SEED cargo build --release -p rune-update --features manifest-sign --bin rune-update-sign
+          RUNE_UPDATE_TOOLS=$PWD/target/release "$GITHUB_WORKSPACE/app/packaging/updates.sh" "$GITHUB_WORKSPACE/files"
 
-          # A tag push is a real release; workflow_dispatch builds whatever the
-          # chosen ref happens to be, so they are labelled as dev builds rather
-          # than inheriting a release title someone then edits by hand.
-          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
-            RELEASE_NAME="Rhema v${VERSION}"
-            SUMMARY="Desktop release build for macOS, Linux, and Windows."
-          else
-            RELEASE_NAME="Rhema v${VERSION} (dev build)"
-            SUMMARY="Unreleased development build from \`${GITHUB_REF_NAME}\`."
-          fi
-
-          echo "release_name=${RELEASE_NAME}" >> "$GITHUB_OUTPUT"
-
-          {
-            echo "## ${RELEASE_NAME}"
-            echo ""
-            echo "${SUMMARY}"
-            echo ""
-
-            # Loud, in the draft, where the person clicking Publish will see it.
-            if [[ -n "${MISSING_ALIASES}" ]]; then
-              echo "> [!WARNING]"
-              echo "> Platform builds missing from this release:" \
-                   "\`${MISSING_ALIASES}\`."
-              echo "> The website's download buttons link to those filenames and"
-              echo "> will 404. Before publishing, use **Re-run failed jobs** on"
-              echo "> this run — it rebuilds only the failed platform, keeps the"
-              echo "> artifacts the others already produced, and re-runs this"
-              echo "> release job to add the missing files to this same draft."
-              echo "> Do not use *Re-run all jobs*: that deletes the existing"
-              echo "> artifacts and rebuilds every platform from scratch."
-              echo ""
-            fi
-
-            echo "**Commit:** [\`${GITHUB_SHA:0:7}\`](https://github.com/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA})"
-            echo ""
-            echo "### Downloads"
-            echo ""
-            echo "| Platform | File | Size | SHA-256 |"
-            echo "|---|---|---:|---|"
-
-            for metadata in artifacts/*/sizes.txt; do
-              platform=$(head -1 "$metadata" | sed 's/^# //')
-
-              tail -n +3 "$metadata" | while IFS='|' read -r filename size sha256; do
-                if [[ -n "$filename" ]]; then
-                  echo "| $platform | \`$filename\` | $size | \`$sha256\` |"
-                fi
-              done
-            done
-
-            echo ""
-            echo "### Installation"
-            echo ""
-            echo "Download the installer for your platform from the assets below."
-            echo ""
-            echo "The installer is currently **unsigned**, so your operating system may display a security warning on first launch."
-            echo ""
-            echo "### Included"
-            echo ""
-            echo "- Bible database"
-            echo "- Bible verse detection"
-            echo "- Desktop application"
-            echo ""
-            echo "See the README for setup and usage instructions."
-
-          } > release-notes.md
-
-          cat release-notes.md
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.version.outputs.version }}
-          name: ${{ steps.metadata.outputs.release_name }}
-          body_path: release-notes.md
-          draft: true
-          prerelease: false
-          files: release-assets/*
-          overwrite_files: true
+      # The website's download buttons link to these names (web/app/_lib/site.ts).
+      - name: Make the draft release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # GitHub's "get release by tag" API excludes drafts, so the action above
-      # cannot find the draft a previous attempt created: it takes the "create"
-      # path, hits already-exists, uploads the new assets, and leaves the old
-      # body in place. On v0.3.1 that stranded a "Linux build missing" warning
-      # on a release that had just been completed by a re-run. Setting the body
-      # explicitly makes the notes describe the attempt that actually produced
-      # them. `gh` finds drafts by tag, which the action's lookup does not.
-      - name: Sync release notes to this attempt
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          # --repo is required: this job never checks out the repo (it only
-          # downloads artifacts), so gh has no git remote to infer from and
-          # fails with "not a git repository".
-          gh release edit "v${{ steps.version.outputs.version }}" \
-            --repo "${GITHUB_REPOSITORY}" \
-            --notes-file release-notes.md
+          cd files
+          sha256sum -- * > ../SHA256SUMS.txt
+          cat > ../notes.md <<'EOF'
+          ## Download
 
-          echo "Release notes synced for v${{ steps.version.outputs.version }}."
+          - **Windows 10 and 11:** `Rhema-windows-x64-setup.exe`
+          - **Mac with an Apple chip, macOS 13 or later:** `Rhema-macos-arm64.dmg`
+          - **Ubuntu 22.04, Debian 12, Mint 21 or later:** `Rhema-linux-x86_64.deb`
+          - **Any other Linux from 2022 or later, 64-bit:** `Rhema-linux-x86_64.AppImage`
+
+          ## The first time you open it
+
+          Rhema does not have a Microsoft or Apple certificate yet, so your computer warns you once.
+
+          - **Windows:** choose **More info**, then **Run anyway**.
+          - **Mac:** close the warning, open **System Settings**, **Privacy & Security**, and click **Open Anyway**.
+          - **Linux:** the AppImage has to be allowed to run first: right-click it, **Properties**, **Executable as Program**.
+          EOF
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Rhema $GITHUB_REF_NAME" --notes-file ../notes.md \
+            Rhema-* ../SHA256SUMS.txt $(ls latest.json 2>/dev/null)

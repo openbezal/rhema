@@ -1,0 +1,67 @@
+1|1|1|In the beginning God created the heaven and the earth.
+1|1|2|And the earth was without form and void; and darkness was upon the face of the deep. And the Spirit of God moved upon the face of the waters.
+1|1|3|And God said, Let there be light: and there was light.
+2|20|13|Thou shalt not kill.
+5|5|17|Thou shalt not kill.
+11|18|1|And it came to pass after many days, that the word of the Lord came to Elijah in the third year, saying, Go, shew thyself unto Ahab; and I will send rain upon the earth.
+11|18|2|And Elijah went to shew himself unto Ahab. And there was a sore famine in Samaria.
+11|18|3|And Ahab called Obadiah, which was the governor of his house. (Now Obadiah feared the Lord greatly:
+11|18|4|For it was so, when Jezebel cut off the prophets of the Lord, that Obadiah took an hundred prophets, and hid them by fifty in a cave, and fed them with bread and water.)
+11|18|5|And Ahab said unto Obadiah, Go into the land, unto all fountains of water, and unto all brooks: peradventure we may find grass to save the horses and mules alive, that we lose not all the beasts.
+11|18|6|So they divided the land between them to pass throughout it: Ahab went one way by himself, and Obadiah went another way by himself.
+11|18|7|And as Obadiah was in the way, behold, Elijah met him: and he knew him, and fell on his face, and said, Art thou that my lord Elijah?
+11|18|8|And he answered him, I am: go, tell thy lord, Behold, Elijah is here.
+11|18|9|And he said, What have I sinned, that thou wouldest deliver thy servant into the hand of Ahab, to slay me?
+11|18|10|As the Lord thy God liveth, there is no nation or kingdom, whither my lord hath not sent to seek thee: and when they said, He is not there; he took an oath of the kingdom and nation, that they found thee not.
+19|23|1|The Lord is my shepherd; I shall not want.
+19|23|2|He maketh me to lie down in green pastures: he leadeth me beside the still waters.
+19|23|3|He restoreth my soul: he leadeth me in the paths of righteousness for his name’s sake.
+19|23|4|Yea, though I walk through the valley of the shadow of death, I will fear no evil: for thou art with me; thy rod and thy staff they comfort me.
+19|23|5|Thou preparest a table before me in the presence of mine enemies: thou anointest my head with oil; my cup runneth over.
+19|23|6|Surely goodness and mercy shall follow me all the days of my life: and I will dwell in the house of the Lord for ever. 
+21|3|1|To every thing there is a season, and a time to every purpose under the heaven:
+21|3|2|A time to be born, and a time to die; a time to plant, and a time to pluck up that which is planted;
+40|5|21|Ye have heard that it was said by them of old time, Thou shalt not kill; and whosoever shall kill shall be in danger of the judgment:
+43|1|1|In the beginning was the Word, and the Word was with God, and the Word was God.
+43|1|2|The same was in the beginning with God.
+43|1|3|All things were made by him; and without him was not any thing made that was made.
+43|3|1|There was a man of the Pharisees, named Nicodemus, a ruler of the Jews:
+43|3|2|The same came to Jesus by night, and said unto him, Rabbi, we know that thou art a teacher come from God: for no man can do these miracles that thou doest, except God be with him.
+43|3|3|Jesus answered and said unto him, Verily, verily, I say unto thee, Except a man be born again, he cannot see the kingdom of God.
+43|3|4|Nicodemus saith unto him, How can a man be born when he is old? can he enter the second time into his mother’s womb, and be born?
+43|3|5|Jesus answered, Verily, verily, I say unto thee, Except a man be born of water and of the Spirit, he cannot enter into the kingdom of God.
+43|3|6|That which is born of the flesh is flesh; and that which is born of the Spirit is spirit.
+43|3|7|Marvel not that I said unto thee, Ye must be born again.
+43|3|8|The wind bloweth where it listeth, and thou hearest the sound thereof, but canst not tell whence it cometh, and whither it goeth: so is every one that is born of the Spirit.
+43|3|9|Nicodemus answered and said unto him, How can these things be?
+43|3|10|Jesus answered and said unto him, Art thou a master of Israel, and knowest not these things?
+43|3|11|Verily, verily, I say unto thee, We speak that we do know, and testify that we have seen; and ye receive not our witness.
+43|3|12|If I have told you earthly things, and ye believe not, how shall ye believe, if I tell you of heavenly things?
+43|3|13|And no man hath ascended up to heaven, but he that came down from heaven, even the Son of man which is in heaven.
+43|3|14|And as Moses lifted up the serpent in the wilderness, even so must the Son of man be lifted up:
+43|3|15|That whosoever believeth in him should not perish, but have eternal life.
+43|3|16|For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life.
+43|3|17|For God sent not his Son into the world to condemn the world; but that the world through him might be saved.
+43|3|18|He that believeth on him is not condemned: but he that believeth not is condemned already, because he hath not believed in the name of the only begotten Son of God.
+43|3|19|And this is the condemnation, that light is come into the world, and men loved darkness rather than light, because their deeds were evil.
+43|3|20|For every one that doeth evil hateth the light, neither cometh to the light, lest his deeds should be reproved.
+43|3|21|But he that doeth truth cometh to the light, that his deeds may be made manifest, that they are wrought in God.
+43|3|22|After these things came Jesus and his disciples into the land of Judea; and there he tarried with them, and baptized.
+43|3|23|And John also was baptizing in Ænon near to Salim, because there was much water there: and they came, and were baptized.
+43|3|24|For John was not yet cast into prison.
+43|3|25|Then there arose a question between some of John’s disciples and the Jews about purifying.
+43|3|26|And they came unto John, and said unto him, Rabbi, he that was with thee beyond Jordan, to whom thou barest witness, behold, the same baptizeth, and all men come to him.
+43|3|27|John answered and said, A man can receive nothing, except it be given him from heaven.
+43|3|28|Ye yourselves bear me witness, that I said, I am not the Christ, but that I am sent before him.
+43|3|29|He that hath the bride is the bridegroom: but the friend of the bridegroom, which standeth and heareth him, rejoiceth greatly because of the bridegroom’s voice: this my joy therefore is fulfilled.
+43|3|30|He must increase, but I must decrease.
+43|3|31|He that cometh from above is above all: he that is of the earth is earthly, and speaketh of the earth: he that cometh from heaven is above all.
+43|3|32|And what he hath seen and heard, that he testifieth; and no man receiveth his testimony.
+43|3|33|He that hath received his testimony hath set to his seal that God is true.
+43|3|34|For he whom God hath sent speaketh the words of God: for God giveth not the Spirit by measure unto him. 
+43|3|35|The Father loveth the Son, and hath given all things into his hand.
+43|3|36|He that believeth on the Son hath everlasting life: and he that believeth not the Son shall not see life; but the wrath of God abideth on him. 
+43|11|35|Jesus wept.
+45|3|23|For all have sinned, and come short of the glory of God;
+45|8|28|And we know that all things work together for good to them that love God, to them who are the called according to his purpose.
+50|4|13|I can do all things through Christ which strengtheneth me.

@@ -1,0 +1,20 @@
+[package]
+name = "rhema-output"
+description = "Compositor thread, frames, fan-out and paced sinks."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rhema-core = { workspace = true }
+rhema-program = { workspace = true }
+rhema-ndi = { workspace = true }
+rhema-omt = { workspace = true }
+rune = { workspace = true }
+rune-codecs = { workspace = true }
+thiserror = { workspace = true }
+parking_lot = "0.12"
+
+[lints]
+workspace = true

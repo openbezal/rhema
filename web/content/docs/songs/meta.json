@@ -1,0 +1,5 @@
+{
+  "title": "Songs",
+  "icon": "Music",
+  "pages": ["songs-page", "adding-songs", "find-online", "hymnals", "following-the-singing"]
+}

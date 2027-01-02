@@ -1,0 +1,73 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "tools/*"]
+
+[workspace.package]
+version = "0.4.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+# One Rune git URL and one rev for every rune* dependency (ARCH §2).
+# native-file-dialog: without it every "choose a file" and "save as" window fails, only when clicked.
+rune = { git = "https://github.com/anomalyco/rune.git", rev = "df5f7f73", features = ["native-file-dialog"] }
+# Its GIF reader (MIT, part of the same repository).
+rune-codecs = { git = "https://github.com/anomalyco/rune.git", rev = "df5f7f73" }
+# Replaces the app with a newer one (part of the same repository).
+rune-update = { git = "https://github.com/anomalyco/rune.git", rev = "df5f7f73", default-features = false }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+rhema-core = { path = "crates/rhema-core" }
+rhema-bible = { path = "crates/rhema-bible" }
+rhema-meaning = { path = "crates/rhema-meaning" }
+rhema-detect = { path = "crates/rhema-detect" }
+rhema-audio = { path = "crates/rhema-audio" }
+rhema-songs = { path = "crates/rhema-songs" }
+rhema-stt = { path = "crates/rhema-stt" }
+rhema-store = { path = "crates/rhema-store" }
+rhema-remote = { path = "crates/rhema-remote" }
+rhema-ndi = { path = "crates/rhema-ndi" }
+rhema-omt = { path = "crates/rhema-omt" }
+rhema-program = { path = "crates/rhema-program" }
+rhema-output = { path = "crates/rhema-output" }
+rhema-diag = { path = "crates/rhema-diag" }
+rhema-ui = { path = "crates/rhema-ui" }
+rhema-web = { path = "crates/rhema-web" }
+rhema-library = { path = "crates/rhema-library" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+debug = "line-tables-only"
+
+# What churches download: slower to build, much smaller.
+[profile.ship]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+strip = true
+debug = false
+
+# To try updates from a library on this computer: only then is an address without https allowed.
+[profile.trial]
+inherits = "ship"
+[profile.trial.package.rune-update]
+debug-assertions = true
+
+# Comparing a sentence with every verse is far too slow without optimisation, even while developing.
+[profile.dev.package.rhema-meaning]
+opt-level = 3
+[profile.dev.package.ndarray]
+opt-level = 3
+[profile.dev.package.matrixmultiply]
+opt-level = 3
+# The model's file is checked when listening starts, and sentences wait for that.
+[profile.dev.package.sha2]
+opt-level = 3

@@ -1,0 +1,11 @@
+{
+  "title": "Bible",
+  "icon": "BookOpen",
+  "pages": [
+    "bible-page",
+    "finding-verses",
+    "suggestions",
+    "going-live",
+    "queue-and-sessions"
+  ]
+}

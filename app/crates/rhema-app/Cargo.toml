@@ -1,0 +1,70 @@
+[package]
+name = "rhema-app"
+description = "The Rhema binary: app wiring, effect runner and service supervisor."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rhema"
+path = "src/main.rs"
+
+[dependencies]
+flume = { version = "0.12.0", default-features = false, features = ["async", "select"] }
+parking_lot = "0.12"
+rhema-audio = { workspace = true }
+rhema-bible = { workspace = true }
+rhema-core = { workspace = true }
+rhema-detect = { workspace = true }
+rhema-diag = { workspace = true }
+base64 = "0.23.1"
+rhema-library = { workspace = true }
+rhema-meaning = { workspace = true }
+rhema-output = { workspace = true }
+rhema-program = { workspace = true }
+rhema-remote = { workspace = true }
+rhema-songs = { workspace = true }
+rhema-store = { workspace = true }
+rhema-stt = { workspace = true }
+rhema-ui = { workspace = true }
+rune = { workspace = true }
+rune-update = { workspace = true, features = ["runtime", "in-app", "net", "tar-zst", "delta", "sha", "ed25519"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+thiserror = { workspace = true }
+tokio = { version = "1.55.1", features = ["rt", "sync", "time", "macros"] }
+tracing = "0.1.45"
+uuid = { version = "1", features = ["v4"] }
+
+# Its installer is Rhema itself.
+[target.'cfg(windows)'.dependencies]
+rune-update = { workspace = true, features = ["win-install"] }
+
+# The icon, name and version of rhema.exe.
+[build-dependencies]
+rune-update = { workspace = true, features = ["win-resources"] }
+
+[dev-dependencies]
+rhema-ndi = { workspace = true }
+rhema-omt = { workspace = true }
+tempfile = "3.27.0"
+
+[lints]
+workspace = true
+
+# Read by `rune bundle`; packaging/mac.sh and windows.sh add the files.
+[package.metadata.rune.bundle]
+name = "Rhema"
+bin = "rhema"
+id = "com.openbezal.rhema"
+icon = "../../packaging/Rhema.icns"
+category = "public.app-category.productivity"
+min_macos = "13.0"
+entitlements = "../../packaging/entitlements.plist"
+formats = ["app", "dmg"]
+
+[package.metadata.rune.bundle.usage]
+NSMicrophoneUsageDescription = "Rhema listens to the message so it can follow along and put the scripture being read on screen."
+NSLocalNetworkUsageDescription = "Rhema sends the screen to other computers in the building, such as vMix or OBS, over the local network."
