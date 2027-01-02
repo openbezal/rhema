@@ -25,7 +25,7 @@ export default async function Image() {
           display: "flex",
           flexDirection: "column",
           justifyContent: "space-between",
-          padding: "72px",
+          padding: "56px 72px",
           fontFamily: "system-ui, -apple-system, Segoe UI, Roboto, sans-serif",
         }}
       >
@@ -56,13 +56,13 @@ export default async function Image() {
           style={{
             display: "flex",
             flexDirection: "column",
-            gap: 20,
+            gap: 8,
             maxWidth: 1000,
           }}
         >
           <div
             style={{
-              fontSize: 88,
+              fontSize: 76,
               lineHeight: 1.02,
               letterSpacing: "-0.05em",
               fontWeight: 600,
@@ -73,14 +73,25 @@ export default async function Image() {
           </div>
           <div
             style={{
-              fontSize: 88,
+              fontSize: 76,
+              lineHeight: 1.02,
+              letterSpacing: "-0.05em",
+              fontWeight: 600,
+              color: "#FFFFFF",
+            }}
+          >
+            Your choir sings.
+          </div>
+          <div
+            style={{
+              fontSize: 76,
               lineHeight: 1.02,
               letterSpacing: "-0.05em",
               fontWeight: 600,
               color: "#0099FF",
             }}
           >
-            Rhema finds the verse.
+            Rhema finds the words.
           </div>
           <div
             style={{
@@ -91,8 +102,8 @@ export default async function Image() {
               marginTop: 12,
             }}
           >
-            Real-time AI Bible verse detection for live sermons. Scripture
-            on screen the instant it&apos;s spoken — broadcast-ready via NDI.
+            Bible verses and songs on your church&apos;s screens. Rhema finds
+            the verses as they are said, and follows the singing.
           </div>
         </div>
 

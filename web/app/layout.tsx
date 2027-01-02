@@ -4,7 +4,7 @@ import "./globals.css";
 import { SITE } from "./_lib/site";
 import { StructuredData } from "./_components/seo/structured-data";
 
-const TITLE = `${SITE.name} — AI Bible verse detection for live sermons`;
+const TITLE = `${SITE.name} — Live Bible verses and song lyrics for church screens`;
 const OG_TITLE = `${SITE.name} — ${SITE.tagline}`;
 
 export const metadata: Metadata = {
@@ -19,6 +19,9 @@ export const metadata: Metadata = {
   referrer: "origin-when-cross-origin",
   keywords: [
     "Bible verse detection",
+    "church song lyrics software",
+    "worship lyrics projection",
+    "church presentation software",
     "real-time scripture overlay",
     "sermon transcription",
     "church broadcast software",
