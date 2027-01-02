@@ -21,9 +21,7 @@ or a livestream. You stay in control of what goes on screen.
 
 > [!NOTE]
 > Rhema has been rebuilt from the ground up as one native app, written in Rust.
-> This README describes the rebuilt version, 0.4.0, which is **not released
-> yet**. The files on the [releases page](https://github.com/openbezal/rhema/releases)
-> are still the earlier version.
+> See [what is new in 0.4.0](https://github.com/openbezal/rhema/releases/tag/v0.4.0).
 
 ## What it does
 
